@@ -59,6 +59,7 @@ def admit(p:s.Program,*,allow_vectors:bool=False,allow_linux_runtime:bool=False)
     if len(p.blocks)>MAX_BLOCKS:raise DBTUnsupported('DBT block cap exceeded')
     for b in p.blocks:
         if type(b.terminator) not in TERMS:raise DBTUnsupported(f'DBT unsupported terminator {type(b.terminator).__name__}')
+        if type(b.terminator) is s.Syscall and b.terminator.service not in SYSCALL_MARKERS:raise DBTUnsupported('DBT stdio service not implemented')
         for op in b.effects:
             if type(op) not in SCALAR and not (allow_vectors and type(op) in s.VECTOR_EFFECTS) and not (p.linux_runtime and allow_linux_runtime and type(op) is s.FSLoad):raise DBTUnsupported(f'DBT unsupported effect {type(op).__name__}')
 
