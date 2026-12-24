@@ -78,11 +78,6 @@ def lift_profiles(binary, args=ARGS):
     from chimera.elf import load_supported_elf
     from chimera.x86_lifter import Unsupported
     from chimera.linux_guest_abi import lift_x86_process
-    try:
-        image = load_supported_elf(binary)
-    except (Unsupported, ValueError) as exc:
-        return [{"profile": "loader", "status": "rejected",
-                 "first_reason": str(exc)}]
     argv = (os.fsencode(binary), *(a.encode("ascii") for a in args))
     outcomes = []
     profiles = [
@@ -90,11 +85,14 @@ def lift_profiles(binary, args=ARGS):
         ("linux_entry+vector", {"allow_vector": True}),
     ]
     parameters = inspect.signature(lift_x86_process).parameters
-    if "allow_linux_runtime" in parameters:
+    runtime_available = "allow_linux_runtime" in parameters
+    if runtime_available:
         profiles.append(("linux_entry+vector+runtime",
                          {"allow_vector": True, "allow_linux_runtime": True}))
-    for name, options in profiles:
-        record = {"profile": name, "options": options}
+
+    def check(image, name, options, record=None):
+        if record is None:
+            record = {"profile": name, "options": options}
         try:
             lift_x86_process(image, argv, **options)
         except Unsupported as exc:
@@ -104,6 +102,32 @@ def lift_profiles(binary, args=ARGS):
         else:
             record["status"] = "admitted_not_executed"
         outcomes.append(record)
+
+    # Preserve the legacy loader result even when the optional TLS profile
+    # can parse the fixture. Never replace a rejection with an admission.
+    try:
+        image = load_supported_elf(binary)
+    except (Unsupported, ValueError) as exc:
+        outcomes.append({"profile": "loader", "status": "rejected",
+                         "first_reason": str(exc)})
+    else:
+        for name, options in profiles:
+            check(image, name, options)
+
+    # The separate opt-in is only available when both public APIs advertise
+    # it. It still performs static lifting only, never compilation/run.
+    if runtime_available and "allow_tls_metadata" in inspect.signature(load_supported_elf).parameters:
+        name = "linux_entry+vector+runtime+tls_metadata"
+        options = {"allow_vector": True, "allow_linux_runtime": True}
+        loader_options = {"allow_tls_metadata": True}
+        result = {"profile": name, "options": options, "loader_options": loader_options}
+        try:
+            image = load_supported_elf(binary, **loader_options)
+        except (Unsupported, ValueError) as exc:
+            result.update(status="rejected", first_reason=str(exc))
+            outcomes.append(result)
+        else:
+            check(image, name, options, result)
     return outcomes
 
 

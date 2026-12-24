@@ -1,6 +1,6 @@
 """x86-64 ELF admission and lifting into typed guest IR."""
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass,replace
 from capstone import Cs, CS_ARCH_X86, CS_MODE_64
 from capstone.x86_const import X86_OP_REG, X86_OP_IMM, X86_OP_MEM, X86_REG_RIP, X86_REG_FS
 from .elf import load_elf, PF_R, PF_W
@@ -10,6 +10,7 @@ from .ir import schema as ir
 STACK_LO = STACK_TOP - STACK_SIZE
 MAX_CALL_DEPTH = 8
 MAX_CONTEXTS = 100000
+MAX_STACK_FACTS = 64
 
 MASK = (1 << 64) - 1
 REGS = ('rax','rbx','rcx','rdx','rsi','rdi','rbp','rsp', *(f'r{i}' for i in range(8,16)))
@@ -35,6 +36,23 @@ class Facts:
     constants:tuple[tuple[str,int],...]=()
     track_constants:bool=False
     flag_values:tuple[tuple[str,bool],...]=()
+    stack_values:tuple[tuple[int,int],...]=()
+    # Relative to current RSP, not an assumed absolute entry address.
+    # Retain only exact qwords, bound to active nonnegative offsets.
+    def clear_stack(self):return replace(self,stack_values=())
+    def shift_stack(self,delta):
+        if not self.track_constants or delta is None or abs(delta)>STACK_SIZE:return self.clear_stack()
+        return replace(self,stack_values=tuple((offset-delta,value) for offset,value in self.stack_values if 0<=offset-delta<=STACK_SIZE-8))
+    def push_value(self,value):
+        state=self.shift_stack(-8)
+        if not self.track_constants or value is None:return state
+        return replace(state,stack_values=((0,value&MASK),)+state.stack_values[:MAX_STACK_FACTS-1])
+    def pop_value(self):
+        value=dict(self.stack_values).get(0) if self.track_constants else None
+        return value,self.shift_stack(8)
+    def store_relative(self,offset,width):
+        if offset is None or not -STACK_SIZE<=offset<=STACK_SIZE:return self.clear_stack()
+        return replace(self,stack_values=tuple((start,value) for start,value in self.stack_values if start+8<=offset or offset+width<=start))
     def flag_value(self,name):
         return dict(self.flag_values).get(name) if self.track_constants and name in self.flags else None
     # RSP remains deliberately untracked because implicit stack operations
@@ -43,14 +61,14 @@ class Facts:
         if r not in self.defined:return None
         if r=='rax':return self.rax
         return dict(self.constants).get(r) if self.track_constants and r!='rsp' else None
-    def with_vector(self,name):return Facts(self.defined,self.flags,self.rax,self.partial,self.vectors|{name},self.constants,self.track_constants,self.flag_values)
+    def with_vector(self,name):return Facts(self.defined,self.flags,self.rax,self.partial,self.vectors|{name},self.constants,self.track_constants,self.flag_values,self.stack_values)
     def known(self,r):return MASK if r in self.defined else dict(self.partial).get(r,0)
     def has(self,r,w=64,lsb=0):
         m=ir.mask(w)<<lsb;return (self.known(r)&m)==m
     def with_flags(self,flags,values=()):
         known=frozenset(flags);values=dict(values)
         tracked=tuple((name,values[name]) for name in ir.FLAGS if self.track_constants and name in known and type(values.get(name)) is bool)
-        return Facts(self.defined,known,self.rax,self.partial,self.vectors,self.constants,self.track_constants,tracked)
+        return Facts(self.defined,known,self.rax,self.partial,self.vectors,self.constants,self.track_constants,tracked,self.stack_values)
     def join(self,other):
         masks={r:self.known(r)&other.known(r) for r in REGS}
         full=frozenset(r for r,m in masks.items() if m==MASK);partial=tuple((r,m) for r,m in masks.items() if 0<m<MASK)
@@ -58,8 +76,9 @@ class Facts:
         constants=tuple((r,self.value(r)) for r in REGS if track and r not in ('rax','rsp') and r in full and self.value(r) is not None and self.value(r)==other.value(r))
         flags=self.flags&other.flags
         values=tuple((name,self.flag_value(name)) for name in ir.FLAGS if track and name in flags and self.flag_value(name) is not None and self.flag_value(name)==other.flag_value(name))
-        return Facts(full,flags,self.rax if 'rax' in full and self.rax==other.rax else None,partial,self.vectors&other.vectors,constants,track,values)
-    def put(self,dst,constant=None,*,w=64,lsb=0):
+        slots=tuple((offset,value) for offset,value in self.stack_values if track and (offset,value) in other.stack_values)
+        return Facts(full,flags,self.rax if 'rax' in full and self.rax==other.rax else None,partial,self.vectors&other.vectors,constants,track,values,slots)
+    def put(self,dst,constant=None,*,w=64,lsb=0,stack_delta=None):
         old=self.known(dst);field=ir.mask(w)<<lsb;new=MASK if w>=32 else old|field
         full=(self.defined|{dst}) if new==MASK else (self.defined-{dst})
         parts=dict(self.partial);parts.pop(dst,None)
@@ -72,9 +91,10 @@ class Facts:
         rax=value if dst=='rax' else self.rax
         constants=dict(self.constants);constants.pop(dst,None)
         if self.track_constants and dst not in ('rax','rsp') and dst in full and value is not None:constants[dst]=value
-        return Facts(full,self.flags,rax,tuple((r,parts[r]) for r in REGS if r in parts),self.vectors,tuple((r,constants[r]) for r in REGS if r in constants),self.track_constants,self.flag_values)
+        result=Facts(full,self.flags,rax,tuple((r,parts[r]) for r in REGS if r in parts),self.vectors,tuple((r,constants[r]) for r in REGS if r in constants),self.track_constants,self.flag_values,self.stack_values)
+        return result.shift_stack(stack_delta if w==64 and lsb==0 else None) if dst=='rsp' else result
     def forget(self,dst):
-        return Facts(self.defined-{dst},self.flags,None if dst=='rax' else self.rax,tuple((r,m) for r,m in self.partial if r!=dst),self.vectors,tuple((r,v) for r,v in self.constants if r!=dst),self.track_constants,self.flag_values)
+        return Facts(self.defined-{dst},self.flags,None if dst=='rax' else self.rax,tuple((r,m) for r,m in self.partial if r!=dst),self.vectors,tuple((r,v) for r,v in self.constants if r!=dst),self.track_constants,self.flag_values,() if dst=='rsp' else self.stack_values)
 
 
 def u64(value):
@@ -226,6 +246,27 @@ def lower(ins,facts,returns=(),*,allow_read=False,allow_vector=False,allow_linux
             if r not in REGS or r not in facts.defined:err('undefined or unsupported address index')
             out=b.binary('add',out,b.binary('mul',b.read(r),b.const(m.scale),64),64)
         return out
+    def signed64(value):return ((value+(1<<63))&MASK)-(1<<63)
+    def relative_address(op):
+        if op.type!=X86_OP_MEM:return None
+        m=op.mem
+        if not m.base or ins.reg_name(m.base)!='rsp' or m.segment:return None
+        index=facts.value(ins.reg_name(m.index)) if m.index else 0
+        return signed64(m.disp+index*m.scale) if index is not None else None
+    def absolute_address(op):
+        if op.type!=X86_OP_MEM:return None
+        m=op.mem
+        if m.segment:return None
+        base=nxt if m.base==X86_REG_RIP else facts.value(ins.reg_name(m.base)) if m.base else 0
+        index=facts.value(ins.reg_name(m.index)) if m.index else 0
+        return (base+index*m.scale+m.disp)&MASK if base is not None and index is not None else None
+    def disjoint_stack(address,width):
+        return address is not None and width is not None and 0<=address<=MASK and 0<=width<=MASK-address+1 and (width==0 or address+width<=STACK_LO or address>=STACK_TOP)
+    def after_store(op,width):
+        rel=relative_address(op)
+        if rel is not None:return facts.store_relative(rel,width)
+        if disjoint_stack(absolute_address(op),width):return facts
+        return facts.clear_stack()
     def target(op,indirect_kind=None):
         if op.type==X86_OP_IMM:return op.imm&MASK
         if not allow_linux_runtime or indirect_kind not in ('call','jmp') or op.type!=X86_OP_REG:
@@ -314,7 +355,7 @@ def lower(ins,facts,returns=(),*,allow_read=False,allow_vector=False,allow_linux
             if ops[0].type==X86_OP_MEM:
                 if ops[0].size!=16:err('vector move requires 16-byte memory operand')
                 v=vr(ops[1]);b.ops.append(ir.VStore(addr(ops[0]),v,alignment))
-                return go(nxt,facts,True)
+                return go(nxt,after_store(ops[0],16),True)
             dst=xmm(ops[0])
             if ops[1].type!=X86_OP_MEM or ops[1].size!=16:err('vector move requires 16-byte memory operand')
             v=b.vector();b.ops.append(ir.VLoad(v,addr(ops[1]),alignment))
@@ -330,23 +371,24 @@ def lower(ins,facts,returns=(),*,allow_read=False,allow_vector=False,allow_linux
         if op.type==X86_OP_IMM:
             size=ins.imm_size
             if size not in (1,4):err('unsupported push immediate')
-            value=b.const(int.from_bytes(ins.bytes[ins.imm_offset:ins.imm_offset+size],'little',signed=True))
+            known=int.from_bytes(ins.bytes[ins.imm_offset:ins.imm_offset+size],'little',signed=True)&MASK
+            value=b.const(known)
         else:
             if op.type!=X86_OP_REG:err('unsupported push operand')
-            value,_=read(op,64)
-        b.ops.append(ir.Push64('rsp',value));return go(nxt,facts,True)
+            value,known=read(op,64)
+        b.ops.append(ir.Push64('rsp',value));return go(nxt,facts.push_value(known),True)
     if mn=='pop':
         check(1)
         if 'rsp' not in facts.defined:err('undefined guest RSP')
         dst,w,lsb=reg(ops[0])
         if w!=64 or lsb:err('only 64-bit pop supported')
-        out=b.value(64);b.ops.append(ir.Pop64(out,'rsp'));b.write(dst,out);return go(nxt,facts.put(dst),True)
+        out=b.value(64);b.ops.append(ir.Pop64(out,'rsp'));b.write(dst,out);known,after=facts.pop_value();return go(nxt,after.put(dst,known),True)
     if mn in ('mov','movabs'):
         check(2)
         if ops[0].type==X86_OP_MEM:
             w=ops[0].size*8
             if w not in (8,16,32,64) or ops[1].type==X86_OP_MEM:err('unsupported store')
-            v,_=read(ops[1],w);b.ops.append(ir.Store(addr(ops[0]),v));return go(nxt,facts,True)
+            v,_=read(ops[1],w);b.ops.append(ir.Store(addr(ops[0]),v));return go(nxt,after_store(ops[0],w//8),True)
         dst,w,lsb=reg(ops[0]);v,k=read(ops[1],w);b.write(dst,v,lsb)
         return go(nxt,facts.put(dst,k,w=w,lsb=lsb))
     if mn in ('movzx','movsx','movsxd'):
@@ -364,7 +406,8 @@ def lower(ins,facts,returns=(),*,allow_read=False,allow_vector=False,allow_linux
             base=nxt if m.base==X86_REG_RIP else facts.value(ins.reg_name(m.base)) if m.base else 0
             index=facts.value(ins.reg_name(m.index)) if m.index else 0
             if base is not None and index is not None:k=(base+index*m.scale+m.disp)&ir.mask(w)
-        b.write(dst,v,lsb);return go(nxt,facts.put(dst,k,w=w,lsb=lsb))
+        delta=relative_address(ops[1]) if dst=='rsp' and w==64 else None
+        b.write(dst,v,lsb);return go(nxt,facts.put(dst,k,w=w,lsb=lsb,stack_delta=delta))
     if mn in ('xor','add','sub','cmp','test','and','or'):
         check(2);w=ops[0].size*8
         if w not in (8,16,32,64):err('unsupported integer width')
@@ -384,7 +427,8 @@ def lower(ins,facts,returns=(),*,allow_read=False,allow_vector=False,allow_linux
             return go(nxt,facts.put(dst,0,w=w,lsb=lsb).with_flags(fs))
         a,av=read(ops[0],w);c,cv=read(ops[1],w);v=None
         if av is not None and cv is not None:v={'xor':lambda:av^cv,'add':lambda:av+cv,'sub':lambda:av-cv,'and':lambda:av&cv,'or':lambda:av|cv}[mn]()&ir.mask(w)
-        b.write(dst,b.binary(mn,a,c,w,True),lsb);return go(nxt,facts.put(dst,v,w=w,lsb=lsb).with_flags(fs))
+        delta=signed64(cv if mn=='add' else -cv) if dst=='rsp' and w==64 and cv is not None and mn in ('add','sub') else None
+        b.write(dst,b.binary(mn,a,c,w,True),lsb);return go(nxt,facts.put(dst,v,w=w,lsb=lsb,stack_delta=delta).with_flags(fs))
     if mn in ('inc','dec'):
         check(1);dst,w,lsb=reg(ops[0])
         # Register-only FE /0,/1 (8-bit) or FF /0,/1 (16/32/64-bit).
@@ -427,7 +471,7 @@ def lower(ins,facts,returns=(),*,allow_read=False,allow_vector=False,allow_linux
         check(1);cond=condition(mn[3:]);v=b.select(cond,b.const(1,8),b.const(0,8))
         if ops[0].type==X86_OP_MEM:
             if ops[0].size!=1:err('SETcc byte destination required')
-            b.ops.append(ir.Store(addr(ops[0]),v));return go(nxt,facts,True)
+            b.ops.append(ir.Store(addr(ops[0]),v));return go(nxt,after_store(ops[0],1),True)
         dst,w,lsb=reg(ops[0])
         if w!=8:err('SETcc byte destination required')
         b.write(dst,v,lsb);return go(nxt,facts.put(dst,w=w,lsb=lsb))
@@ -445,14 +489,14 @@ def lower(ins,facts,returns=(),*,allow_read=False,allow_vector=False,allow_linux
         if 'rsp' not in facts.defined:err('undefined guest RSP')
         if len(returns)>=MAX_CALL_DEPTH:err('static call depth exceeds limit (recursive calls unsupported)')
         context=returns+(nxt,)
-        return block(ir.Call(ir.Key(dest,context),nxt,'rsp'),[(dest,context,facts)],True)
+        return block(ir.Call(ir.Key(dest,context),nxt,'rsp'),[(dest,context,facts.push_value(nxt))],True)
     if mn=='ret':
         check(0)
         if bytes(ins.bytes)!=b'\xc3':err('only plain near return supported')
         if not returns:err('return without a statically approved continuation')
         if 'rsp' not in facts.defined:err('undefined guest RSP')
         dest,context=returns[-1],returns[:-1]
-        return block(ir.Ret(ir.Key(dest,context),dest,'rsp'),[(dest,context,facts)],True)
+        return block(ir.Ret(ir.Key(dest,context),dest,'rsp'),[(dest,context,facts.shift_stack(8))],True)
     if mn=='jmp':check(1);return go(target(ops[0],'jmp'),facts)
     if mn.startswith('j') and mn!='jmp':
         check(1);dest=target(ops[0]);v=condition(mn[1:])
@@ -483,6 +527,12 @@ def lower(ins,facts,returns=(),*,allow_read=False,allow_vector=False,allow_linux
             if service in ('read','write'):err('undefined syscall argument RSI/RDX' if allow_read else 'undefined syscall write argument RSI/RDX')
             err(f'undefined syscall argument for {service}: '+','.join(r.upper() for r in regs if r not in facts.defined))
         after=facts.put('rax').put('rcx',nxt).forget('r11').with_flags(())
+        # Services with a potential guest-memory write may alias saved stack
+        # values. mmap_anon is confined to the schema-disjoint virtual arena;
+        # write/writev/open_denied/ioctl_nontty/set_tid_address never write guest memory.
+        if service=='read' and not disjoint_stack(facts.value('rsi'),facts.value('rdx')):after=after.clear_stack()
+        if service=='arch_prctl' and facts.value('rdi')!=0x1002 and not disjoint_stack(facts.value('rsi'),8):after=after.clear_stack()
+        if service=='poll_stdio' and not disjoint_stack(facts.value('rdi'),24):after=after.clear_stack()
         args=tuple(b.read(r) for r in regs)
         return block(ir.Syscall(service,args,'rax',ir.Key(nxt,returns),(('rcx',b.const(nxt)),),('r11',),ir.FLAGS),[(nxt,returns,after)],True)
     err('instruction unsupported')
