@@ -258,6 +258,20 @@ class VirtuMeraTests(unittest.TestCase):
             name: hashlib.sha256((GAME / name).read_bytes()).hexdigest()
             for name in ("entry_argv.S", "virtumera.c")
         })
+        self.assertEqual(set(manifest["tool_versions"]),
+                         {"gcc", "as", "ld", "qemu-aarch64", "qemu-riscv64"})
+        self.assertEqual(set(manifest["compiler_versions"]),
+                         {"x86_64", "aarch64", "riscv64"})
+        probes = list(manifest["tool_versions"].values())
+        for target in manifest["compiler_versions"].values():
+            self.assertIn("compiler", target)
+            probes.extend(target.values())
+        for result in probes:
+            if result["status"] == "ok":
+                self.assertTrue(result["version"].strip())
+            else:
+                self.assertEqual(result["status"], "unavailable")
+                self.assertTrue("error" in result or "exit_status" in result)
         self.assertEqual(manifest["source"]["execution"], "native")
         for target, record in manifest["translations"].items():
             self.assertEqual(record["architecture"], target)
