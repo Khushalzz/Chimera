@@ -404,12 +404,18 @@ def lower(ins,facts,returns=(),*,allow_read=False,allow_vector=False,allow_linux
         check(0)
         services={1:('write',('rdi','rsi','rdx')),60:('exit',('rdi',))}
         if allow_read:services[0]=('read',('rdi','rsi','rdx'))
-        if allow_linux_runtime:services.update({9:('mmap_anon',('rdi','rsi','rdx','r10','r8','r9')),158:('arch_prctl',('rdi','rsi')),218:('set_tid_address',('rdi',))})
+        if allow_linux_runtime:
+            if bytes(ins.bytes)!=b'\x0f\x05':err('unsupported Linux syscall encoding')
+            services.update({9:('mmap_anon',('rdi','rsi','rdx','r10','r8','r9')),
+                             158:('arch_prctl',('rdi','rsi')),218:('set_tid_address',('rdi',)),
+                             7:('poll_stdio',('rdi','rsi','rdx')),2:('open_denied',('rdi','rsi','rdx')),
+                             16:('ioctl_nontty',('rdi','rsi','rdx')),20:('writev_stdio',('rdi','rsi','rdx')),
+                             231:('exit',('rdi',))})
         if 'rax' not in facts.defined or facts.rax not in services:
             err('only statically resolved Linux x86-64 permitted syscalls supported' if allow_read or allow_linux_runtime else 'only statically resolved Linux x86-64 syscall write(1)/exit(60) supported')
         service,regs=services[facts.rax]
         if 'rdi' not in facts.defined:err('undefined syscall argument RDI')
-        if facts.rax==60:return block(ir.Exit(b.read('rdi')),[])
+        if service=='exit':return block(ir.Exit(b.read('rdi')),[])
         if not set(regs)<=facts.defined:
             if service in ('read','write'):err('undefined syscall argument RSI/RDX' if allow_read else 'undefined syscall write argument RSI/RDX')
             err(f'undefined syscall argument for {service}: '+','.join(r.upper() for r in regs if r not in facts.defined))
