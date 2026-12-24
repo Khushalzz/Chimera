@@ -4,7 +4,32 @@ A tiny original terminal grid puzzle for the CHIMERA binary-only translation dem
 
 This is a freestanding Linux executable: the x86-64 guest contains no libc or external assets and uses only bounded memory, arithmetic, direct control flow, and Linux `write` / `exit`. The original input is compiled and stripped, then given to CHIMERA as ELF machine bytes alone. The default entry demonstrates a deterministic replay. The separate process-entry variant below accepts a real move string via argv; neither variant provides an interactive input loop or rendering-engine compatibility.
 
-## Build and demonstrate
+## One-command verified build (recommended)
+
+On x86-64 Linux with GNU GCC/binutils, CHIMERA dependencies, static cross
+compilers (GNU or Zig) for ARM64 and RV64, and both QEMU user-mode execution
+oracles installed, run from the repository root:
+
+```sh
+python scripts/build_virtumera.py --out ./virtumera-build
+python scripts/build_virtumera.py --out ./virtumera-my-moves --moves RDL
+```
+
+Each command creates a *new* directory containing the original stripped x86-64
+guest ELF, three AOT translated ELFs (x86-64, AArch64, RV64), actual execution
+stdout/stderr files for each and a JSON manifest with binary SHA-256, sizes,
+guest argv snapshot, execution method, exit status and exact byte-and-status
+parity. The native game and translated x86 run directly; QEMU executes the two
+foreign ELFs for comparison only, and is not a translation backend. The script
+prints the actual reference replay and returns 0 for verified parity even if
+the puzzle was legitimately lost (the recorded game exit is 1). It returns
+nonzero for mismatch or build/dependency errors. No external binary input is
+accepted. Choose a fresh output path for each run; existing directories are
+refused. Reproducibility requires the same compiler versions and argv snapshot,
+including the original executable's path; the manifest records actual hashes,
+not a claim of identical binaries across toolchains or paths.
+
+## Build and demonstrate manually
 
 Require an x86-64 Linux machine, GNU GCC/binutils, CHIMERA's usual dependencies, an AArch64 cross compiler (or Zig), and `qemu-aarch64` for observing the foreign executable if the test host is x86-64.
 
