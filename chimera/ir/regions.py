@@ -151,15 +151,48 @@ def check_extraction(registers,region,*,cases=10000,seed=0):
         if original!=flat:return RegionCheck(False,n,r,f,'state or first fault mismatch')
     return RegionCheck(True,cases)
 
+def forward_written_registers(registers,block):
+    """Forward only exact slices proved defined by earlier explicit writes.
+
+    The prior WriteReg stays in place. Merge invalidates every overlapping
+    cached slice; replace/zero_extend invalidate the whole register. A
+    zero_extend write caches only its explicitly supplied low slice, so this
+    pass never synthesizes a wider read or infers high-byte knowledge.
+    """
+    from .optimize import _map
+    check_contract(registers,block,block,None,None)
+    written={};aliases={};effects=[]
+    def resolve(a):return aliases.get(a.id,a) if type(a) is ir.Value else a
+    for original in block.effects:
+        e=_map(original,resolve)
+        if type(e) is ir.ReadReg:
+            key=(e.reg,e.lsb,e.out.ty)
+            if key in written:
+                aliases[e.out.id]=written[key]
+                continue
+        elif type(e) is ir.WriteReg:
+            lo=e.lsb;hi=lo+e.src.ty
+            for k in tuple(written):
+                reg,start,width=k
+                if reg==e.reg and (e.policy!='merge' or (start<hi and lo<start+width)):
+                    del written[k]
+            written[(e.reg,lo,e.src.ty)]=e.src
+        effects.append(e)
+    out=replace(block,effects=tuple(effects),terminator=_map(block.terminator,resolve))
+    check_contract(registers,block,out,None,None)
+    return out
+
 def propose_region(registers,region,*,timeout_ms=5000):
     """Standalone candidate, never installed. Separate extraction and proof."""
     from ..superopt import LocalRuleProvider,cost
     extraction=check_extraction(registers,region)
     if not extraction.passed:return RegionProposal(extraction,None,VerificationResult(COUNTEREXAMPLE,extraction.reason,extraction.input_regs,extraction.input_flags))
-    before=region.flattened;proposal=LocalRuleProvider().propose(before)
-    if proposal is None or proposal.block==before or cost(proposal.block)>=cost(before):
+    before=region.flattened
+    forwarded=forward_written_registers(registers,before)
+    proposal=LocalRuleProvider().propose(forwarded)
+    after=forwarded if proposal is None else proposal.block
+    if after==before or cost(after)>=cost(before):
         return RegionProposal(extraction,None,VerificationResult(UNSUPPORTED,'no structural improvement'))
-    after=proposal.block
     fuzz=fuzz_equivalent(registers,before,after,cases=10000,seed=0)
     verdict=verify_equivalent(registers,before,after,timeout_ms=timeout_ms) if fuzz.status==TESTED_NO_COUNTEREXAMPLE else fuzz
     return RegionProposal(extraction,after if verdict.status==PROVEN_EQUIVALENT else None,verdict)
