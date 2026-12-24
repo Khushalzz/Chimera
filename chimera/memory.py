@@ -8,6 +8,9 @@ MAX_MEMORY = 64 * 1024 * 1024
 STACK_SIZE = 64 * 1024
 STACK_TOP = 0x00007fff_ffff_0000
 WIDTHS = (1, 2, 4, 8)
+VIRTUAL_ARENA_LO=0x00006000_00000000
+VIRTUAL_ARENA_SIZE=16*1024*1024
+PAGE_SIZE=4096
 
 class MemoryFault(ValueError):
     pass
@@ -53,6 +56,18 @@ class GuestMemory:
                     raise MemoryFault(f'permission denied at 0x{address:x}')
                 return r,address-r.base
         raise MemoryFault(f'unmapped or cross-region access 0x{address:x}+{size}')
+
+    def map_zero_rw(self,address:int,size:int)->None:
+        """Add a bounded zero-filled guest-only RW region in reserved arena."""
+        if type(address) is not int or type(size) is not int or size<=0 or address%PAGE_SIZE or size%PAGE_SIZE or address<VIRTUAL_ARENA_LO or address+size>VIRTUAL_ARENA_LO+VIRTUAL_ARENA_SIZE:
+            raise MemoryFault('invalid virtual mapping extent')
+        if any(address<r.end and r.base<address+size for r in self._regions):
+            raise MemoryFault('overlapping virtual mapping')
+        if sum(len(r.data) for r in self._regions)+size>MAX_MEMORY:
+            raise MemoryFault('guest memory limit exceeded')
+        data=bytearray(size)
+        self._regions.append(_Region(address,data,PF_R|PF_W))
+        self._regions.sort(key=lambda r:r.base)
 
     def read(self,address:int,size:int)->bytes:
         r,i=self._resolve(address,size,PF_R)
