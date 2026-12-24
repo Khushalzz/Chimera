@@ -51,6 +51,51 @@ class OwnedLibcProbeTests(unittest.TestCase):
         self.assertEqual(invalid.returncode, 2)
         self.assertIn(b"invalid choice", invalid.stderr)
 
+    def test_tls_profile_preserves_legacy_loader_rejection(self):
+        from unittest.mock import patch
+        from chimera import elf, linux_guest_abi
+        from chimera.x86_lifter import Unsupported
+        calls=[]
+        admitted=object()
+        def load(path, *, allow_tls_metadata=False):
+            calls.append(("load",allow_tls_metadata))
+            if not allow_tls_metadata:raise ValueError("dynamic linking and TLS are unsupported")
+            return admitted
+        def lift(image, argv, *, allow_vector=False, allow_linux_runtime=False):
+            self.assertIs(image,admitted)
+            self.assertEqual(argv[-1],b"x")
+            calls.append(("lift",allow_vector,allow_linux_runtime))
+            raise Unsupported("fixture first unsupported instruction")
+        with patch.object(elf,"load_supported_elf",load), patch.object(linux_guest_abi,"lift_x86_process",lift):
+            result=probe.lift_profiles(Path("owned-fixture"),("x",))
+        self.assertEqual(calls,[("load",False),("load",True),("lift",True,True)])
+        self.assertEqual(result[0],{"profile":"loader","status":"rejected","first_reason":"dynamic linking and TLS are unsupported"})
+        self.assertEqual(result[1],{"profile":"linux_entry+vector+runtime+tls_metadata",
+                                   "options":{"allow_vector":True,"allow_linux_runtime":True},
+                                   "loader_options":{"allow_tls_metadata":True},
+                                   "status":"unsupported","first_reason":"fixture first unsupported instruction"})
+
+    def test_tls_profile_when_available_independently_rejects_or_admits(self):
+        from unittest.mock import patch
+        from chimera import elf,linux_guest_abi
+        def lift(image,argv,*,allow_vector=False,allow_linux_runtime=False):return object()
+        def load_old(path):return object()
+        def load_reject(path,*,allow_tls_metadata=False):
+            if allow_tls_metadata:raise ValueError("missing PHDR")
+            return object()
+        def load_ok(path,*,allow_tls_metadata=False):return object()
+        for loader,extra_status in ((load_old,None),(load_reject,"rejected"),(load_ok,"admitted_not_executed")):
+            with self.subTest(loader=loader.__name__), patch.object(elf,"load_supported_elf",loader), patch.object(linux_guest_abi,"lift_x86_process",lift):
+                result=probe.lift_profiles(Path("owned-fixture"))
+                self.assertEqual([r["profile"] for r in result[:3]],["linux_entry","linux_entry+vector","linux_entry+vector+runtime"])
+                self.assertTrue(all(r["status"]=="admitted_not_executed" for r in result[:3]))
+                if extra_status is None:self.assertEqual(len(result),3)
+                else:
+                    self.assertEqual(len(result),4)
+                    self.assertEqual(result[3]["status"],extra_status)
+                    self.assertEqual(result[3]["loader_options"],{"allow_tls_metadata":True})
+                    if extra_status=="rejected":self.assertEqual(result[3]["first_reason"],"missing PHDR")
+
     def check_fixture(self, key, command_args, fixture_path, args, expected):
         if platform.system() != "Linux" or platform.machine().lower() not in ("x86_64", "amd64"):
             self.skipTest("x86-64 Linux native oracle required")
@@ -83,6 +128,13 @@ class OwnedLibcProbeTests(unittest.TestCase):
             self.assertEqual(len(runtime), 1)
             self.assertEqual(runtime[0]["options"],
                              {"allow_vector": True, "allow_linux_runtime": True})
+        from chimera.elf import load_supported_elf
+        if ("allow_tls_metadata" in inspect.signature(load_supported_elf).parameters
+                and "allow_linux_runtime" in inspect.signature(lift_x86_process).parameters):
+            tls = [r for r in report["chimera_static_admission"] if r["profile"] == "linux_entry+vector+runtime+tls_metadata"]
+            self.assertEqual(len(tls),1)
+            self.assertEqual(tls[0]["loader_options"],{"allow_tls_metadata":True})
+            self.assertEqual(tls[0]["options"],{"allow_vector":True,"allow_linux_runtime":True})
         for outcome in report["chimera_static_admission"]:
             self.assertIn(outcome["status"],
                           ("unsupported", "rejected", "admitted_not_executed"))
