@@ -1,0 +1,183 @@
+"""Lazy block-native JIT for admitted owned scalar guest IR fixtures.
+No guest machine bytes executed directly; no guest address is a host pointer.
+"""
+from __future__ import annotations
+from collections import Counter
+from dataclasses import dataclass
+import ctypes,math,time
+from .ir import schema as s
+from .elf import Segment,PF_R,PF_W
+from .memory import GuestMemory,MemoryFault
+from .jit import _backend,BackendUnavailable,backend_status
+
+MAX_BLOCKS=512
+MAX_STEPS=1_000_000
+MAX_OUTPUT=4*1024*1024
+FAULT=0xffffffff
+EXIT=0xfffffffe
+WRITE=0xfffffffd
+SCALAR=(s.ReadReg,s.WriteReg,s.ReadFlag,s.WriteFlag,s.Alu,s.Cast,s.BoolNot,s.Select)
+TERMS=(s.Goto,s.Branch,s.Exit,s.Syscall)
+class DBTUnsupported(ValueError):pass
+class DBTFault(ValueError):pass
+
+@dataclass(frozen=True)
+class DBTResult:
+    status:int
+    stdout:bytes
+    stderr:bytes
+    steps:int
+    fault:str|None
+    compiled_blocks:int
+    hot_counts:tuple[tuple[int,int],...]
+
+def admit(p:s.Program)->None:
+    s.validate(p)
+    if len(p.blocks)>MAX_BLOCKS:raise DBTUnsupported('DBT block cap exceeded')
+    for b in p.blocks:
+        if b.key.context:raise DBTUnsupported('DBT call context unsupported')
+        if type(b.terminator) not in TERMS:raise DBTUnsupported(f'DBT unsupported terminator {type(b.terminator).__name__}')
+        for op in b.effects:
+            if type(op) not in SCALAR:raise DBTUnsupported(f'DBT unsupported effect {type(op).__name__}')
+
+class GuestState:
+    """Fixed value/known-mask arrays; Python GuestMemory owns bounded byte mappings."""
+    def __init__(self,p):
+        self.widths={r.name:r.width for r in p.registers};self.regs={r.name:i for i,r in enumerate(p.registers)}
+        n=len(self.regs);self.known={name:n+i for name,i in self.regs.items()}
+        self.flags={name:2*n+i for i,name in enumerate(s.FLAGS)}
+        self.flag_known={name:2*n+len(s.FLAGS)+i for i,name in enumerate(s.FLAGS)}
+        self.exit_slot=2*n+2*len(s.FLAGS);self.arg_slots=tuple(range(self.exit_slot+1,self.exit_slot+4))
+        self.words=(ctypes.c_uint64*(self.exit_slot+4))()
+        for name,v,k in p.initial_regs:self.words[self.regs[name]]=v;self.words[self.known[name]]=k
+        for name,v in p.initial_flags:
+            if v is not None:self.words[self.flags[name]]=int(v);self.words[self.flag_known[name]]=1
+        segments=list(p.segments);self.stack=p.stack
+        if p.stack:segments.append(Segment(p.stack.base,b'',p.stack.size,PF_R|PF_W))
+        self.memory=GuestMemory(segments);self.pc=p.entry
+    def set_reg(self,name,value):
+        m=s.mask(self.widths[name]);self.words[self.regs[name]]=value&m;self.words[self.known[name]]=m
+    def read_memory(self,addr,count):
+        if count==0:return b''
+        if self.stack and self.stack.base<=addr<self.stack.top:
+            raise DBTFault('undefined synthetic stack read')
+        try:return self.memory.read(addr,count)
+        except MemoryFault as e:raise DBTFault(f'guest memory fault: {e}') from e
+
+class NativeBlock:
+    def __init__(self,engine,module,fn):self.engine,self.module,self.fn=engine,module,fn
+    def __call__(self,state):return int(self.fn(state.words))
+
+def _compile(block,state,indices):
+    llvm,ir,tm,triple=_backend()
+    i64=ir.IntType(64);i32=ir.IntType(32);i1=ir.IntType(1)
+    mod=ir.Module(name='chimera_dbt');mod.triple=triple;mod.data_layout=str(tm.target_data)
+    fn=ir.Function(mod,ir.FunctionType(i32,[i64.as_pointer()]),name='chimera_block')
+    entry=fn.append_basic_block('entry');bad=fn.append_basic_block('undefined_state')
+    ir.IRBuilder(bad).ret(ir.Constant(i32,FAULT));b=ir.IRBuilder(entry);values={};guards=0
+    def const(v,ty=i64):return ir.Constant(ty,v)
+    def ty(t):return i1 if t=='bool' else ir.IntType(t)
+    def ptr(slot):return b.gep(fn.args[0],[const(slot,i32)],inbounds=True)
+    def get(slot):return b.load(ptr(slot))
+    def put(slot,v):b.store(v,ptr(slot))
+    def as64(v):return v if v.type==i64 else b.zext(v,i64)
+    def atom(a):return const(int(a.value),ty(a.ty)) if type(a) is s.Const else values[a.id]
+    def define(v,result):values[v.id]=result
+    def guard(ok):
+        nonlocal guards
+        guards+=1;follow=fn.append_basic_block(f'checked{guards}');b.cbranch(ok,follow,bad);b.position_at_end(follow)
+    def nz(v):return b.icmp_unsigned('!=',v,const(0,v.type))
+    for op in block.effects:
+        if type(op) is s.ReadReg:
+            field=s.mask(op.out.ty)<<op.lsb;k=get(state.known[op.reg])
+            guard(b.icmp_unsigned('==',b.and_(k,const(field)),const(field)))
+            v=get(state.regs[op.reg]);v=b.lshr(v,const(op.lsb)) if op.lsb else v
+            define(op.out,v if op.out.ty==64 else b.trunc(v,ty(op.out.ty)))
+        elif type(op) is s.WriteReg:
+            v=as64(atom(op.src));full=s.mask(state.widths[op.reg]);field=s.mask(op.src.ty)<<op.lsb
+            if op.policy in ('replace','zero_extend'):
+                put(state.regs[op.reg],v);put(state.known[op.reg],const(full))
+            else:
+                old=get(state.regs[op.reg]);k=get(state.known[op.reg]);shifted=b.shl(v,const(op.lsb)) if op.lsb else v
+                put(state.regs[op.reg],b.or_(b.and_(old,const(full^field)),shifted));put(state.known[op.reg],b.or_(k,const(field)))
+        elif type(op) is s.ReadFlag:
+            guard(nz(get(state.flag_known[op.name])));define(op.out,b.trunc(get(state.flags[op.name]),i1))
+        elif type(op) is s.WriteFlag:
+            if op.src is None:put(state.flag_known[op.name],const(0))
+            else:put(state.flags[op.name],as64(atom(op.src)));put(state.flag_known[op.name],const(1))
+        elif type(op) is s.Alu:
+            a,c=atom(op.lhs),atom(op.rhs);t=a.type;w=op.out.ty
+            right=b.and_(c,const(w-1,t)) if op.op in ('shl','lshr','ashr') else c
+            v={'add':b.add,'sub':b.sub,'mul':b.mul,'and':b.and_,'or':b.or_,'xor':b.xor,'shl':b.shl,'lshr':b.lshr,'ashr':b.ashr}[op.op](a,right)
+            define(op.out,v)
+            for name,out in op.flags:
+                if name=='zero':value=b.icmp_unsigned('==',v,const(0,t))
+                elif name=='sign':value=nz(b.and_(v,const(1<<(w-1),t)))
+                elif name=='carry':value=b.icmp_unsigned('<',v,a)
+                elif name=='borrow':value=b.icmp_unsigned('<',a,c)
+                elif name=='aux':value=nz(b.and_(b.xor(b.xor(a,c),v),const(16,t)))
+                elif name=='overflow':
+                    x=b.xor(a,c)
+                    if op.op=='add':x=b.xor(x,const(s.mask(w),t))
+                    value=nz(b.and_(b.and_(x,b.xor(a,v)),const(1<<(w-1),t)))
+                elif name=='parity':
+                    x=b.and_(v,const(255,t))
+                    for shift in (4,2,1):x=b.xor(x,b.lshr(x,const(shift,t)))
+                    value=b.icmp_unsigned('==',b.and_(x,const(1,t)),const(0,t))
+                else:raise DBTUnsupported('unsupported ALU flag')
+                define(out,value)
+        elif type(op) is s.Cast:
+            method={'trunc':b.trunc,'zext':b.zext,'sext':b.sext}[op.kind];define(op.out,method(atom(op.src),ty(op.out.ty)))
+        elif type(op) is s.BoolNot:define(op.out,b.xor(atom(op.src),const(1,i1)))
+        elif type(op) is s.Select:define(op.out,b.select(atom(op.cond),atom(op.yes),atom(op.no)))
+        else:raise DBTUnsupported('unsupported native effect')
+    t=block.terminator
+    if type(t) is s.Goto:b.ret(const(indices[t.target],i32))
+    elif type(t) is s.Branch:b.ret(b.select(atom(t.cond),const(indices[t.yes],i32),const(indices[t.no],i32)))
+    elif type(t) is s.Exit:put(state.exit_slot,b.and_(atom(t.status),const(255)));b.ret(const(EXIT,i32))
+    elif type(t) is s.Syscall:
+        for slot,a in zip(state.arg_slots,t.args):put(slot,atom(a))
+        b.ret(const(WRITE,i32))
+    else:raise DBTUnsupported('unsupported native terminator')
+    module=llvm.parse_assembly(str(mod));module.verify()
+    engine=llvm.create_mcjit_compiler(llvm.parse_assembly(''),tm);engine.add_module(module);engine.finalize_object()
+    addr=engine.get_function_address('chimera_block')
+    if not addr:raise BackendUnavailable('LLVM did not produce callable block')
+    sig=ctypes.CFUNCTYPE(ctypes.c_uint32,ctypes.POINTER(ctypes.c_uint64))
+    return NativeBlock(engine,module,sig(addr))
+
+def execute(p:s.Program,*,max_steps:int=MAX_STEPS,output_limit:int=MAX_OUTPUT,timeout:float=30.0)->DBTResult:
+    admit(p)
+    if type(max_steps) is not int or not 1<=max_steps<=MAX_STEPS:raise ValueError('invalid DBT step budget')
+    if type(output_limit) is not int or not 0<=output_limit<=MAX_OUTPUT:raise ValueError('invalid DBT output budget')
+    if not math.isfinite(timeout) or timeout<=0:raise ValueError('invalid DBT timeout')
+    state=GuestState(p);blocks=tuple(sorted(p.blocks,key=lambda b:b.key));indices={b.key:i for i,b in enumerate(blocks)}
+    cache={};hits=Counter();out=bytearray();err=bytearray();steps=0;deadline=time.monotonic()+timeout
+    def finish(status,fault=None):
+        if fault:err.extend(('CHIMERA: '+fault+'\n').encode())
+        return DBTResult(status,bytes(out),bytes(err),steps,fault,len(cache),tuple(sorted(hits.items())))
+    try:
+        while True:
+            if time.monotonic()>deadline:raise DBTFault('DBT timeout')
+            if state.pc not in indices:raise DBTFault('guest PC outside admitted table')
+            i=indices[state.pc];b=blocks[i];cost=1+len(b.effects)
+            if cost>max_steps-steps:raise DBTFault('DBT step budget exceeded')
+            if i not in cache:cache[i]=_compile(b,state,indices)
+            if time.monotonic()>deadline:raise DBTFault('DBT timeout during compilation')
+            steps+=cost;hits[b.key.pc]+=1;action=cache[i](state);t=b.terminator
+            if action==FAULT:raise DBTFault('undefined architectural state')
+            if action==EXIT and type(t) is s.Exit:return finish(int(state.words[state.exit_slot]))
+            if action==WRITE and type(t) is s.Syscall:
+                fd,addr,count=(int(state.words[i]) for i in state.arg_slots)
+                if fd not in (1,2):raise DBTFault('only stdout/stderr supported by write shim')
+                if count>output_limit-len(out)-len(err):raise DBTFault('DBT output budget exceeded')
+                data=state.read_memory(addr,count);(out if fd==1 else err).extend(data)
+                state.set_reg(t.result_reg,count)
+                for name,c in t.set_regs:state.set_reg(name,c.value)
+                for name in t.undef_regs:state.words[state.known[name]]=0
+                for name in t.undef_flags:state.words[state.flag_known[name]]=0
+                state.pc=t.next;continue
+            successor=(t.target,) if type(t) is s.Goto else (t.yes,t.no) if type(t) is s.Branch else ()
+            if action>=len(blocks) or blocks[action].key not in successor:raise DBTFault('native block returned unapproved successor')
+            state.pc=blocks[action].key
+    except DBTFault as e:return finish(125,str(e))
