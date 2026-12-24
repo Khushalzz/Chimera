@@ -84,7 +84,10 @@ class RuntimeTests(unittest.TestCase):
             s.Block(K0,(s.Load(bss,C(0x2008)),s.Load(first,C(0x2000)),
                 s.Store(C(0x2004),s.Const(0x44332211,32)),s.Store(C(0x2006),s.Const(0xaa,8)),
                 s.Load(actual,C(0x2004)),s.Alu(s.Value(5,32),'sub',actual,s.Const(0x44aa2211,32),(('zero',ok),)),
-                s.Select(status,ok,C(1),C(9))),s.Syscall('write',(status,C(0x2004),C(4)),'n',K1)),
+                s.Alu(s.Value(6,32),'sub',bss,s.Const(0,32),(('zero',BOOL(7)),)),
+                s.Alu(s.Value(8,16),'sub',first,s.Const(0x201,16),(('zero',BOOL(9)),)),
+                s.Select(status,ok,C(1),C(9)),s.Select(V(10),BOOL(7),status,C(9)),
+                s.Select(V(11),BOOL(9),V(10),C(9))),s.Syscall('write',(V(11),C(0x2004),C(4)),'n',K1)),
             s.Block(K1,(),s.Exit(C(42))),
         ),segments=(Segment(0x2000,b'\x01\x02',16,PF_R|PF_W),))
         r=self.differential(p)
@@ -109,6 +112,22 @@ class RuntimeTests(unittest.TestCase):
         p=replace(program((s.Block(K0,(s.Store(C(0x3004),s.Const(42,8)),s.Load(V(0),C(0x3004))),s.Exit(V(0))),)),stack=s.Stack(0x3000,16))
         r=self.differential(p);self.assertEqual(r.status,125);self.assertIn('undefined synthetic stack',r.fault)
         self.assertEqual((r.memory_reads,r.memory_writes),(0,1))
+    def test_owned_bitcount_c(self):
+        import platform,shutil,subprocess
+        cc=shutil.which('gcc')
+        if not cc or platform.system()!='Linux' or platform.machine().lower() not in ('x86_64','amd64'):
+            self.skipTest('native x86-64 Linux GCC required for C fixture')
+        source=Path(__file__).parent/'fixtures'/'dbt_bitcount.c'
+        with tempfile.TemporaryDirectory() as td:
+            elf=Path(td)/'owned-bitcount'
+            subprocess.run([cc,'-O2','-ffreestanding','-fno-builtin','-fno-tree-vectorize','-fno-unroll-loops',
+                '-fno-stack-protector','-fno-pie','-no-pie','-nostdlib','-static','-Wl,-e,_start','-Wl,--build-id=none',
+                '-s',str(source),'-o',str(elf)],capture_output=True,check=True,timeout=30)
+            native=subprocess.run([str(elf)],capture_output=True,check=False,timeout=5)
+            p=lift_image(load_supported_elf(elf));r=self.differential(p)
+            self.assertEqual((native.returncode,native.stdout,native.stderr),(32,b'',b''))
+            self.assertEqual((r.status,r.stdout,r.stderr),(native.returncode,native.stdout,native.stderr))
+            self.assertGreater(r.memory_reads,0);self.assertGreater(r.memory_writes,0);self.assertGreater(max(dict(r.hot_counts).values()),1)
     def test_step_budget_and_bad_successor(self):
         p=program((s.Block(K0,(),s.Goto(K0)),))
         r=dbt.execute(p,max_steps=4)
