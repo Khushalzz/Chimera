@@ -124,16 +124,47 @@ class GuestState:
         self.load_cb=None;self.store_cb=None
 
 class NativeBlock:
-    def __init__(self,engine,module,fn):self.engine,self.module,self.fn=engine,module,fn
-    def __call__(self,state):return int(self.fn(state.words,state.load_cb,state.store_cb))
+    def __init__(self,engine,module,fn,owns_engine=True):
+        self.engine,self.module,self.fn=engine,module,fn
+        self.owns_engine=owns_engine
+    def __call__(self,state):
+        if self.fn is None:raise RuntimeError('closed native block')
+        return int(self.fn(state.words,state.load_cb,state.store_cb))
+    def close(self):
+        # No ctypes function may be called once its code has been released.
+        self.fn=None;self.module=None
+        engine,self.engine=self.engine,None
+        if self.owns_engine and engine is not None:engine.close()
 
-def _compile(block,state,indices):
-    llvm,ir,tm,triple=_backend()
+class SharedEngine:
+    """One run's LLVM engine; no global code cache or guest-derived host names."""
+    def __init__(self):
+        self.backend=_backend()
+        llvm,_,tm,_=self.backend
+        self.engine=llvm.create_mcjit_compiler(llvm.parse_assembly(''),tm)
+        self.symbols=set()
+    def add(self,module,name):
+        if self.engine is None or name in self.symbols:raise BackendUnavailable('invalid DBT engine/symbol state')
+        # Ownership moves to the engine. Retain all modules until this run ends.
+        self.engine.add_module(module)
+        self.symbols.add(name)
+        self.engine.finalize_object()
+        addr=self.engine.get_function_address(name)
+        if not addr:raise BackendUnavailable('LLVM did not produce callable block')
+        return addr
+    def close(self):
+        engine,self.engine=self.engine,None
+        if engine is not None:engine.close()
+        self.symbols.clear();self.backend=None
+
+def _compile(block,state,indices,shared=None):
+    llvm,ir,tm,triple=_backend() if shared is None else shared.backend
+    symbol='chimera_block' if shared is None else f'chimera_block_{indices[block.key]}'
     i64=ir.IntType(64);i32=ir.IntType(32);i1=ir.IntType(1)
     mod=ir.Module(name='chimera_dbt');mod.triple=triple;mod.data_layout=str(tm.target_data)
     load_ty=ir.FunctionType(i32,[i64,i32]).as_pointer()
     store_ty=ir.FunctionType(i32,[i64,i32,i64]).as_pointer()
-    fn=ir.Function(mod,ir.FunctionType(i32,[i64.as_pointer(),load_ty,store_ty]),name='chimera_block')
+    fn=ir.Function(mod,ir.FunctionType(i32,[i64.as_pointer(),load_ty,store_ty]),name=symbol)
     entry=fn.append_basic_block('entry');bad=fn.append_basic_block('undefined_state');bad_mem=fn.append_basic_block('checked_memory_fault');bad_stack=fn.append_basic_block('checked_stack_fault')
     ir.IRBuilder(bad).ret(ir.Constant(i32,FAULT));ir.IRBuilder(bad_mem).ret(ir.Constant(i32,MEMFAULT));ir.IRBuilder(bad_stack).ret(ir.Constant(i32,STACKFAULT))
     b=ir.IRBuilder(entry);values={};guards=0
@@ -230,20 +261,30 @@ def _compile(block,state,indices):
     elif type(t) in (s.Ret,s.LinkRet):b.ret(const(RET,i32))
     else:raise DBTUnsupported('unsupported native terminator')
     module=llvm.parse_assembly(str(mod));module.verify()
-    engine=llvm.create_mcjit_compiler(llvm.parse_assembly(''),tm);engine.add_module(module);engine.finalize_object()
-    addr=engine.get_function_address('chimera_block')
-    if not addr:raise BackendUnavailable('LLVM did not produce callable block')
     sig=ctypes.CFUNCTYPE(ctypes.c_uint32,ctypes.POINTER(ctypes.c_uint64),LOAD_CB,STORE_CB)
-    return NativeBlock(engine,module,sig(addr))
+    if shared is not None:
+        addr=shared.add(module,symbol)
+        return NativeBlock(shared.engine,module,sig(addr),owns_engine=False)
+    engine=llvm.create_mcjit_compiler(llvm.parse_assembly(''),tm)
+    try:
+        engine.add_module(module);engine.finalize_object()
+        addr=engine.get_function_address(symbol)
+        if not addr:raise BackendUnavailable('LLVM did not produce callable block')
+        return NativeBlock(engine,module,sig(addr))
+    except BaseException:
+        engine.close()
+        raise
 
-def execute(p:s.Program,*,max_steps:int=MAX_STEPS,output_limit:int=MAX_OUTPUT,timeout:float=30.0,stdin:bytes|None=None)->DBTResult:
+def execute(p:s.Program,*,max_steps:int=MAX_STEPS,output_limit:int=MAX_OUTPUT,timeout:float=30.0,stdin:bytes|None=None,shared_engine:bool=False)->DBTResult:
     admit(p)
+    if type(shared_engine) is not bool:raise ValueError('invalid DBT engine mode')
     virtual_input=input_for_program(p,stdin)
     if type(max_steps) is not int or not 1<=max_steps<=MAX_STEPS:raise ValueError('invalid DBT step budget')
     if type(output_limit) is not int or not 0<=output_limit<=MAX_OUTPUT:raise ValueError('invalid DBT output budget')
     if not math.isfinite(timeout) or timeout<=0:raise ValueError('invalid DBT timeout')
     state=GuestState(p);blocks=tuple(sorted(p.blocks,key=lambda b:b.key));indices={b.key:i for i,b in enumerate(blocks)}
     cache={};hits=Counter();out=bytearray();err=bytearray();steps=0;deadline=time.monotonic()+timeout
+    shared=None
     def finish(status,fault=None):
         if fault:err.extend(('CHIMERA: '+fault+'\n').encode())
         return DBTResult(status,bytes(out),bytes(err),steps,fault,len(cache),tuple(sorted(hits.items())),state.memory_reads,state.memory_writes)
@@ -253,7 +294,11 @@ def execute(p:s.Program,*,max_steps:int=MAX_STEPS,output_limit:int=MAX_OUTPUT,ti
             if state.pc not in indices:raise DBTFault('guest PC outside admitted table')
             i=indices[state.pc];b=blocks[i];cost=1+len(b.effects)
             if cost>max_steps-steps:raise DBTFault('DBT step budget exceeded')
-            if i not in cache:cache[i]=_compile(b,state,indices)
+            if i not in cache:
+                if shared_engine:
+                    if shared is None:shared=SharedEngine()
+                    cache[i]=_compile(b,state,indices,shared)
+                else:cache[i]=_compile(b,state,indices)
             if time.monotonic()>deadline:raise DBTFault('DBT timeout during compilation')
             steps+=cost;hits[b.key.pc]+=1;state.memory_error=None;action=cache[i](state);t=b.terminator
             if state.memory_error is not None or action==MEMFAULT:raise DBTFault(state.memory_error or 'DBT checked memory fault')
@@ -289,4 +334,12 @@ def execute(p:s.Program,*,max_steps:int=MAX_STEPS,output_limit:int=MAX_OUTPUT,ti
             if action>=len(blocks) or blocks[action].key not in successor:raise DBTFault('native block returned unapproved successor')
             state.pc=blocks[action].key
     except DBTFault as e:return finish(125,str(e))
-    finally:state.close()
+    finally:
+        try:
+            for native in cache.values():
+                if isinstance(native,NativeBlock):native.close()
+            cache.clear()
+        finally:
+            try:
+                if shared is not None:shared.close()
+            finally:state.close()
