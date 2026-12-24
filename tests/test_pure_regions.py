@@ -3,9 +3,9 @@ import unittest
 import z3
 from dataclasses import replace
 from chimera.ir import schema as ir
-from chimera.ir.regions import extract_regions,flatten,evaluate_sequence,check_extraction,propose_region
-from chimera.verify.fuzzer import evaluate_block
-from chimera.verify.smt import PROVEN_EQUIVALENT
+from chimera.ir.regions import extract_regions,flatten,evaluate_sequence,check_extraction,propose_region,forward_written_registers
+from chimera.verify.fuzzer import evaluate_block,fuzz_equivalent,TESTED_NO_COUNTEREXAMPLE
+from chimera.verify.smt import PROVEN_EQUIVALENT,COUNTEREXAMPLE,verify_equivalent
 
 REGS=(ir.RegDecl('rax'),ir.RegDecl('rbx'),ir.RegDecl('rsp'))
 K0,K1,K2=ir.Key(0),ir.Key(1),ir.Key(2)
@@ -88,5 +88,53 @@ class TestPureRegions(unittest.TestCase):
         self.assertEqual(p,identities()) # No installation into source CFG.
         with self.assertRaises(ir.InvalidIR):
             check_extraction(REGS,replace(region,flattened=replace(region.flattened,effects=())),cases=1)
+
+    def test_forward_full_write_across_block_boundary(self):
+        p=identities();region,=extract_regions(p)
+        flat=region.flattened;forwarded=forward_written_registers(REGS,flat)
+        self.assertEqual(len(flat.effects),6)
+        self.assertEqual(len(forwarded.effects),5)
+        self.assertEqual(sum(type(e) is ir.ReadReg for e in forwarded.effects),1)
+        self.assertEqual(fuzz_equivalent(REGS,flat,forwarded,cases=10000).status,TESTED_NO_COUNTEREXAMPLE)
+        self.assertEqual(verify_equivalent(REGS,flat,forwarded).status,PROVEN_EQUIVALENT)
+        result=propose_region(REGS,region)
+        self.assertEqual(result.verification.status,PROVEN_EQUIVALENT)
+        self.assertEqual(len(result.candidate.effects),3)
+        self.assertEqual(p,identities())
+
+    def test_forward_disjoint_slice_and_invalidate_overlap(self):
+        v=ir.Value(0,8)
+        base=(ir.WriteReg('rax',ir.Const(7,8),'merge'),
+              ir.WriteReg('rax',ir.Const(3,8),'merge',8),
+              ir.ReadReg(v,'rax'),
+              ir.WriteReg('rbx',v,'merge'))
+        b=ir.Block(K0,base,ir.Goto(K1));a=forward_written_registers(REGS,b)
+        self.assertEqual(len(a.effects),3);self.assertEqual(a.effects[-1].src,ir.Const(7,8))
+        self.assertEqual(fuzz_equivalent(REGS,b,a,cases=10000).status,TESTED_NO_COUNTEREXAMPLE)
+        self.assertEqual(verify_equivalent(REGS,b,a).status,PROVEN_EQUIVALENT)
+        overlap=replace(b,effects=(base[0],ir.WriteReg('rax',ir.Const(0xff,8),'merge',4),*base[2:]))
+        self.assertEqual(forward_written_registers(REGS,overlap),overlap)
+        incorrect=replace(overlap,effects=(*overlap.effects[:2],ir.WriteReg('rbx',ir.Const(7,8),'merge')))
+        self.assertEqual(fuzz_equivalent(REGS,overlap,incorrect,cases=10000).status,COUNTEREXAMPLE)
+        self.assertEqual(verify_equivalent(REGS,overlap,incorrect).status,COUNTEREXAMPLE)
+
+    def test_forward_zero_extend_overwrite_and_undefined_reads(self):
+        v=ir.Value(0,32);w=ir.Value(1,64)
+        b=ir.Block(K0,(ir.WriteReg('rax',ir.Const(1,64)),
+                       ir.WriteReg('rax',ir.Const(3,32),'zero_extend'),
+                       ir.ReadReg(v,'rax'),ir.WriteReg('rbx',v,'zero_extend'),
+                       ir.ReadReg(w,'rax'),ir.WriteReg('rsp',w)),ir.Goto(K1))
+        a=forward_written_registers(REGS,b)
+        self.assertEqual(len(a.effects),5)
+        self.assertIn(ir.ReadReg(w,'rax'),a.effects)
+        self.assertNotIn(ir.ReadReg(v,'rax'),a.effects)
+        self.assertEqual(fuzz_equivalent(REGS,b,a,cases=10000).status,TESTED_NO_COUNTEREXAMPLE)
+        self.assertEqual(verify_equivalent(REGS,b,a).status,PROVEN_EQUIVALENT)
+        # No preceding explicit write: initial defined mask must remain observable.
+        unknown=ir.Block(K0,(ir.ReadReg(w,'rax'),ir.WriteReg('rbx',w)),ir.Goto(K1))
+        self.assertEqual(forward_written_registers(REGS,unknown),unknown)
+        wrong=replace(unknown,effects=(ir.WriteReg('rbx',ir.Const(0,64)),))
+        self.assertEqual(fuzz_equivalent(REGS,unknown,wrong,cases=10000).status,COUNTEREXAMPLE)
+        self.assertEqual(verify_equivalent(REGS,unknown,wrong).status,COUNTEREXAMPLE)
 
 if __name__=='__main__':unittest.main()
