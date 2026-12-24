@@ -161,6 +161,7 @@ def evaluate(p:Program,*,max_steps:int=1000000,output_limit:int=4*1024*1024,stdi
                 if target not in t.allowed or read_reg(t.stack_reg,0,64)!=sp or peek(t.stack_reg)!=target.pc:raise IRFault('dynamic return continuation mismatch')
                 advance(t.stack_reg);shadow.pop();key=target
             elif type(t) is Exit:return EvalResult(atom(t.status)&255,bytes(out),bytes(err),steps)
+            elif type(t) is GuestTrap:raise IRFault('guest HLT trap')
             elif type(t) is Syscall:
                 args=tuple(map(atom,t.args))
                 if t.service=='arch_prctl':result=runtime.arch_prctl(*args,store_bytes=store_bytes)
