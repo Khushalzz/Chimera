@@ -14,10 +14,11 @@ def image(code):
 
 class GuestTrapTests(unittest.TestCase):
     def test_taken_and_untaken_branch(self):
-        for opcode,status in (('74',125),('75',42)):
-            # Both branch paths are admitted; HLT has no successor even
+        for opcode,status in (('75',125),('74',42)):
+            # RSP is deliberately not statically constant; both paths are admitted.
+            # HLT has no successor even
             # though unsupported UD2 bytes immediately follow it.
-            img=image('31c0 83f800 '+opcode+'0c bf2a000000 b83c000000 0f05 f4 0f0b')
+            img=image('4885e4 '+opcode+'0c bf2a000000 b83c000000 0f05 f4 0f0b')
             with self.subTest(opcode=opcode):
                 with self.assertRaises(Unsupported):lift_image(img)
                 p=lift_image(img,allow_linux_runtime=True)
