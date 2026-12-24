@@ -3,12 +3,12 @@
 .text
 _start:
     lea pollfd(%rip),%rdi
-    mov $1,%esi
+    mov $3,%esi
     xor %edx,%edx
     mov $7,%eax
     syscall
-    cmp $1,%rax
-    jne fail
+    test %rax,%rax
+    js fail
     lea vectors(%rip),%rsi
     mov $1,%edi
     mov $2,%edx
@@ -26,9 +26,12 @@ fail:
 .section .data
 .balign 8
 pollfd:
+    .long 0
+    .short 0,0
     .long 1
-    .short 4
-    .short 0
+    .short 0,0
+    .long 2
+    .short 0,0
 vectors:
     .quad first,6
     .quad second,7
