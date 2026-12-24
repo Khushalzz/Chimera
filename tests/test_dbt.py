@@ -53,6 +53,49 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual((a.status,a.stdout,a.stderr),(b.status,b.stdout,b.stderr))
         self.assertEqual(a.fault,b.fault)
         return a
+    def test_shared_engine_parity_and_run_isolation(self):
+        # The same host symbol indices belong to different run-local programs.
+        cases=(loop(),writing(),writing(addr=0x1fff),writing(fd=9),
+               program((s.Block(K0,(),s.Exit(C(81))),)),
+               program((s.Block(K0,(s.ReadReg(V(0),'n'),),s.Exit(V(0))),)))
+        for p in cases+tuple(reversed(cases)):
+            with self.subTest(program=p):
+                self.assertEqual(dbt.execute(p,shared_engine=True),dbt.execute(p,shared_engine=False))
+        p=program((s.Block(K0,(),s.Goto(K0)),))
+        self.assertEqual(dbt.execute(p,max_steps=4,shared_engine=True),
+                         dbt.execute(p,max_steps=4,shared_engine=False))
+
+    def test_shared_engine_distinct_contexts_and_live_modules(self):
+        a=s.Key(0x2000,(K1.pc,));b=s.Key(0x2000,(K2.pc,))
+        p=replace(program((
+            s.Block(K0,(),s.Call(a,K1.pc,'n')),
+            s.Block(K1,(),s.Call(b,K2.pc,'n')),
+            s.Block(K2,(s.ReadReg(V(0),'total'),),s.Exit(V(0))),
+            s.Block(a,(s.WriteReg('total',C(40)),),s.Ret(K1,K1.pc,'n')),
+            s.Block(b,(s.ReadReg(V(0),'total'),s.Alu(V(1),'add',V(0),C(2)),s.WriteReg('total',V(1))),s.Ret(K2,K2.pc,'n')),
+        ),initial=(('n',0x3020,MASK),)),stack=s.Stack(0x3000,32))
+        r=dbt.execute(p,shared_engine=True)
+        self.assertEqual(r,dbt.execute(p,shared_engine=False))
+        self.assertEqual((r.status,r.compiled_blocks),(42,5))
+
+    def test_shared_engine_releases_after_success_and_compile_failure(self):
+        created=[];real=dbt.SharedEngine
+        def factory():
+            engine=real();created.append(engine);return engine
+        with patch('chimera.dbt.SharedEngine',side_effect=factory):
+            self.assertEqual(dbt.execute(loop(),shared_engine=True).status,15)
+            self.assertIsNone(created[-1].engine);self.assertIsNone(created[-1].backend)
+            original=dbt._compile;native=[]
+            def compile_once(*args):
+                if native:raise RuntimeError('injected compile failure')
+                block=original(*args);native.append(block);return block
+            with patch('chimera.dbt._compile',side_effect=compile_once):
+                with self.assertRaisesRegex(RuntimeError,'injected compile failure'):
+                    dbt.execute(loop(),shared_engine=True)
+            self.assertIsNone(native[0].fn);self.assertIsNone(native[0].engine)
+            self.assertIsNone(created[-1].engine);self.assertFalse(created[-1].symbols)
+            self.assertEqual(dbt.execute(loop(),shared_engine=True).status,15)
+
     def test_loop_native_cache(self):
         result=self.differential(loop())
         self.assertEqual(result.status,15)
