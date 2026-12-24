@@ -90,7 +90,59 @@ class Push64:
 class Pop64:
     out:Value
     stack_reg:str
-Effect=ReadReg|WriteReg|ReadFlag|WriteFlag|Alu|Cast|BoolNot|Select|Load|Store|Push64|Pop64
+# Vector SSA has a disjoint namespace; scalar Ty remains unchanged.
+@dataclass(frozen=True,slots=True)
+class VValue:
+    id:int
+    @property
+    def ty(self):return 'v128'
+@dataclass(frozen=True,slots=True)
+class VRegDecl:
+    name:str
+@dataclass(frozen=True,slots=True)
+class VReadReg:
+    out:VValue
+    reg:str
+@dataclass(frozen=True,slots=True)
+class VWriteReg:
+    reg:str
+    src:VValue|None
+@dataclass(frozen=True,slots=True)
+class VConst:
+    out:VValue
+    data:bytes
+@dataclass(frozen=True,slots=True)
+class VMovD:
+    out:VValue
+    src:Atom
+@dataclass(frozen=True,slots=True)
+class VUnpackLo8:
+    out:VValue
+    lhs:VValue
+    rhs:VValue
+@dataclass(frozen=True,slots=True)
+class VShuffleLo16:
+    out:VValue
+    src:VValue
+    imm8:int
+@dataclass(frozen=True,slots=True)
+class VShuffle32:
+    out:VValue
+    src:VValue
+    imm8:int
+@dataclass(frozen=True,slots=True)
+class VLoad:
+    out:VValue
+    addr:Atom
+    alignment:Literal[1,16]=1
+@dataclass(frozen=True,slots=True)
+class VStore:
+    addr:Atom
+    src:VValue
+    alignment:Literal[1,16]=1
+VECTOR_EFFECTS=(VReadReg,VWriteReg,VConst,VMovD,VUnpackLo8,VShuffleLo16,VShuffle32,VLoad,VStore)
+VectorEffect=VReadReg|VWriteReg|VConst|VMovD|VUnpackLo8|VShuffleLo16|VShuffle32|VLoad|VStore
+Effect=ReadReg|WriteReg|ReadFlag|WriteFlag|Alu|Cast|BoolNot|Select|Load|Store|Push64|Pop64|VectorEffect
 @dataclass(frozen=True,slots=True)
 class Goto:
     target:Key
@@ -163,6 +215,13 @@ class Program:
     stack:Stack|None
     entry:Key
     blocks:tuple[Block,...]
+    # Separate fully-defined v128 state. Missing/None vector register is undefined.
+    vector_registers:tuple[VRegDecl,...]=()
+    initial_vectors:tuple[tuple[str,bytes|None],...]=()
+
+def has_vector_ir(p:Program)->bool:
+    return bool(p.vector_registers) or any(type(op) in VECTOR_EFFECTS for b in p.blocks for op in b.effects)
+
 def validate(p:Program)->None:
     """Structural and block-local SSA validation; not admission of arbitrary guest code."""
     def need(ok,msg):
@@ -175,6 +234,17 @@ def validate(p:Program)->None:
     for r in p.registers:
         need(type(r) is RegDecl and type(r.name) is str and NAME.fullmatch(r.name) is not None and is_bits(r.width),'bad register declaration')
         need(r.name not in regs,'duplicate register');regs[r.name]=r.width
+    need(type(p.vector_registers) is tuple and len(p.vector_registers)<=32,'vector register declaration bounds')
+    vregs=set()
+    for r in p.vector_registers:
+        need(type(r) is VRegDecl and type(r.name) is str and NAME.fullmatch(r.name) is not None,'bad vector register declaration')
+        need(r.name not in regs and r.name not in vregs,'duplicate/overlapping vector register');vregs.add(r.name)
+    need(type(p.initial_vectors) is tuple,'initial vector state tuple')
+    vseen=set()
+    for pair in p.initial_vectors:
+        need(type(pair) is tuple and len(pair)==2,'invalid initial vector state entry')
+        name,data=pair
+        need(type(name) is str and name in vregs and name not in vseen and (data is None or (type(data) is bytes and len(data)==16)),'invalid initial vector state');vseen.add(name)
     need(type(p.initial_regs) is tuple and type(p.initial_flags) is tuple,'initial state tuples')
     seen=set()
     for name,val,defined in p.initial_regs:
@@ -201,7 +271,13 @@ def validate(p:Program)->None:
     dynamic=any(type(b.terminator) in (DynamicCall,DynamicRet) for b in p.blocks)
     if dynamic:need(all(b.key.context==() and type(b.terminator) not in (Call,Ret,LinkCall,LinkRet) for b in p.blocks),"mixed dynamic and static call policies")
     for b in p.blocks:
-        vals={}
+        vals={};vvals=set()
+        def vatom(a):
+            need(type(a) is VValue and type(a.id) is int and a.id in vvals,'undefined or mistyped vector SSA value')
+        def vdefine(v):
+            need(type(v) is VValue and type(v.id) is int and 0<=v.id<=65535 and v.id not in vvals,'invalid/duplicate vector SSA result');vvals.add(v.id)
+        def vreg(name):need(type(name) is str and name in vregs,'undeclared vector register')
+        def valign(alignment):need(type(alignment) is int and alignment in (1,16),'invalid vector alignment')
         def atom(a,ty=None):
             need(type(a) in (Value,Const) and is_type(a.ty),'invalid atom')
             if type(a) is Value:need(type(a.id) is int and vals.get(a.id)==a.ty,'undefined or mistyped SSA value')
@@ -239,6 +315,18 @@ def validate(p:Program)->None:
             elif type(op) is Store:atom(op.addr,64);need(is_bits(atom(op.src)),'invalid store width')
             elif type(op) is Push64:stack_reg(op.stack_reg);atom(op.src,64)
             elif type(op) is Pop64:stack_reg(op.stack_reg);define(op.out,64)
+            elif type(op) is VReadReg:vreg(op.reg);vdefine(op.out)
+            elif type(op) is VWriteReg:
+                vreg(op.reg)
+                if op.src is not None:vatom(op.src)
+            elif type(op) is VConst:
+                need(type(op.data) is bytes and len(op.data)==16,'v128 constant requires exactly 16 bytes');vdefine(op.out)
+            elif type(op) is VMovD:atom(op.src,32);vdefine(op.out)
+            elif type(op) is VUnpackLo8:vatom(op.lhs);vatom(op.rhs);vdefine(op.out)
+            elif type(op) in (VShuffleLo16,VShuffle32):
+                vatom(op.src);need(uint(op.imm8,8),'vector shuffle requires literal imm8');vdefine(op.out)
+            elif type(op) is VLoad:atom(op.addr,64);valign(op.alignment);vdefine(op.out)
+            elif type(op) is VStore:atom(op.addr,64);vatom(op.src);valign(op.alignment)
             else:raise InvalidIR('unknown effect')
         t=b.terminator;ctx=b.key.context
         if type(t) is Goto:edge(t.target,ctx)
