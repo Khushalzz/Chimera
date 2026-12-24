@@ -26,6 +26,19 @@ class VirtualInputTests(unittest.TestCase):
         self.assertEqual(inp.read_into(0,0,1,mem.write),0)
         self.assertEqual(mem.read(0x1000,4),b'HLLO')
 
+    def test_read_error_is_negative_guest_result_without_diagnostic(self):
+        from chimera.ir import schema as ir
+        entry,end=ir.Key(0x1000),ir.Key(0x1004)
+        result=ir.Value(0,64)
+        program=ir.Program((ir.RegDecl('rax'),),(),(),(),None,entry,(
+            ir.Block(entry,(),ir.Syscall('read',(ir.Const(0,64),ir.Const((1<<64)-1,64),ir.Const(2,64)),'rax',end)),
+            ir.Block(end,(ir.ReadReg(result,'rax'),),ir.Exit(result))))
+        actual=evaluate(program,stdin=b'xy')
+        self.assertEqual((actual.status,actual.stdout,actual.stderr,actual.fault),(242,b'',b'',None))
+        if backend_status()[0]:
+            actual=dbt_execute(program,stdin=b'xy')
+            self.assertEqual((actual.status,actual.stdout,actual.stderr,actual.fault),(242,b'',b'',None))
+
     def test_owned_read_echo(self):
         if platform.system()!='Linux' or platform.machine() not in ('x86_64','amd64') or not all(shutil.which(x) for x in ('as','ld')):
             self.skipTest('requires native Linux x86-64 assembler and linker')
