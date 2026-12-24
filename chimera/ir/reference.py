@@ -35,10 +35,11 @@ def evaluate(p:Program,*,max_steps:int=1000000,output_limit:int=4*1024*1024,stdi
     widths={x.name:x.width for x in p.registers};regs={name:(0,0) for name in widths}
     for name,val,known in p.initial_regs:regs[name]=(val,known)
     flags={name:None for name in FLAGS};flags.update(dict(p.initial_flags))
+    vectors={r.name:None for r in p.vector_registers};vectors.update(dict(p.initial_vectors))
     segs=list(p.segments);stack_defined=None
     if p.stack is not None:
         segs.append(Segment(p.stack.base,b'',p.stack.size,PF_R|PF_W));stack_defined=bytearray(p.stack.size)
-    mem=GuestMemory(segs);blocks={b.key:b for b in p.blocks};out=bytearray();err=bytearray();steps=0;key=p.entry;temps={};shadow=[]
+    mem=GuestMemory(segs);blocks={b.key:b for b in p.blocks};out=bytearray();err=bytearray();steps=0;key=p.entry;temps={};vtemps={};shadow=[]
     if p.stack is not None and p.stack.initial:
         size=len(p.stack.initial);mem.write(p.stack.top-size,p.stack.initial)
         stack_defined[-size:]=b'\x01'*size
@@ -52,6 +53,11 @@ def evaluate(p:Program,*,max_steps:int=1000000,output_limit:int=4*1024*1024,stdi
         else:
             field=mask(w)<<lsb;regs[name]=((old&~field)|(value<<lsb),(known|field)&full)
     def atom(a):return a.value if type(a) is Const else temps[a.id]
+    def vatom(v):return vtemps[v.id]
+    def vector_address(a,alignment):
+        addr=atom(a)
+        if addr%alignment:raise IRFault(f'guest vector alignment fault at PC 0x{key.pc:x}')
+        return addr
     def stack_offset(addr,size):
         s=p.stack
         return addr-s.base if s is not None and s.base<=addr<s.top and size<=s.top-addr else None
@@ -85,7 +91,7 @@ def evaluate(p:Program,*,max_steps:int=1000000,output_limit:int=4*1024*1024,stdi
         if steps>max_steps:raise IRFault('reference execution budget exceeded')
     try:
         while True:
-            consume();b=blocks[key];temps={}
+            consume();b=blocks[key];temps={};vtemps={}
             for op in b.effects:
                 consume()
                 if type(op) is ReadReg:temps[op.out.id]=read_reg(op.reg,op.lsb,op.out.ty)
@@ -108,6 +114,26 @@ def evaluate(p:Program,*,max_steps:int=1000000,output_limit:int=4*1024*1024,stdi
                 elif type(op) is Store:mem_store(atom(op.addr),op.src.ty//8,atom(op.src))
                 elif type(op) is Push64:push(op.stack_reg,atom(op.src))
                 elif type(op) is Pop64:temps[op.out.id]=peek(op.stack_reg);advance(op.stack_reg)
+                elif type(op) is VReadReg:
+                    data=vectors[op.reg]
+                    if data is None:raise IRFault(f'undefined guest vector register {op.reg}')
+                    vtemps[op.out.id]=data
+                elif type(op) is VWriteReg:vectors[op.reg]=None if op.src is None else vatom(op.src)
+                elif type(op) is VConst:vtemps[op.out.id]=op.data
+                elif type(op) is VMovD:vtemps[op.out.id]=atom(op.src).to_bytes(4,'little')+bytes(12)
+                elif type(op) is VUnpackLo8:
+                    a,c=vatom(op.lhs),vatom(op.rhs)
+                    vtemps[op.out.id]=b''.join(a[i:i+1]+c[i:i+1] for i in range(8))
+                elif type(op) is VShuffleLo16:
+                    data=vatom(op.src)
+                    lanes=[data[i:i+2] for i in range(0,8,2)]
+                    vtemps[op.out.id]=b''.join(lanes[(op.imm8>>(2*i))&3] for i in range(4))+data[8:]
+                elif type(op) is VShuffle32:
+                    data=vatom(op.src)
+                    lanes=[data[i:i+4] for i in range(0,16,4)]
+                    vtemps[op.out.id]=b''.join(lanes[(op.imm8>>(2*i))&3] for i in range(4))
+                elif type(op) is VLoad:vtemps[op.out.id]=mem_read(vector_address(op.addr,op.alignment),16)
+                elif type(op) is VStore:mem_store(vector_address(op.addr,op.alignment),16,int.from_bytes(vatom(op.src),'little'))
                 else:raise AssertionError('unknown effect')
             t=b.terminator
             if type(t) is Goto:key=t.target

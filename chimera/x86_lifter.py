@@ -20,6 +20,8 @@ R32 = ('eax','ebx','ecx','edx','esi','edi','ebp','esp', *(f'r{i}d' for i in rang
 R16=('ax','bx','cx','dx','si','di','bp','sp',*(f'r{i}w' for i in range(8,16)))
 R8=('al','bl','cl','dl','sil','dil','bpl','spl',*(f'r{i}b' for i in range(8,16)))
 REGMAP={**{r:(r,64,0) for r in REGS},**{a:(r,32,0) for a,r in zip(R32,REGS)},**{a:(r,16,0) for a,r in zip(R16,REGS)},**{a:(r,8,0) for a,r in zip(R8,REGS)},**{a:(r,8,8) for a,r in zip(('ah','bh','ch','dh'),REGS[:4])}}
+XMM=tuple(f'xmm{i}' for i in range(16))
+VECTOR_FORMS={'movd':(0x66,0x6e),'punpcklbw':(0x66,0x60),'pshuflw':(0xf2,0x70),'pshufd':(0x66,0x70),'movdqu':(0xf3,(0x6f,0x7f)),'movdqa':(0x66,(0x6f,0x7f))}
 LOGIC_FLAGS=frozenset(ir.FLAGS)-{'AF'}
 ALL_FLAGS=frozenset(ir.FLAGS)
 class Unsupported(ValueError):pass
@@ -29,14 +31,16 @@ class Facts:
     flags:frozenset[str]=frozenset()
     rax:int|None=None
     partial:tuple[tuple[str,int],...]=()
+    vectors:frozenset[str]=frozenset()
+    def with_vector(self,name):return Facts(self.defined,self.flags,self.rax,self.partial,self.vectors|{name})
     def known(self,r):return MASK if r in self.defined else dict(self.partial).get(r,0)
     def has(self,r,w=64,lsb=0):
         m=ir.mask(w)<<lsb;return (self.known(r)&m)==m
-    def with_flags(self,flags):return Facts(self.defined,frozenset(flags),self.rax,self.partial)
+    def with_flags(self,flags):return Facts(self.defined,frozenset(flags),self.rax,self.partial,self.vectors)
     def join(self,other):
         masks={r:self.known(r)&other.known(r) for r in REGS}
         full=frozenset(r for r,m in masks.items() if m==MASK);partial=tuple((r,m) for r,m in masks.items() if 0<m<MASK)
-        return Facts(full,self.flags&other.flags,self.rax if 'rax' in full and self.rax==other.rax else None,partial)
+        return Facts(full,self.flags&other.flags,self.rax if 'rax' in full and self.rax==other.rax else None,partial,self.vectors&other.vectors)
     def put(self,dst,constant=None,*,w=64,lsb=0):
         old=self.known(dst);field=ir.mask(w)<<lsb;new=MASK if w>=32 else old|field
         full=(self.defined|{dst}) if new==MASK else (self.defined-{dst})
@@ -48,8 +52,8 @@ class Facts:
             elif w>=32:rax=constant&ir.mask(w)
             elif rax is not None:rax=(rax&~field)|((constant&ir.mask(w))<<lsb)
             else:rax=None
-        return Facts(full,self.flags,rax,tuple((r,parts[r]) for r in REGS if r in parts))
-    def forget(self,dst):return Facts(self.defined-{dst},self.flags,None if dst=='rax' else self.rax,tuple((r,m) for r,m in self.partial if r!=dst))
+        return Facts(full,self.flags,rax,tuple((r,parts[r]) for r in REGS if r in parts),self.vectors)
+    def forget(self,dst):return Facts(self.defined-{dst},self.flags,None if dst=='rax' else self.rax,tuple((r,m) for r,m in self.partial if r!=dst),self.vectors)
 
 
 def u64(value):
@@ -60,7 +64,23 @@ def label(pc, returns=()):
     return f'L_{pc:x}' + ''.join(f'_r{r:x}' for r in returns)
 
 
-def decode(image, cap, pc):
+def vector_encoding(ins):
+    """Exact mandatory legacy prefix plus optional non-W REX, no VEX/EVEX."""
+    form=VECTOR_FORMS.get(ins.mnemonic)
+    if form is None:return False
+    raw=bytes(ins.bytes)
+    if not raw or raw[0]!=form[0]:return False
+    i=1
+    if i<len(raw) and 0x40<=raw[i]<=0x47:i+=1
+    codes=form[1] if isinstance(form[1],tuple) else (form[1],)
+    if len(raw)<i+3 or raw[i]!=0x0f or raw[i+1] not in codes:return False
+    mod=raw[i+2]>>6
+    if ins.mnemonic in ('movdqu','movdqa'):
+        return mod!=3
+    if mod!=3:return False
+    return len(raw)==i+3+(ins.mnemonic in ('pshuflw','pshufd'))
+
+def decode(image, cap, pc,*,allow_vector=False):
     try:
         raw = image.read_exec(pc, 15)
         insn = next(cap.disasm(raw, pc, count=1), None)
@@ -68,16 +88,24 @@ def decode(image, cap, pc):
         raise Unsupported(f'0x{pc:x}: instruction outside executable bytes') from exc
     if insn is None or insn.address != pc:
         raise Unsupported(f'0x{pc:x}: cannot decode instruction')
+    if insn.mnemonic in VECTOR_FORMS:
+        if allow_vector and vector_encoding(insn):return insn
+        raise Unsupported(f'0x{pc:x}: unsupported or disabled vector encoding')
     prefixes=[x for x in insn.prefix if x]
     # Exact Intel multi-byte no-op padding: 66 90 or 0F 1F /0 with only 66/CS prefixes.
     nop_padding=(insn.mnemonic=='nop' and all(x in (0x66,0x2e) for x in prefixes) and (bytes(insn.bytes)==b'\x66\x90' or (tuple(insn.opcode[:2])==(0x0f,0x1f) and ((insn.modrm>>3)&7)==0)))
-    if prefixes and not nop_padding and (prefixes!=[0x66] or not (insn.mnemonic in ('mov','lea','movzx','movsx','add','sub','and','or','xor','cmp','test','not','neg','imul','shl','sal','shr','sar') or insn.mnemonic.startswith('cmov'))):
+    if prefixes and not nop_padding and (prefixes!=[0x66] or not (insn.mnemonic in ('mov','lea','movzx','movsx','add','sub','and','or','xor','cmp','test','not','neg','inc','dec','imul','shl','sal','shr','sar') or insn.mnemonic.startswith('cmov'))):
         raise Unsupported(f'0x{pc:x}: legacy instruction prefix unsupported')
     return insn
 
 
 class Builder:
-    def __init__(self):self.ops=[];self.counter=0
+    def __init__(self):self.ops=[];self.counter=0;self.vcounter=0
+    def vector(self):
+        v=ir.VValue(self.vcounter);self.vcounter+=1;return v
+    def vread(self,r):
+        v=self.vector();self.ops.append(ir.VReadReg(v,r));return v
+    def vwrite(self,r,v):self.ops.append(ir.VWriteReg(r,v))
     def value(self,w):
         v=ir.Value(self.counter,w);self.counter+=1;return v
     def const(self,v,w=64):return ir.Const(v&ir.mask(w),w)
@@ -92,16 +120,19 @@ class Builder:
         v=self.value(yes.ty);self.ops.append(ir.Select(v,cond,yes,no));return v
     def boolnot(self,v):
         out=self.value('bool');self.ops.append(ir.BoolNot(out,v));return out
-    def binary(self,m,a,b,w,flags=False):
+    def binary(self,m,a,b,w,flags=False,*,preserve_cf=False):
         out=self.value(w);effects=()
         if flags:
             names=['zero','sign','parity']
-            if m in ('add','sub'):names+=['carry' if m=='add' else 'borrow','overflow','aux']
+            if m in ('add','sub'):
+                if not preserve_cf:names+=['carry' if m=='add' else 'borrow']
+                names+=['overflow','aux']
             effects=tuple((n,self.value('bool')) for n in names)
         self.ops.append(ir.Alu(out,m,a,b,effects))
         if flags:
             values=dict(effects)
             for flag,name in (('ZF','zero'),('SF','sign'),('PF','parity'),('CF','carry' if m=='add' else 'borrow'),('OF','overflow'),('AF','aux')):
+                if flag=='CF' and preserve_cf:continue
                 src=values.get(name)
                 if flag in ('CF','OF') and src is None:src=ir.Const(False,'bool')
                 self.ops.append(ir.WriteFlag(flag,src))
@@ -110,7 +141,7 @@ class Builder:
         if w==v.ty:return v
         out=self.value(w);self.ops.append(ir.Cast(out,v,'trunc'));return out
 
-def lower(ins,facts,returns=(),*,allow_read=False):
+def lower(ins,facts,returns=(),*,allow_read=False,allow_vector=False):
     """Decode one admitted instruction into typed effects and a terminator."""
     b=Builder();ops,mn=ins.operands,ins.mnemonic;nxt=(ins.address+ins.size)&MASK
     key=ir.Key(ins.address,returns)
@@ -156,7 +187,7 @@ def lower(ins,facts,returns=(),*,allow_read=False):
         if op.type!=X86_OP_IMM:err('indirect control flow unsupported')
         return op.imm&MASK
     def block(term,edges,needs=False):
-        needs=needs or any(type(op) in (ir.Load,ir.Store,ir.Push64,ir.Pop64) for op in b.ops)
+        needs=needs or any(type(op) in (ir.Load,ir.Store,ir.Push64,ir.Pop64,ir.VLoad,ir.VStore) for op in b.ops)
         return ir.Block(key,tuple(b.ops),term),edges,needs
     def condition(suffix):
         aliases={'z':'e','nz':'ne','c':'b','nae':'b','nb':'ae','nc':'ae','na':'be','nbe':'a','nge':'l','nl':'ge','ng':'le','nle':'g','pe':'p','po':'np'}
@@ -179,6 +210,40 @@ def lower(ins,facts,returns=(),*,allow_read=False):
             return inv(v) if s in ('ge','g') else v
         err('unsupported condition code')
     def go(pc,f,needs=False):return block(ir.Goto(ir.Key(pc,returns)),[(pc,returns,f)],needs)
+    if mn in VECTOR_FORMS:
+        if not allow_vector or not vector_encoding(ins):err('unsupported or disabled vector encoding')
+        def xmm(op):
+            if op.type!=X86_OP_REG or op.size!=16:err('expected 128-bit XMM register')
+            name=ins.reg_name(op.reg)
+            if name not in XMM:err('unsupported XMM register')
+            return name
+        def vr(op):
+            name=xmm(op)
+            if name not in facts.vectors:err(f'read of undefined guest vector {name}')
+            return b.vread(name)
+        if mn=='movd':
+            check(2);dst=xmm(ops[0])
+            if ops[1].type!=X86_OP_REG:err('only MOVD r32 to XMM supported')
+            scalar,_=read(ops[1],32);v=b.vector();b.ops.append(ir.VMovD(v,scalar))
+        elif mn=='punpcklbw':
+            check(2);dst=xmm(ops[0]);a,c=vr(ops[0]),vr(ops[1]);v=b.vector()
+            b.ops.append(ir.VUnpackLo8(v,a,c))
+        elif mn in ('pshuflw','pshufd'):
+            check(3);dst=xmm(ops[0]);src=vr(ops[1])
+            if ops[2].type!=X86_OP_IMM or ins.imm_size!=1 or ins.imm_offset!=ins.size-1:
+                err('vector shuffle requires encoded imm8')
+            imm=int(ins.bytes[-1]);v=b.vector()
+            b.ops.append((ir.VShuffleLo16 if mn=='pshuflw' else ir.VShuffle32)(v,src,imm))
+        else:
+            check(2);alignment=16 if mn=='movdqa' else 1
+            if ops[0].type==X86_OP_MEM:
+                if ops[0].size!=16:err('vector move requires 16-byte memory operand')
+                v=vr(ops[1]);b.ops.append(ir.VStore(addr(ops[0]),v,alignment))
+                return go(nxt,facts,True)
+            dst=xmm(ops[0])
+            if ops[1].type!=X86_OP_MEM or ops[1].size!=16:err('vector move requires 16-byte memory operand')
+            v=b.vector();b.ops.append(ir.VLoad(v,addr(ops[1]),alignment))
+        b.vwrite(dst,v);return go(nxt,facts.with_vector(dst))
     if mn=='push':
         check(1)
         if 'rsp' not in facts.defined:err('undefined guest RSP')
@@ -231,6 +296,20 @@ def lower(ins,facts,returns=(),*,allow_read=False):
         a,av=read(ops[0],w);c,cv=read(ops[1],w);v=None
         if av is not None and cv is not None:v={'xor':lambda:av^cv,'add':lambda:av+cv,'sub':lambda:av-cv,'and':lambda:av&cv,'or':lambda:av|cv}[mn]()&ir.mask(w)
         b.write(dst,b.binary(mn,a,c,w,True),lsb);return go(nxt,facts.put(dst,v,w=w,lsb=lsb).with_flags(fs))
+    if mn in ('inc','dec'):
+        check(1);dst,w,lsb=reg(ops[0])
+        # Register-only FE /0,/1 (8-bit) or FF /0,/1 (16/32/64-bit).
+        # Match the legacy opcode bytes and ModRM, not a mnemonic alone.
+        raw=bytes(ins.bytes);i=0
+        if raw and raw[0]==0x66:i+=1
+        if i<len(raw) and 0x40<=raw[i]<=0x4f:i+=1
+        if len(raw)!=i+2 or raw[i]!=(0xfe if w==8 else 0xff) or raw[i+1]>>6!=3 or (raw[i+1]>>3)&7!=(0 if mn=='inc' else 1):
+            err('unsupported INC/DEC register encoding')
+        a,k=read(ops[0],w);m='add' if mn=='inc' else 'sub'
+        b.write(dst,b.binary(m,a,b.const(1,w),w,True,preserve_cf=True),lsb)
+        if k is not None:k=(k+(1 if mn=='inc' else -1))&ir.mask(w)
+        flags=(ALL_FLAGS-{'CF'})|(facts.flags&{'CF'})
+        return go(nxt,facts.put(dst,k,w=w,lsb=lsb).with_flags(flags))
     if mn in ('not','neg'):
         check(1);dst,w,lsb=reg(ops[0]);a,k=read(ops[0],w)
         v=b.binary('xor',a,b.const(ir.mask(w),w),w) if mn=='not' else b.binary('sub',b.const(0,w),a,w,True)
@@ -300,7 +379,7 @@ def lower(ins,facts,returns=(),*,allow_read=False):
         return block(ir.Syscall('read' if facts.rax==0 else 'write',args,'rax',ir.Key(nxt,returns),(('rcx',b.const(nxt)),),('r11',),ir.FLAGS),[(nxt,returns,after)],True)
     err('instruction unsupported')
 
-def lift_x86_image(image,*,allow_read=False,linux_entry=False):
+def lift_x86_image(image,*,allow_read=False,linux_entry=False,allow_vector=False):
     if linux_entry and image.machine!=62:raise Unsupported('Linux entry profile requires static x86-64 guest')
     initial=(('rsp',STACK_TOP,MASK),)+tuple((r,0,MASK) for r in LINUX_ENTRY_ZERO if linux_entry)
     cap=Cs(CS_ARCH_X86,CS_MODE_64);cap.detail=True
@@ -311,12 +390,12 @@ def lift_x86_image(image,*,allow_read=False,linux_entry=False):
         node=pending.popleft();queued.remove(node);pc,returns=node
         if pc not in insns:
             if len(insns)>=100000:raise Unsupported('instruction limit exceeded')
-            ins=decode(image,cap,pc)
+            ins=decode(image,cap,pc,allow_vector=allow_vector)
             for a in range(pc,pc+ins.size):
                 if a in owners and owners[a]!=pc:raise Unsupported(f'0x{pc:x}: overlapping instruction decode')
                 owners[a]=pc
             insns[pc]=ins
-        body,edges,needs=lower(insns[pc],facts_at[node],returns,allow_read=allow_read);bodies[node]=body;has_memory|=needs
+        body,edges,needs=lower(insns[pc],facts_at[node],returns,allow_read=allow_read,allow_vector=allow_vector);bodies[node]=body;has_memory|=needs
         for dest,context,f in edges:
             k=(dest,context);old=facts_at.get(k);new=f if old is None else old.join(f)
             if old is None and len(facts_at)>=MAX_CONTEXTS:raise Unsupported('static context limit exceeded')
@@ -325,7 +404,8 @@ def lift_x86_image(image,*,allow_read=False,linux_entry=False):
                 if k not in queued:pending.append(k);queued.add(k)
     # Preserve prior emitter's 4 MiB active-memory limit exactly.
     if has_memory and sum(s.memsz for s in image.segments if s.flags&(PF_R|PF_W))+STACK_SIZE>4*1024*1024:raise Unsupported('guest image exceeds 4 MiB emitter limit')
-    program=ir.Program(tuple(ir.RegDecl(r) for r in REGS),initial,tuple((f,None) for f in ir.FLAGS),image.segments,ir.Stack(STACK_LO,STACK_SIZE) if has_memory else None,ir.Key(image.entry),tuple(bodies[k] for k in sorted(bodies)))
+    vectors=tuple(ir.VRegDecl(r) for r in XMM) if any(type(op) in ir.VECTOR_EFFECTS for body in bodies.values() for op in body.effects) else ()
+    program=ir.Program(tuple(ir.RegDecl(r) for r in REGS),initial,tuple((f,None) for f in ir.FLAGS),image.segments,ir.Stack(STACK_LO,STACK_SIZE) if has_memory else None,ir.Key(image.entry),tuple(bodies[k] for k in sorted(bodies)),vectors)
     ir.validate(program);return program
 
 def lift_x86_dynamic(image):

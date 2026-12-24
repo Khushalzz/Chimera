@@ -15,6 +15,7 @@ def check_contract(registers,before,after,live_regs,live_flags):
     if type(before) is not Block or type(after) is not Block:raise InvalidIR('expected two blocks')
     if type(before.terminator) is not Goto or type(after.terminator) is not Goto or before.terminator.target!=after.terminator.target:raise InvalidIR('only identical unconditional continuations admitted')
     for b in (before,after):
+        if any(type(e) in VECTOR_EFFECTS for e in b.effects):raise InvalidIR('v128 effects outside scalar verifier contract')
         if any(type(e) not in PURE_EFFECTS for e in b.effects):raise InvalidIR('memory/stack/control effects unsupported')
         if any(type(e) is Alu and e.op not in ('add','sub','mul','and','or','xor') for e in b.effects):raise InvalidIR('ALU operation outside verifier scope')
         k=Key(0);probe=replace(b,key=k,terminator=Goto(k));validate(Program(registers,(),(),(),None,k,(probe,)))

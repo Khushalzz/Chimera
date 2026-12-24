@@ -56,6 +56,45 @@ def memory_lines(p,freestanding=False):
         lines=[('  return chimera_write(fd,p,count);' if 'ssize_t n=write(' in line else line) for line in lines]
     return lines
 
+def vector_lines(p,uses_vector_memory):
+    """Portable by-value 16-byte vector helpers for explicit v128 IR only."""
+    lines=['#include <limits.h>','#if CHAR_BIT != 8','#error "v128 needs 8-bit bytes"','#endif',
+           'typedef struct { unsigned char b[16]; } ir_v128;',
+           'static ir_v128 ir_vmovd(uint64_t x) { ir_v128 r={{0}}; for(unsigned i=0;i<4;i++) r.b[i]=(unsigned char)(x>>(8*i)); return r; }',
+           'static ir_v128 ir_vunpacklo8(ir_v128 a,ir_v128 b) { ir_v128 r; for(unsigned i=0;i<8;i++){r.b[2*i]=a.b[i];r.b[2*i+1]=b.b[i];} return r; }',
+           'static ir_v128 ir_vshuflw(ir_v128 a,unsigned imm) { ir_v128 r=a; for(unsigned i=0;i<4;i++){unsigned j=(imm>>(2*i))&3;for(unsigned k=0;k<2;k++)r.b[2*i+k]=a.b[2*j+k];} return r; }',
+           'static ir_v128 ir_vshufd(ir_v128 a,unsigned imm) { ir_v128 r; for(unsigned i=0;i<4;i++){unsigned j=(imm>>(2*i))&3;for(unsigned k=0;k<4;k++)r.b[4*i+k]=a.b[4*j+k];} return r; }']
+    if not uses_vector_memory:return lines
+    # Vector diagnostics mirror the reference memory faults. Guest addresses
+    # are offsets into known C arrays, never converted to host pointers.
+    lines += [
+      'static void ir_vpermission(uint64_t addr,uint64_t pc) { fprintf(stderr,"CHIMERA: guest memory fault at PC 0x%llx: permission denied at 0x%llx\\n",(unsigned long long)pc,(unsigned long long)addr);_exit(125); }',
+      'static unsigned char *ir_vptr(uint64_t addr,unsigned permission,unsigned alignment,uint64_t pc) {',
+      '  if (addr%alignment) { fprintf(stderr,"CHIMERA: guest vector alignment fault at PC 0x%llx\\n",(unsigned long long)pc);_exit(125); }',
+      '  if (addr>UINT64_MAX-15) { fprintf(stderr,"CHIMERA: guest memory fault at PC 0x%llx: invalid range %llu+16\\n",(unsigned long long)pc,(unsigned long long)addr);_exit(125); }',
+      '  if (addr>=STACK_LO && addr<STACK_HI && 16<=STACK_HI-addr) {',
+      '    size_t pos=(size_t)(addr-STACK_LO);',
+      '    if (permission==4u) for(unsigned i=0;i<16;i++) if(!stack_defined[pos+i]) { fputs("CHIMERA: undefined synthetic stack read\\n",stderr);_exit(125); }',
+      '    if (permission==2u) for(unsigned i=0;i<16;i++) stack_defined[pos+i]=1;',
+      '    return stack_bytes+pos;',
+      '  }']
+    for i,seg in enumerate(p.segments):
+        base,length=u64(seg.vaddr),u64(seg.memsz)
+        lines.append(f'  if (addr>={base} && addr-{base}<{length} && 16<={length}-(addr-{base})) {{')
+        if seg.flags&(PF_R|PF_W):
+            lines.append(f'    if (!({seg.flags}u&permission)) ir_vpermission(addr,pc);')
+            lines.append(f'    return guest_seg_{i}+(size_t)(addr-{base});')
+        else:
+            lines.append('    ir_vpermission(addr,pc);')
+        lines.append('  }')
+    lines += [
+      '  fprintf(stderr,"CHIMERA: guest memory fault at PC 0x%llx: unmapped or cross-region access 0x%llx+16\\n",(unsigned long long)pc,(unsigned long long)addr);',
+      '  _exit(125);',
+      '}',
+      'static ir_v128 ir_vload(uint64_t addr,unsigned alignment,uint64_t pc) { unsigned char *p=ir_vptr(addr,4u,alignment,pc); ir_v128 r; for(unsigned i=0;i<16;i++)r.b[i]=p[i]; return r; }',
+      'static void ir_vstore(uint64_t addr,ir_v128 value,unsigned alignment,uint64_t pc) { unsigned char *p=ir_vptr(addr,2u,alignment,pc); for(unsigned i=0;i<16;i++)p[i]=value.b[i]; }']
+    return lines
+
 _FREESTANDING_HEADER = r"""
 #include <stdint.h>
 #include <stddef.h>
@@ -86,14 +125,19 @@ static void chimera_diag(const char *text) {
 """
 def emit_c(p:ir.Program,*,freestanding=False)->str:
     ir.validate(p)
+    vector_mode=ir.has_vector_ir(p)
+    if vector_mode and freestanding:raise ir.InvalidIR('v128 freestanding C lowering unsupported')
     if any(type(b.terminator) is ir.Syscall and b.terminator.service=='read' for b in p.blocks):
         raise ir.InvalidIR('virtual stdin read unsupported by AOT C lowerer')
     if freestanding and p.stack is not None and p.stack.initial:
         raise ir.InvalidIR('initialized entry stack not supported by freestanding bridge')
     lines=['/* CHIMERA typed guest IR AOT output */','#include <stdint.h>','#include <stddef.h>','#include <unistd.h>','#include <errno.h>','#include <stdio.h>']
     uses_memory=any(any(type(op) in (ir.Load,ir.Store,ir.Push64,ir.Pop64) for op in b.effects) or type(b.terminator) in (ir.Call,ir.Ret,ir.Syscall,ir.DynamicCall,ir.DynamicRet) for b in p.blocks)
+    uses_vector_memory=vector_mode and any(type(op) in (ir.VLoad,ir.VStore) for b in p.blocks for op in b.effects)
+    uses_memory=uses_memory or uses_vector_memory
     if freestanding:lines=_FREESTANDING_HEADER.splitlines()
     if uses_memory:lines+=memory_lines(p,freestanding)
+    if vector_mode:lines+=vector_lines(p,uses_vector_memory)
     lines+=['static void ir_undefined(void){fputs("CHIMERA: undefined architectural state\\n",stderr);_exit(125);}',
             'static uint64_t ir_ashr(uint64_t x,uint64_t c,unsigned w){ c&=(w-1); uint64_t m=w==64?UINT64_MAX:(UINT64_C(1)<<w)-1; x&=m; if (!c) return x; uint64_t r=x>>c; if(x&(UINT64_C(1)<<(w-1))) r|=(m<<(w-c))&m; return r; }',
             'static unsigned parity8(uint64_t x){ x &= 255; x^=x>>4; x^=x>>2; x^=x>>1; return (unsigned)(!(x&1)); }']
@@ -107,6 +151,12 @@ def emit_c(p:ir.Program,*,freestanding=False)->str:
         lines.append(f'  uint64_t r_{name}={u64(value)}, d_{name}={u64(known)};')
     for flag in ir.FLAGS:
         v=init_flags.get(flag);lines.append(f'  unsigned f_{flag}={int(bool(v))}, df_{flag}={int(v is not None)};')
+    def vconst(data):return '{{'+','.join(f'0x{x:02x}' for x in data)+'}}'
+    if vector_mode:
+        init_vectors=dict(p.initial_vectors)
+        for decl in p.vector_registers:
+            data=init_vectors.get(decl.name)
+            lines.append(f'  ir_v128 vr_{decl.name}={vconst(data if data is not None else bytes(16))}; unsigned vd_{decl.name}={int(data is not None)};')
     if uses_memory and p.stack is not None and p.stack.initial:
         payload=p.stack.initial;offset=p.stack.size-len(payload)
         lines.append('  static const unsigned char entry_bytes[] = {')
@@ -121,7 +171,11 @@ def emit_c(p:ir.Program,*,freestanding=False)->str:
         full=ir.mask(widths[name]);field=ir.mask(w)<<lsb
         if policy in ('replace','zero_extend'):return [f'r_{name}=({value}) & {u64(ir.mask(w))}; d_{name}={u64(full)};']
         return [f'r_{name}=(r_{name}&~{u64(field)})|((({value})&{u64(ir.mask(w))})<<{lsb}); d_{name}|={u64(field)};']
-    def check_reg(name,field):return f'if ((d_{name}&{u64(field)})!={u64(field)}) ir_undefined();'
+    def check_reg(name,field):
+        if vector_mode:return f'if ((d_{name}&{u64(field)})!={u64(field)}) {{ fputs("CHIMERA: undefined guest register {name}\\n",stderr);_exit(125); }}'
+        return f'if ((d_{name}&{u64(field)})!={u64(field)}) ir_undefined();'
+    def vatom(v):return f'vv_{v.id}'
+    def vdefine(v,expr):return f'const ir_v128 {vatom(v)} = {expr};'
     for b in sorted(p.blocks,key=lambda b:b.key):
         lines.append(f'{label(b.key)}: {{');body=[];pc=u64(b.key.pc)
         if dynamic:body.append('if (++budget>UINT64_C(1000000)) { fputs("CHIMERA: dynamic block budget exceeded\\n",stderr);_exit(125); }')
@@ -131,7 +185,9 @@ def emit_c(p:ir.Program,*,freestanding=False)->str:
                 body.append(define(op.out,f'(r_{op.reg}>>{op.lsb}) & {u64(ir.mask(op.out.ty))}'))
             elif type(op) is ir.WriteReg:body.extend(write_reg(op.reg,atom(op.src),op.src.ty,op.policy,op.lsb))
             elif type(op) is ir.ReadFlag:
-                body.append(f'if (!df_{op.name}) ir_undefined();');body.append(define(op.out,f'f_{op.name}'))
+                if vector_mode:body.append(f'if (!df_{op.name}) {{ fputs("CHIMERA: undefined architecture flag {op.name}\\n",stderr);_exit(125); }}')
+                else:body.append(f'if (!df_{op.name}) ir_undefined();')
+                body.append(define(op.out,f'f_{op.name}'))
             elif type(op) is ir.WriteFlag:
                 if op.src is None:body.append(f'df_{op.name}=0;')
                 else:body.append(f'f_{op.name}=(unsigned){atom(op.src)}; df_{op.name}=1;')
@@ -160,6 +216,19 @@ def emit_c(p:ir.Program,*,freestanding=False)->str:
                 body.append(check_reg(op.stack_reg,ir.mask(64)));body.append(f'guest_push64(&r_{op.stack_reg},{atom(op.src)},{pc});')
             elif type(op) is ir.Pop64:
                 body.append(check_reg(op.stack_reg,ir.mask(64)));body.append(define(op.out,f'guest_pop64(&r_{op.stack_reg},{pc})'))
+            elif type(op) is ir.VReadReg:
+                body.append(f'if (!vd_{op.reg}) {{ fputs("CHIMERA: undefined guest vector register {op.reg}\\n",stderr);_exit(125); }}')
+                body.append(vdefine(op.out,f'vr_{op.reg}'))
+            elif type(op) is ir.VWriteReg:
+                if op.src is None:body.append(f'vd_{op.reg}=0;')
+                else:body.append(f'vr_{op.reg}={vatom(op.src)}; vd_{op.reg}=1;')
+            elif type(op) is ir.VConst:body.append(vdefine(op.out,vconst(op.data)))
+            elif type(op) is ir.VMovD:body.append(vdefine(op.out,f'ir_vmovd({atom(op.src)})'))
+            elif type(op) is ir.VUnpackLo8:body.append(vdefine(op.out,f'ir_vunpacklo8({vatom(op.lhs)},{vatom(op.rhs)})'))
+            elif type(op) is ir.VShuffleLo16:body.append(vdefine(op.out,f'ir_vshuflw({vatom(op.src)},{op.imm8}u)'))
+            elif type(op) is ir.VShuffle32:body.append(vdefine(op.out,f'ir_vshufd({vatom(op.src)},{op.imm8}u)'))
+            elif type(op) is ir.VLoad:body.append(vdefine(op.out,f'ir_vload({atom(op.addr)},{op.alignment}u,{pc})'))
+            elif type(op) is ir.VStore:body.append(f'ir_vstore({atom(op.addr)},{vatom(op.src)},{op.alignment}u,{pc});')
             else:raise ir.InvalidIR('unknown effect')
         t=b.terminator
         if type(t) is ir.Goto:body.append(f'goto {label(t.target)};')

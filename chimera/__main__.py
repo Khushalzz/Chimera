@@ -64,20 +64,21 @@ def verify_target(path: Path, target: str) -> None:
             raise ValueError("Target entry point is outside executable segments")
 
 
-def translate(source: Path, output: Path, target: str, *, opt_verify: bool = False, freestanding: bool = False, dynamic_calls: bool = False, guest_argv: tuple[bytes,...] | None = None) -> None:
+def translate(source: Path, output: Path, target: str, *, opt_verify: bool = False, freestanding: bool = False, dynamic_calls: bool = False, guest_argv: tuple[bytes,...] | None = None, allow_vector: bool = False) -> None:
     if source.resolve() == output.resolve() or (output.exists() and source.samefile(output)):
         raise ValueError("Input and output must be different files")
     if output.exists():
         raise ValueError("Output exists; choose a new output path")
     image = load_supported_elf(source)
+    if allow_vector and (freestanding or dynamic_calls or opt_verify): raise ValueError("vector AOT opt-in does not support freestanding, dynamic calls or optimization proof yet")
     if freestanding and target!="aarch64": raise ValueError("freestanding output bridge requires AArch64 target")
     if guest_argv is None:
-        c_source = emit_c(image,opt_verify=opt_verify,freestanding=freestanding,dynamic_calls=dynamic_calls)
+        c_source = emit_c(image,opt_verify=opt_verify,freestanding=freestanding,dynamic_calls=dynamic_calls,allow_vector=allow_vector)
     else:
         if opt_verify or freestanding or dynamic_calls: raise ValueError("guest entry cannot be combined with those translation options yet")
         from .linux_guest_abi import lift_x86_process
         from .c_lowerer import emit_c as emit_ir_c
-        c_source=emit_ir_c(lift_x86_process(image,guest_argv))
+        c_source=emit_ir_c(lift_x86_process(image,guest_argv,allow_vector=allow_vector))
     compiler = compiler_for(target)
     if not output.parent.is_dir():
         raise ValueError(f"Output directory does not exist: {output.parent}")
@@ -122,9 +123,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--opt-verify",action="store_true",help="Enable independently proven local rewrites only")
     parser.add_argument("--freestanding",action="store_true",help="Opt-in AArch64 libc-free output bridge")
     parser.add_argument("--dynamic-calls",action="store_true",help="Opt-in checked bounded runtime return-site dispatch")
+    parser.add_argument("--allow-vector",action="store_true",help="Opt in to admitted legacy x86 vector AOT subset; no freestanding or optimizer proof")
     args = parser.parse_args(argv)
     try:
-        translate(args.input, args.output, args.target,opt_verify=args.opt_verify,freestanding=args.freestanding,dynamic_calls=args.dynamic_calls)
+        translate(args.input, args.output, args.target,opt_verify=args.opt_verify,freestanding=args.freestanding,dynamic_calls=args.dynamic_calls,allow_vector=args.allow_vector)
     except (OSError, ValueError, RuntimeError, Unsupported, subprocess.TimeoutExpired) as exc:
         print(f"chimera: {exc}", file=sys.stderr)
         return 1
