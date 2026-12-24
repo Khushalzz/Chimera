@@ -45,26 +45,33 @@ class OwnedLibcProbeTests(unittest.TestCase):
         result = subprocess.run([sys.executable, str(SCRIPT), "unexpected"],
                                 capture_output=True, timeout=15)
         self.assertEqual(result.returncode, 2)
-        self.assertIn(b"accepts no arguments", result.stderr)
+        self.assertIn(b"unrecognized arguments", result.stderr)
+        invalid = subprocess.run([sys.executable, str(SCRIPT), "--fixture", "/tmp/anything"],
+                                 capture_output=True, timeout=15)
+        self.assertEqual(invalid.returncode, 2)
+        self.assertIn(b"invalid choice", invalid.stderr)
 
-    def test_owned_fixture_probe(self):
+    def check_fixture(self, key, command_args, fixture_path, args, expected):
         if platform.system() != "Linux" or platform.machine().lower() not in ("x86_64", "amd64"):
             self.skipTest("x86-64 Linux native oracle required")
         if not shutil.which("zig") and importlib.util.find_spec("ziglang") is None:
             self.skipTest("installed Zig required")
         if importlib.util.find_spec("capstone") is None:
             self.skipTest("CHIMERA dependencies required")
-        result = subprocess.run([sys.executable, str(SCRIPT)], capture_output=True, timeout=360)
+        result = subprocess.run([sys.executable, str(SCRIPT), *command_args],
+                                capture_output=True, timeout=360)
         report = json.loads(result.stdout)
         self.assertEqual(result.returncode, 0, report)
         self.assertEqual(report["schema"], 1)
         self.assertEqual(report["status"], "completed")
-        self.assertEqual(report["fixture"], "tests/fixtures/argv_stdio.c")
-        self.assertEqual(report["argv"], ["hello world", "--literal"])
+        self.assertEqual(report["fixture"], fixture_path)
+        self.assertEqual(report["fixture_key"], key)
+        self.assertEqual(report["argv"], args)
         self.assertTrue(report["native"]["exact_fixture_parity"])
         self.assertEqual(report["native"]["exit_status"], 37)
-        self.assertEqual(report["native"]["stdout_hex"], probe.EXPECTED[0].hex())
-        self.assertEqual(report["native"]["stderr_hex"], probe.EXPECTED[1].hex())
+        self.assertEqual(report["native"]["stdout_hex"], expected[0].hex())
+        self.assertEqual(report["native"]["stderr_hex"], expected[1].hex())
+        self.assertEqual(report["native"]["exit_status"], expected[2])
         self.assertEqual(len(report["owned_elf_sha256"]), 64)
         self.assertEqual(len(report["fixture_sha256"]), 64)
         self.assertTrue(report["chimera_static_admission"])
@@ -89,6 +96,22 @@ class OwnedLibcProbeTests(unittest.TestCase):
                              report["qemu"]["syscalls_in_order"])
             self.assertEqual(sorted(set(report["qemu"]["syscalls_in_order"])),
                              report["qemu"]["syscall_names"])
+
+
+        return report
+
+    def test_owned_fixture_probe(self):
+        self.check_fixture("argv", [], "tests/fixtures/argv_stdio.c",
+                           ["hello world", "--literal"], probe.EXPECTED)
+
+    def test_owned_alloc_probe(self):
+        expected = (f"sum={sum(i*i+2 for i in range(32))} argc=2\n".encode(),
+                    b"", 37)
+        self.assertEqual(probe.ALLOC_EXPECTED, expected)
+        report = self.check_fixture("alloc", ["--fixture", "alloc"],
+                                    "tests/fixtures/libc_alloc.c", ["x"], expected)
+        self.assertIn("-fno-builtin-malloc", report["compiler_flags"])
+        self.assertIn("-fno-builtin-free", report["compiler_flags"])
 
 
 if __name__ == "__main__":
