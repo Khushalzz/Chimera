@@ -502,7 +502,7 @@ def execute(p:s.Program,*,max_steps:int=MAX_STEPS,output_limit:int=MAX_OUTPUT,ti
                 else:
                     fd,addr,count=args
                     if fd not in (1,2):raise DBTFault('only stdout/stderr supported by write shim')
-                    if count>output_limit-len(out)-len(err):raise DBTFault('DBT output budget exceeded')
+                    if count>output_limit-len(out)-len(err):raise DBTFault('reference output budget exceeded' if p.linux_runtime else 'DBT output budget exceeded')
                     data=state.read_memory(addr,count);(out if fd==1 else err).extend(data);result=count
                 state.set_reg(t.result_reg,result)
                 for name,c in t.set_regs:state.set_reg(name,c.value)
