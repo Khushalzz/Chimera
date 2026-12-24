@@ -197,7 +197,11 @@ class Syscall:
 @dataclass(frozen=True,slots=True)
 class Exit:
     status:Atom
-Term=Goto|Branch|Call|Ret|LinkCall|LinkRet|DynamicCall|DynamicRet|Syscall|Exit
+@dataclass(frozen=True,slots=True)
+class GuestTrap:
+    """Modeled user-mode HLT fault; never a host instruction."""
+    pass
+Term=Goto|Branch|Call|Ret|LinkCall|LinkRet|DynamicCall|DynamicRet|Syscall|Exit|GuestTrap
 @dataclass(frozen=True,slots=True)
 class Block:
     key:Key
@@ -363,4 +367,5 @@ def validate(p:Program)->None:
             for name in t.undef_regs:need(name in regs and name not in seen,'conflicting syscall clobber');seen.add(name)
             need(all(f in FLAGS for f in t.undef_flags) and len(set(t.undef_flags))==len(t.undef_flags),'invalid flag clobber')
         elif type(t) is Exit:atom(t.status,64)
+        elif type(t) is GuestTrap:need(p.linux_runtime and not b.effects,'invalid or disabled guest HLT trap')
         else:raise InvalidIR('unknown terminator')
