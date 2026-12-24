@@ -8,6 +8,7 @@ import ctypes,math,time
 from .ir import schema as s
 from .elf import Segment,PF_R,PF_W
 from .memory import GuestMemory,MemoryFault
+from .virtual_stdin import input_for_program
 from .jit import _backend,BackendUnavailable,backend_status
 
 MAX_BLOCKS=512
@@ -17,6 +18,7 @@ FAULT=0xffffffff
 EXIT=0xfffffffe
 WRITE=0xfffffffd
 MEMFAULT=0xfffffffc
+READ=0xfffffffb
 LOAD_CB=ctypes.CFUNCTYPE(ctypes.c_uint32,ctypes.c_uint64,ctypes.c_uint32)
 STORE_CB=ctypes.CFUNCTYPE(ctypes.c_uint32,ctypes.c_uint64,ctypes.c_uint32,ctypes.c_uint64)
 SCALAR=(s.ReadReg,s.WriteReg,s.ReadFlag,s.WriteFlag,s.Alu,s.Cast,s.BoolNot,s.Select,s.Load,s.Store)
@@ -80,13 +82,15 @@ class GuestState:
         off=self._stack_offset(addr,count)
         if off is not None and 0 in self.stack_defined[off:off+count]:raise DBTFault('undefined synthetic stack read')
         return data
+    def store_bytes(self,addr,data):
+        self.memory.write(addr,data)
+        off=self._stack_offset(addr,len(data))
+        if off is not None:self.stack_defined[off:off+len(data)]=b'\x01'*len(data)
     def store_memory(self,addr,width,value):
         if width not in (1,2,4,8):raise DBTFault('unsupported DBT memory width')
         data=(value&s.mask(8*width)).to_bytes(width,'little')
-        try:self.memory.write(addr,data)
+        try:self.store_bytes(addr,data)
         except MemoryFault as e:raise DBTFault(f'guest memory fault at PC 0x{self.pc.pc:x}: {e}') from e
-        off=self._stack_offset(addr,width)
-        if off is not None:self.stack_defined[off:off+width]=b'\x01'*width
     def _load_callback(self,addr,width):
         # No Python exception may escape a ctypes callback: the native result is explicit.
         try:
@@ -185,7 +189,7 @@ def _compile(block,state,indices):
     elif type(t) is s.Exit:put(state.exit_slot,b.and_(atom(t.status),const(255)));b.ret(const(EXIT,i32))
     elif type(t) is s.Syscall:
         for slot,a in zip(state.arg_slots,t.args):put(slot,atom(a))
-        b.ret(const(WRITE,i32))
+        b.ret(const(READ if t.service=='read' else WRITE,i32))
     else:raise DBTUnsupported('unsupported native terminator')
     module=llvm.parse_assembly(str(mod));module.verify()
     engine=llvm.create_mcjit_compiler(llvm.parse_assembly(''),tm);engine.add_module(module);engine.finalize_object()
@@ -194,8 +198,9 @@ def _compile(block,state,indices):
     sig=ctypes.CFUNCTYPE(ctypes.c_uint32,ctypes.POINTER(ctypes.c_uint64),LOAD_CB,STORE_CB)
     return NativeBlock(engine,module,sig(addr))
 
-def execute(p:s.Program,*,max_steps:int=MAX_STEPS,output_limit:int=MAX_OUTPUT,timeout:float=30.0)->DBTResult:
+def execute(p:s.Program,*,max_steps:int=MAX_STEPS,output_limit:int=MAX_OUTPUT,timeout:float=30.0,stdin:bytes|None=None)->DBTResult:
     admit(p)
+    virtual_input=input_for_program(p,stdin)
     if type(max_steps) is not int or not 1<=max_steps<=MAX_STEPS:raise ValueError('invalid DBT step budget')
     if type(output_limit) is not int or not 0<=output_limit<=MAX_OUTPUT:raise ValueError('invalid DBT output budget')
     if not math.isfinite(timeout) or timeout<=0:raise ValueError('invalid DBT timeout')
@@ -216,12 +221,14 @@ def execute(p:s.Program,*,max_steps:int=MAX_STEPS,output_limit:int=MAX_OUTPUT,ti
             if state.memory_error is not None or action==MEMFAULT:raise DBTFault(state.memory_error or 'DBT checked memory fault')
             if action==FAULT:raise DBTFault('undefined architectural state')
             if action==EXIT and type(t) is s.Exit:return finish(int(state.words[state.exit_slot]))
-            if action==WRITE and type(t) is s.Syscall:
+            if type(t) is s.Syscall and action==(READ if t.service=='read' else WRITE):
                 fd,addr,count=(int(state.words[i]) for i in state.arg_slots)
-                if fd not in (1,2):raise DBTFault('only stdout/stderr supported by write shim')
-                if count>output_limit-len(out)-len(err):raise DBTFault('DBT output budget exceeded')
-                data=state.read_memory(addr,count);(out if fd==1 else err).extend(data)
-                state.set_reg(t.result_reg,count)
+                if t.service=='read':result=virtual_input.read_into(fd,addr,count,state.store_bytes)
+                else:
+                    if fd not in (1,2):raise DBTFault('only stdout/stderr supported by write shim')
+                    if count>output_limit-len(out)-len(err):raise DBTFault('DBT output budget exceeded')
+                    data=state.read_memory(addr,count);(out if fd==1 else err).extend(data);result=count
+                state.set_reg(t.result_reg,result)
                 for name,c in t.set_regs:state.set_reg(name,c.value)
                 for name in t.undef_regs:state.words[state.known[name]]=0
                 for name in t.undef_flags:state.words[state.flag_known[name]]=0
