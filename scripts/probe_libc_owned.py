@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Probe the repo-owned static musl argv/stdio fixture; never lift/execute external input."""
+"""Probe fixed repo-owned static musl fixtures; never lift/execute external input."""
+import argparse
 import hashlib
 import importlib.util
 import inspect
@@ -17,6 +18,12 @@ ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "tests" / "fixtures" / "argv_stdio.c"
 ARGS = ("hello world", "--literal")
 EXPECTED = (b"argc=3|hello world|--literal\n", b"fixture stderr\n", 37)
+ALLOC_EXPECTED = (b"sum=10480 argc=2\n", b"", 37)
+FIXTURES = {
+    "argv": (FIXTURE, ARGS, EXPECTED, ()),
+    "alloc": (ROOT / "tests" / "fixtures" / "libc_alloc.c", ("x",), ALLOC_EXPECTED,
+              ("-fno-builtin-malloc", "-fno-builtin-free")),
+}
 TRACE_LINE = re.compile(r"(?m)^[ \t]*(\d+)[ \t]+([A-Za-z_][A-Za-z0-9_]*)\(")
 TRACE_UNKNOWN = re.compile(r"(?m)^[ \t]*(\d+)[ \t]+Unknown syscall[ \t]+(\d+)\b")
 
@@ -46,13 +53,13 @@ def run(command, *, env=None):
                           stdin=subprocess.DEVNULL, env=env, timeout=120)
 
 
-def observed(result):
+def observed(result, expected=EXPECTED):
     actual = (result.stdout, result.stderr, result.returncode)
     return {
         "stdout_hex": result.stdout.hex(),
         "stderr_hex": result.stderr.hex(),
         "exit_status": result.returncode,
-        "exact_fixture_parity": actual == EXPECTED,
+        "exact_fixture_parity": actual == expected,
     }
 
 
@@ -64,7 +71,7 @@ def zig_command():
     raise RuntimeError("Install Zig or ziglang before running; this probe never downloads tools.")
 
 
-def lift_profiles(binary):
+def lift_profiles(binary, args=ARGS):
     # Static admission only: no lowerer, DBT execution, host syscall bridge or
     # fallback. Each profile can independently report its first failure.
     sys.path.insert(0, str(ROOT))
@@ -76,7 +83,7 @@ def lift_profiles(binary):
     except (Unsupported, ValueError) as exc:
         return [{"profile": "loader", "status": "rejected",
                  "first_reason": str(exc)}]
-    argv = (os.fsencode(binary), *(a.encode("ascii") for a in ARGS))
+    argv = (os.fsencode(binary), *(a.encode("ascii") for a in args))
     outcomes = []
     profiles = [
         ("linux_entry", {"allow_vector": False}),
@@ -100,14 +107,18 @@ def lift_profiles(binary):
     return outcomes
 
 
-def probe(report):
+def probe(report, key="argv"):
+    fixture, args, expected, extra_flags = FIXTURES[key]
+    fixture = fixture.resolve(strict=True)
+    if not fixture.is_relative_to(ROOT) or not fixture.is_file():
+        raise RuntimeError("Owned fixture is outside the repository or not a file.")
     if platform.system() != "Linux" or platform.machine().lower() not in ("x86_64", "amd64"):
         raise RuntimeError("Owned native reference execution needs x86-64 Linux.")
     zig = zig_command()
-    report["fixture_sha256"] = hashlib.sha256(FIXTURE.read_bytes()).hexdigest()
+    report["fixture_sha256"] = hashlib.sha256(fixture.read_bytes()).hexdigest()
     with tempfile.TemporaryDirectory(prefix="chimera-owned-libc-") as directory:
         out = Path(directory)
-        binary = out / "argv-stdio"
+        binary = out / ("argv-stdio" if key == "argv" else "libc-alloc")
         env = dict(os.environ)
         env["ZIG_LOCAL_CACHE_DIR"] = str(out / "zig-local")
         env["ZIG_GLOBAL_CACHE_DIR"] = str(out / "zig-global")
@@ -117,9 +128,9 @@ def probe(report):
                                version.stderr.decode("utf-8", errors="replace"))
         report["zig_version"] = version.stdout.decode("ascii", errors="replace").strip()
         flags = ["cc", "-target", "x86_64-linux-musl", "-static",
-                 "-fno-pie", "-no-pie", "-O2", "-s"]
+                 "-fno-pie", "-no-pie", "-O2", "-s", *extra_flags]
         report["compiler_flags"] = flags
-        built = run([*zig, *flags, FIXTURE, "-o", binary], env=env)
+        built = run([*zig, *flags, fixture, "-o", binary], env=env)
         if built.returncode:
             raise RuntimeError("Owned musl build failed: " + built.stderr.decode("utf-8", errors="replace"))
         sys.path.insert(0, str(ROOT))
@@ -128,7 +139,7 @@ def probe(report):
         report["owned_elf_sha256"] = hashlib.sha256(binary.read_bytes()).hexdigest()
         report["owned_elf_size_bytes"] = binary.stat().st_size
         # Executable came from the fixed owned fixture compiled just above.
-        report["native"] = observed(run([binary, *ARGS]))
+        report["native"] = observed(run([binary, *args]), expected)
         if not report["native"]["exact_fixture_parity"]:
             raise RuntimeError("Owned native fixture output/status mismatch")
         qemu = shutil.which("qemu-x86_64")
@@ -136,13 +147,13 @@ def probe(report):
             report["qemu"] = {"status": "not_installed"}
         else:
             try:
-                plain = run([qemu, binary, *ARGS])
-                trace = run([qemu, "-strace", binary, *ARGS])
+                plain = run([qemu, binary, *args])
+                trace = run([qemu, "-strace", binary, *args])
                 records = parse_trace_records(trace.stderr)
                 names = [event["name"] for event in records]
                 report["qemu"] = {
                     "status": "observed" if names else "no_trace_events",
-                    "plain": observed(plain),
+                    "plain": observed(plain, expected),
                     "strace_exit_status": trace.returncode,
                     "strace_stdout_hex": trace.stdout.hex(),
                     "strace_stderr_hex": trace.stderr.hex(),
@@ -155,27 +166,30 @@ def probe(report):
                 }
             except (OSError, subprocess.SubprocessError) as exc:
                 report["qemu"] = {"status": "oracle_error", "reason": str(exc)}
-        report["chimera_static_admission"] = lift_profiles(binary)
+        report["chimera_static_admission"] = lift_profiles(binary, args)
     report["status"] = "completed"
 
 
-def main():
-    if len(sys.argv) != 1:
-        print("This fixed-fixture probe accepts no arguments.", file=sys.stderr)
-        return 2
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--fixture", choices=tuple(FIXTURES), default="argv",
+                        help="choose either fixed owned fixture (default: argv)")
+    options = parser.parse_args(argv)
+    fixture, args, expected, _ = FIXTURES[options.fixture]
     report = {
         "schema": 1, "status": "incomplete",
-        "fixture": "tests/fixtures/argv_stdio.c",
-        "argv": list(ARGS),
+        "fixture": fixture.relative_to(ROOT).as_posix(),
+        "fixture_key": options.fixture,
+        "argv": list(args),
         "expected": {
-            "stdout_hex": EXPECTED[0].hex(), "stderr_hex": EXPECTED[1].hex(),
-            "exit_status": EXPECTED[2],
+            "stdout_hex": expected[0].hex(), "stderr_hex": expected[1].hex(),
+            "exit_status": expected[2],
         },
         "scope": "Owned original native reference; optional QEMU observation; "
                  "CHIMERA static admission only, never translated execution.",
     }
     try:
-        probe(report)
+        probe(report, options.fixture)
     except (OSError, RuntimeError, ValueError, ImportError, subprocess.SubprocessError) as exc:
         report["status"] = "error"
         report["error"] = str(exc)
