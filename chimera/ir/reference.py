@@ -5,6 +5,7 @@ from .schema import *
 from .flags import add_full,sub_full,logic_full
 from ..elf import Segment,PF_R,PF_W
 from ..memory import GuestMemory,MemoryFault
+from ..virtual_linux_runtime import VirtualLinuxRuntime
 from ..virtual_stdin import input_for_program
 class IRFault(ValueError):pass
 @dataclass(frozen=True,slots=True)
@@ -43,6 +44,7 @@ def evaluate(p:Program,*,max_steps:int=1000000,output_limit:int=4*1024*1024,stdi
     if p.stack is not None and p.stack.initial:
         size=len(p.stack.initial);mem.write(p.stack.top-size,p.stack.initial)
         stack_defined[-size:]=b'\x01'*size
+    runtime=VirtualLinuxRuntime(mem) if p.linux_runtime else None
     def read_reg(name,lsb,w):
         val,known=regs[name];field=mask(w)<<lsb
         if known&field!=field:raise IRFault(f'undefined guest register {name}')
@@ -111,6 +113,10 @@ def evaluate(p:Program,*,max_steps:int=1000000,output_limit:int=4*1024*1024,stdi
                 elif type(op) is BoolNot:temps[op.out.id]=not atom(op.src)
                 elif type(op) is Select:temps[op.out.id]=atom(op.yes) if atom(op.cond) else atom(op.no)
                 elif type(op) is Load:temps[op.out.id]=int.from_bytes(mem_read(atom(op.addr),op.out.ty//8),'little')
+                elif type(op) is FSLoad:
+                    try:addr=runtime.fs_address(op.disp,op.out.ty//8)
+                    except MemoryFault as exc:raise IRFault('invalid virtual FS read') from exc
+                    temps[op.out.id]=int.from_bytes(mem_read(addr,op.out.ty//8),'little')
                 elif type(op) is Store:mem_store(atom(op.addr),op.src.ty//8,atom(op.src))
                 elif type(op) is Push64:push(op.stack_reg,atom(op.src))
                 elif type(op) is Pop64:temps[op.out.id]=peek(op.stack_reg);advance(op.stack_reg)
@@ -156,9 +162,13 @@ def evaluate(p:Program,*,max_steps:int=1000000,output_limit:int=4*1024*1024,stdi
                 advance(t.stack_reg);shadow.pop();key=target
             elif type(t) is Exit:return EvalResult(atom(t.status)&255,bytes(out),bytes(err),steps)
             elif type(t) is Syscall:
-                fd,addr,count=map(atom,t.args)
-                if t.service=='read':result=virtual_input.read_into(fd,addr,count,store_bytes)
+                args=tuple(map(atom,t.args))
+                if t.service=='arch_prctl':result=runtime.arch_prctl(*args,store_bytes=store_bytes)
+                elif t.service=='set_tid_address':result=runtime.set_tid_address(*args)
+                elif t.service=='mmap_anon':result=runtime.mmap_anon(*args)
+                elif t.service=='read':result=virtual_input.read_into(*args,store_bytes)
                 else:
+                    fd,addr,count=args
                     if fd not in (1,2):raise IRFault('only stdout/stderr supported by write shim')
                     if count>output_limit-len(out)-len(err):raise IRFault('reference output budget exceeded')
                     data=mem_read(addr,count);(out if fd==1 else err).extend(data);result=count
