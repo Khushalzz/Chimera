@@ -17,8 +17,8 @@ ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "tests" / "fixtures" / "argv_stdio.c"
 ARGS = ("hello world", "--literal")
 EXPECTED = (b"argc=3|hello world|--literal\n", b"fixture stderr\n", 37)
-TRACE_LINE = re.compile(r"(?m)^\s*(\d+)\s+([A-Za-z_][A-Za-z0-9_]*)\(")
-TRACE_UNKNOWN = re.compile(r"(?m)^\s*(\d+)\s+Unknown syscall\s+(\d+)\b")
+TRACE_LINE = re.compile(r"(?m)^[ \t]*(\d+)[ \t]+([A-Za-z_][A-Za-z0-9_]*)\(")
+TRACE_UNKNOWN = re.compile(r"(?m)^[ \t]*(\d+)[ \t]+Unknown syscall[ \t]+(\d+)\b")
 
 
 def parse_trace_records(raw):
@@ -28,7 +28,7 @@ def parse_trace_records(raw):
     for regex, unknown in ((TRACE_LINE, False), (TRACE_UNKNOWN, True)):
         for match in regex.finditer(trace):
             end = trace.find("\n", match.start())
-            line = trace[match.start():len(trace) if end < 0 else end].lstrip("\n")
+            line = trace[match.start():len(trace) if end < 0 else end]
             name = ("unknown:" if unknown else "") + match.group(2)
             events.append((match.start(), {
                 "pid": int(match.group(1)), "name": name, "qemu_line": line,
