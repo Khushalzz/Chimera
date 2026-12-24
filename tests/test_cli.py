@@ -7,6 +7,9 @@ import sys
 import tempfile
 import unittest
 from chimera.__main__ import MACHINES, compiler_for, verify_target
+from chimera.elf import load_elf
+from chimera.x86_lifter import lift_x86_image
+from chimera.ir.reference import ir_eval
 ROOT=Path(__file__).resolve().parents[1]
 FIXTURES=Path(__file__).parent/'fixtures'
 HOST={'amd64':'x86_64','arm64':'aarch64'}.get(platform.machine().lower(),platform.machine().lower())
@@ -37,6 +40,8 @@ class TestCLI(unittest.TestCase):
                 dst=self.work/(name+'-'+target); p=self.compile(src,dst,target); self.assertEqual(p.returncode,0,p.stderr)
                 verify_target(dst,target); self.assertEqual(struct.unpack_from('<H',dst.read_bytes(),18)[0],MACHINES[target])
                 translated=run(([emulator] if emulator else [])+[dst]); self.assertEqual((translated.returncode,translated.stdout),expected)
+                reference=ir_eval(lift_x86_image(load_elf(src)))
+                self.assertIsNone(reference.fault); self.assertEqual((reference.status,reference.stdout,reference.stderr),(translated.returncode,translated.stdout,translated.stderr))
     def test_native(self): self.check_target('x86_64')
     def test_aarch64(self): self.check_target('aarch64')
     def test_riscv64(self): self.check_target('riscv64')

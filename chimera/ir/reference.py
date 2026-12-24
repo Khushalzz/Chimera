@@ -1,0 +1,122 @@
+"""Deterministic bounded reference interpreter for whole-guest IR."""
+from __future__ import annotations
+from dataclasses import dataclass
+from .schema import *
+from .flags import add_full,sub_full,logic_full
+from ..elf import Segment,PF_R,PF_W
+from ..memory import GuestMemory,MemoryFault
+class IRFault(ValueError):pass
+@dataclass(frozen=True,slots=True)
+class EvalResult:
+    status:int
+    stdout:bytes
+    stderr:bytes
+    steps:int
+    fault:str|None=None
+def alu_flags(op,width,lhs,rhs):
+    if width not in WIDTHS or op not in ALU_FLAGS:raise InvalidIR('invalid ALU op/width')
+    m=mask(width);a=lhs&m;b=rhs&m
+    if op=='mul':return (a*b)&m,{}
+    if op=='add':r,z,s,c,o,p,af=add_full(a,b,width)
+    elif op=='sub':r,z,s,c,o,p,af=sub_full(a,b,width)
+    else:r,z,s,c,o,p,af=logic_full({'and':a&b,'or':a|b,'xor':a^b}[op],width)
+    flags={'zero':bool(z),'sign':bool(s),'parity':bool(p)}
+    if op in ('add','sub'):flags.update({('carry' if op=='add' else 'borrow'):bool(c),'overflow':bool(o),'aux':bool(af)})
+    return r,flags
+def evaluate(p:Program,*,max_steps:int=1000000,output_limit:int=4*1024*1024)->EvalResult:
+    validate(p)
+    if type(max_steps) is not int or max_steps<1 or type(output_limit) is not int or output_limit<0:raise ValueError('invalid execution budget')
+    widths={x.name:x.width for x in p.registers};regs={name:(0,0) for name in widths}
+    for name,val,known in p.initial_regs:regs[name]=(val,known)
+    flags={name:None for name in FLAGS};flags.update(dict(p.initial_flags))
+    segs=list(p.segments);stack_defined=None
+    if p.stack is not None:
+        segs.append(Segment(p.stack.base,b'',p.stack.size,PF_R|PF_W));stack_defined=bytearray(p.stack.size)
+    mem=GuestMemory(segs);blocks={b.key:b for b in p.blocks};out=bytearray();err=bytearray();steps=0;key=p.entry;temps={}
+    def read_reg(name,lsb,w):
+        val,known=regs[name];field=mask(w)<<lsb
+        if known&field!=field:raise IRFault(f'undefined guest register {name}')
+        return (val>>lsb)&mask(w)
+    def write_reg(name,value,w,policy='replace',lsb=0):
+        value=int(value)&mask(w);full=mask(widths[name]);old,known=regs[name]
+        if policy in ('replace','zero_extend'):regs[name]=(value,full)
+        else:
+            field=mask(w)<<lsb;regs[name]=((old&~field)|(value<<lsb),(known|field)&full)
+    def atom(a):return a.value if type(a) is Const else temps[a.id]
+    def stack_offset(addr,size):
+        s=p.stack
+        return addr-s.base if s is not None and s.base<=addr<s.top and size<=s.top-addr else None
+    def mem_read(addr,size):
+        if size==0:return b''
+        try:data=mem.read(addr,size)
+        except MemoryFault as exc:raise IRFault(f'guest memory fault at PC 0x{key.pc:x}: {exc}') from exc
+        i=stack_offset(addr,size)
+        if i is not None and 0 in stack_defined[i:i+size]:raise IRFault('undefined synthetic stack read')
+        return data
+    def mem_store(addr,size,value):
+        data=(int(value)&mask(size*8)).to_bytes(size,'little')
+        try:mem.write(addr,data)
+        except MemoryFault as exc:raise IRFault(f'guest memory fault at PC 0x{key.pc:x}: {exc}') from exc
+        i=stack_offset(addr,size)
+        if i is not None:stack_defined[i:i+size]=b'\x01'*size
+    def push(name,value):
+        sp=read_reg(name,0,64);s=p.stack
+        if s is None or not s.base+8<=sp<=s.top:raise IRFault('synthetic stack bounds fault')
+        mem_store(sp-8,8,value);write_reg(name,sp-8,64)
+    def peek(name):
+        sp=read_reg(name,0,64);s=p.stack
+        if s is None or not s.base<=sp<=s.top-8:raise IRFault('synthetic stack bounds fault')
+        return int.from_bytes(mem_read(sp,8),'little')
+    def advance(name):write_reg(name,read_reg(name,0,64)+8,64)
+    def consume():
+        nonlocal steps
+        steps+=1
+        if steps>max_steps:raise IRFault('reference execution budget exceeded')
+    try:
+        while True:
+            consume();b=blocks[key];temps={}
+            for op in b.effects:
+                consume()
+                if type(op) is ReadReg:temps[op.out.id]=read_reg(op.reg,op.lsb,op.out.ty)
+                elif type(op) is WriteReg:write_reg(op.reg,atom(op.src),op.src.ty,op.policy,op.lsb)
+                elif type(op) is ReadFlag:
+                    v=flags[op.name]
+                    if v is None:raise IRFault(f'undefined architecture flag {op.name}')
+                    temps[op.out.id]=v
+                elif type(op) is WriteFlag:flags[op.name]=None if op.src is None else atom(op.src)
+                elif type(op) is Alu:
+                    val,fs=alu_flags(op.op,op.out.ty,atom(op.lhs),atom(op.rhs));temps[op.out.id]=val
+                    for kind,dst in op.flags:temps[dst.id]=fs[kind]
+                elif type(op) is Cast:
+                    v=atom(op.src);old=op.src.ty
+                    if op.kind=='sext' and v&(1<<(old-1)):v-=1<<old
+                    temps[op.out.id]=v&mask(op.out.ty)
+                elif type(op) is BoolNot:temps[op.out.id]=not atom(op.src)
+                elif type(op) is Load:temps[op.out.id]=int.from_bytes(mem_read(atom(op.addr),op.out.ty//8),'little')
+                elif type(op) is Store:mem_store(atom(op.addr),op.src.ty//8,atom(op.src))
+                elif type(op) is Push64:push(op.stack_reg,atom(op.src))
+                elif type(op) is Pop64:temps[op.out.id]=peek(op.stack_reg);advance(op.stack_reg)
+                else:raise AssertionError('unknown effect')
+            t=b.terminator
+            if type(t) is Goto:key=t.target
+            elif type(t) is Branch:key=t.yes if atom(t.cond) else t.no
+            elif type(t) is Call:push(t.stack_reg,t.return_pc);key=t.target
+            elif type(t) is Ret:
+                if peek(t.stack_reg)!=t.expected:raise IRFault('return continuation mismatch')
+                advance(t.stack_reg);key=t.target
+            elif type(t) is Exit:return EvalResult(atom(t.status)&255,bytes(out),bytes(err),steps)
+            elif type(t) is Syscall:
+                fd,addr,count=map(atom,t.args)
+                if fd not in (1,2):raise IRFault('only stdout/stderr supported by write shim')
+                if count>output_limit-len(out)-len(err):raise IRFault('reference output budget exceeded')
+                data=mem_read(addr,count);(out if fd==1 else err).extend(data)
+                write_reg(t.result_reg,count,widths[t.result_reg])
+                for name,c in t.set_regs:write_reg(name,c.value,widths[name])
+                for name in t.undef_regs:regs[name]=(0,0)
+                for name in t.undef_flags:flags[name]=None
+                key=t.next
+            else:raise AssertionError('unknown terminator')
+    except IRFault as exc:
+        message=str(exc);err.extend(('CHIMERA: '+message+'\n').encode());return EvalResult(125,bytes(out),bytes(err),steps,message)
+
+ir_eval=evaluate

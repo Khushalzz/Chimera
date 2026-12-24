@@ -4,7 +4,7 @@
 
 ## Working bootstrap (2026-12-25)
 
-CHIMERA currently accepts a deliberately narrow subset of stripped, statically linked, non-PIE x86-64 ELF files. It decodes reachable instructions, validates a small register/control-flow semantic model, generates C containing direct control flow, and compiles it to actual x86-64, AArch64 or RISC-V machine code using a native or cross compiler. There is no x86 instruction decoder or interpreter in the generated executable. It is not a recovered original source program.
+CHIMERA currently accepts a deliberately narrow subset of stripped, statically linked, non-PIE x86-64 ELF files. It decodes reachable instructions, validates a small register/control-flow semantic model, lifts into the typed whole-guest IR with explicit state effects, lowers that IR to C containing direct control flow, and compiles it to actual x86-64, AArch64 or RISC-V machine code using a native or cross compiler. There is no x86 instruction decoder or interpreter in the generated executable. It is not a recovered original source program.
 
 Verified on an x86-64 Linux test host: twelve guest executables (integer loops, stdout writes, memory, nested/reused direct calls, stack semantics, logical operations, caller-specific facts and non-returning callees) translated to three architectures; all 36 target/fixture combinations produced the original output and exit status. A compatibility-inspection command also reports admitted inputs and rejection reasons without executing them. The foreign-target executables were run with QEMU-user, not on native ARM/RISC-V hardware. Unsupported instructions and unsupported ELF layouts are rejected; no throughput or arbitrary-program compatibility claim.
 
@@ -56,7 +56,7 @@ The native backend requires compatible CPU/OS; QEMU-user is an **external** inst
 
 ## Experimental shared-IR leaf JIT (staging proof)
 
-A separate pure leaf-function pipeline now supports explicit raw function bytes lifted from x86-64 SysV or AArch64 AAPCS64 into the same typed 32/64-bit bitvector IR. It provides defined-register validation, a Python reference evaluator, LLVM host-native JIT and native target relocatable object emission. No memory, flags observable by the caller, indirect control flow, or automatic ELF function discovery. Whole-program AOT still uses the existing direct C path; this is **not the full guest IR or production DBT**.
+A separate pure leaf-function pipeline now supports explicit raw function bytes lifted from x86-64 SysV or AArch64 AAPCS64 into the same typed 32/64-bit bitvector IR. It provides defined-register validation, a Python reference evaluator, LLVM host-native JIT and native target relocatable object emission. No memory, flags observable by the caller, indirect control flow, or automatic ELF function discovery. The pure-function IR remains distinct from the new whole-program guest IR; this is **not production DBT**.
 
 ```sh
 python -m pip install -r requirements-jit.txt
@@ -65,6 +65,10 @@ python -m chimera leaf owned-function.bin --guest x86_64 --argc 2 --backend obje
 ```
 
 The input is exact raw bytes of a known admitted pure function including its terminal return, not an arbitrary executable. The object is relocatable, not a standalone application. The native JIT uses internally generated verified LLVM IR, not externally supplied code.
+
+## Whole-guest IR contract (Wave 1)
+
+The [typed guest IR contract](docs/ir-contract-v1.md) separates instruction admission, reference execution and C lowering. All six arithmetic flags are represented explicitly; wider instruction/branch coverage remains a future step.
 
 ## Research roadmap
 
