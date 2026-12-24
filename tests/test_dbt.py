@@ -36,8 +36,9 @@ def writing(addr=0x2000,fd=1,count=4):
     ),segments=(Segment(0x2000,b'ABC\n',4,PF_R),))
 
 class AdmissionTests(unittest.TestCase):
-    def test_reject_stack_push_before_compile(self):
-        p=replace(program((s.Block(K0,(s.Push64('n',C(1)),),s.Exit(C(0))),)),stack=s.Stack(0x3000,16))
+    def test_reject_dynamic_calls_before_compile(self):
+        p=replace(program((s.Block(K0,(),s.DynamicCall(K1,K2,'n')),
+            s.Block(K1,(),s.DynamicRet((K2,),'n')),s.Block(K2,(),s.Exit(C(0))))),stack=s.Stack(0x3000,16))
         with patch('chimera.dbt._compile',side_effect=AssertionError('must not compile')):
             with self.assertRaises(dbt.DBTUnsupported):dbt.execute(p)
     def test_bad_edge(self):
@@ -61,8 +62,11 @@ class RuntimeTests(unittest.TestCase):
         # Self-authored x86 sum loop and AArch64 exit42. No native guest execution.
         x86=bytes.fromhex('b800000000 b905000000 01c8 83e901 83f900 75f6 89c7 b83c000000 0f05')
         arm=struct.pack('<3I',0xd2800540,0xd2800ba8,0xd4000001)
+        # Owned one-call fixtures. x86: mov edi,40 / call leaf / exit / add edi,2 / ret.
+        call_x86=bytes.fromhex('bf28000000 e807000000 b83c000000 0f05 83c702 c3')
+        call_arm=struct.pack('<6I',0xd2800500,0x94000003,0xd2800ba8,0xd4000001,0x91000800,0xd65f03c0)
         with tempfile.TemporaryDirectory() as td:
-            for machine,payload,expected in ((62,x86,15),(183,arm,42)):
+            for machine,payload,expected in ((62,x86,15),(183,arm,42),(62,call_x86,42),(183,call_arm,42)):
                 with self.subTest(machine=machine):
                     ident=b'\x7fELF\x02\x01\x01'+bytes(9)
                     eh=struct.pack('<16sHHIQQQIHHHHHH',ident,2,machine,1,0x400000,64,0,0,64,56,1,0,0,0)
@@ -128,6 +132,53 @@ class RuntimeTests(unittest.TestCase):
             self.assertEqual((native.returncode,native.stdout,native.stderr),(32,b'',b''))
             self.assertEqual((r.status,r.stdout,r.stderr),(native.returncode,native.stdout,native.stderr))
             self.assertGreater(r.memory_reads,0);self.assertGreater(r.memory_writes,0);self.assertGreater(max(dict(r.hot_counts).values()),1)
+    def test_static_call_contexts_and_push_pop(self):
+        a=s.Key(0x2000,(K1.pc,));b=s.Key(0x2000,(K2.pc,))
+        effects=(s.Push64('n',C(2)),s.Pop64(V(0),'n'),s.ReadReg(V(1),'total'),
+                 s.Alu(V(2),'add',V(0),V(1)),s.WriteReg('total',V(2)))
+        p=replace(program((
+            s.Block(K0,(),s.Call(a,K1.pc,'n')),s.Block(K1,(),s.Call(b,K2.pc,'n')),
+            s.Block(K2,(s.ReadReg(V(0),'total'),),s.Exit(V(0))),
+            s.Block(a,effects,s.Ret(K1,K1.pc,'n')),s.Block(b,effects,s.Ret(K2,K2.pc,'n')),
+        ),initial=(('n',0x3020,MASK),('total',38,MASK))),stack=s.Stack(0x3000,32))
+        result=self.differential(p)
+        self.assertEqual((result.status,result.compiled_blocks,result.memory_reads,result.memory_writes),(42,5,4,4))
+        self.assertEqual(dict(result.hot_counts)[0x2000],2)
+    def test_link_call_without_guest_stack(self):
+        target=s.Key(0x2000,(K1.pc,))
+        p=program((
+            s.Block(K0,(),s.LinkCall(target,K1.pc,'n')),
+            s.Block(target,(s.WriteReg('total',C(42)),),s.LinkRet(K1,K1.pc,'n')),
+            s.Block(K1,(s.ReadReg(V(0),'total'),),s.Exit(V(0))),
+        ))
+        result=self.differential(p)
+        self.assertEqual((result.status,result.memory_reads,result.memory_writes),(42,0,0))
+    def test_return_mismatch_rejects_continuation(self):
+        target=s.Key(0x2000,(K1.pc,))
+        p=replace(program((
+            s.Block(K0,(),s.Call(target,K1.pc,'n')),
+            s.Block(target,(s.Store(C(0x3018),C(0x9999)),),s.Ret(K1,K1.pc,'n')),
+            s.Block(K1,(),s.Exit(C(42))),
+        ),initial=(('n',0x3020,MASK),)),stack=s.Stack(0x3000,32))
+        result=self.differential(p)
+        self.assertEqual(result.status,125);self.assertIn('return continuation mismatch',result.fault)
+        self.assertNotIn(K1.pc,dict(result.hot_counts))
+        p=program((
+            s.Block(K0,(),s.LinkCall(target,K1.pc,'n')),
+            s.Block(target,(s.WriteReg('n',C(0x9999)),),s.LinkRet(K1,K1.pc,'n')),
+            s.Block(K1,(),s.Exit(C(42))),
+        ))
+        result=self.differential(p);self.assertEqual(result.status,125)
+        self.assertNotIn(K1.pc,dict(result.hot_counts))
+    def test_stack_bounds_and_undefined_pop(self):
+        for sp,effect in ((0x3000,s.Push64('n',C(1))),(0x3020,s.Pop64(V(0),'n')),(0x3000,s.Pop64(V(0),'n'))):
+            p=replace(program((s.Block(K0,(effect,),s.Exit(C(42))),),initial=(('n',sp,MASK),)),stack=s.Stack(0x3000,32))
+            r=self.differential(p);self.assertEqual(r.status,125)
+            self.assertEqual((r.memory_reads,r.memory_writes),(0,0))
+        target=s.Key(0x2000,(K1.pc,))
+        p=replace(program((s.Block(K0,(),s.Call(target,K1.pc,'n')),s.Block(target,(),s.Ret(K1,K1.pc,'n')),
+            s.Block(K1,(),s.Exit(C(42)))),initial=(('n',0x3000,MASK),)),stack=s.Stack(0x3000,32))
+        r=self.differential(p);self.assertEqual(r.status,125);self.assertNotIn(target.pc,dict(r.hot_counts))
     def test_step_budget_and_bad_successor(self):
         p=program((s.Block(K0,(),s.Goto(K0)),))
         r=dbt.execute(p,max_steps=4)
