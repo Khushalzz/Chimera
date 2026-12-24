@@ -1,0 +1,60 @@
+{
+  "source_elf_sha256": "9fd6ad222c3335cd171062aca531ef326e80376faa5bd5ac64596b62e230f78b",
+  "translated": [
+    {
+      "case": "win",
+      "moves": "RRRDDRD",
+      "target": "x86_64",
+      "bytes": 764328,
+      "sha256": "e0c4e16675d8af4df743640ed1fd66893762167b3e3dce1953564afb4fd43122",
+      "output_bytes": 669,
+      "status": 0
+    },
+    {
+      "case": "win",
+      "moves": "RRRDDRD",
+      "target": "aarch64",
+      "bytes": 1530200,
+      "sha256": "e7bfaff0debff771db9585daf3c3479167092fe9f559e93e0df58a5f77865d3c",
+      "output_bytes": 669,
+      "status": 0
+    },
+    {
+      "case": "win",
+      "moves": "RRRDDRD",
+      "target": "riscv64",
+      "bytes": 1798384,
+      "sha256": "ca69eba9af98322c1f49052b7a99792c97311356222c08b0b5044a4ec581d71b",
+      "output_bytes": 669,
+      "status": 0
+    },
+    {
+      "case": "lose",
+      "moves": "RDL",
+      "target": "x86_64",
+      "bytes": 764328,
+      "sha256": "b30d362ec59d83f793eac60b90fe8e5390502e1f3a2fe7f1f1dc9a2224e3f5ef",
+      "output_bytes": 339,
+      "status": 1
+    },
+    {
+      "case": "lose",
+      "moves": "RDL",
+      "target": "aarch64",
+      "bytes": 1530200,
+      "sha256": "887ded4ab2a0eb441dc2608a6104bc93b5a9452885d48bb0b65de352b5c8556f",
+      "output_bytes": 339,
+      "status": 1
+    },
+    {
+      "case": "lose",
+      "moves": "RDL",
+      "target": "riscv64",
+      "bytes": 1798384,
+      "sha256": "0653f7713182b15e5bea156ddf8a79f0e305f76b7256366c96bceac056378120",
+      "output_bytes": 339,
+      "status": 1
+    }
+  ],
+  "oracle": "native x86, QEMU user-mode AArch64 and RV64 only; actual x86-host JIT matched both cases"
+}

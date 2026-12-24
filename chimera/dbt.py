@@ -17,10 +17,13 @@ FAULT=0xffffffff
 EXIT=0xfffffffe
 WRITE=0xfffffffd
 MEMFAULT=0xfffffffc
+CALL=0xfffffffb
+RET=0xfffffffa
+STACKFAULT=0xfffffff9
 LOAD_CB=ctypes.CFUNCTYPE(ctypes.c_uint32,ctypes.c_uint64,ctypes.c_uint32)
 STORE_CB=ctypes.CFUNCTYPE(ctypes.c_uint32,ctypes.c_uint64,ctypes.c_uint32,ctypes.c_uint64)
-SCALAR=(s.ReadReg,s.WriteReg,s.ReadFlag,s.WriteFlag,s.Alu,s.Cast,s.BoolNot,s.Select,s.Load,s.Store)
-TERMS=(s.Goto,s.Branch,s.Exit,s.Syscall)
+SCALAR=(s.ReadReg,s.WriteReg,s.ReadFlag,s.WriteFlag,s.Alu,s.Cast,s.BoolNot,s.Select,s.Load,s.Store,s.Push64,s.Pop64)
+TERMS=(s.Goto,s.Branch,s.Exit,s.Syscall,s.Call,s.Ret,s.LinkCall,s.LinkRet)
 class DBTUnsupported(ValueError):pass
 class DBTFault(ValueError):pass
 
@@ -40,7 +43,6 @@ def admit(p:s.Program)->None:
     s.validate(p)
     if len(p.blocks)>MAX_BLOCKS:raise DBTUnsupported('DBT block cap exceeded')
     for b in p.blocks:
-        if b.key.context:raise DBTUnsupported('DBT call context unsupported')
         if type(b.terminator) not in TERMS:raise DBTUnsupported(f'DBT unsupported terminator {type(b.terminator).__name__}')
         for op in b.effects:
             if type(op) not in SCALAR:raise DBTUnsupported(f'DBT unsupported effect {type(op).__name__}')
@@ -70,6 +72,21 @@ class GuestState:
         self.load_cb=LOAD_CB(self._load_callback);self.store_cb=STORE_CB(self._store_callback)
     def set_reg(self,name,value):
         m=s.mask(self.widths[name]);self.words[self.regs[name]]=value&m;self.words[self.known[name]]=m
+    def read_reg64(self,name):
+        if self.words[self.known[name]]!=s.mask(64):raise DBTFault(f'undefined guest register {name}')
+        return int(self.words[self.regs[name]])
+    def push64(self,name,value):
+        sp=self.read_reg64(name);st=self.stack
+        if st is None or not st.base+8<=sp<=st.top:raise DBTFault('synthetic stack bounds fault')
+        self.store_memory(sp-8,8,value);self.memory_writes+=1
+        self.set_reg(name,sp-8)
+    def peek64(self,name):
+        sp=self.read_reg64(name);st=self.stack
+        if st is None or not st.base<=sp<=st.top-8:raise DBTFault('synthetic stack bounds fault')
+        value=int.from_bytes(self.read_memory(sp,8),'little');self.memory_reads+=1
+        return value
+    def advance64(self,name):
+        self.set_reg(name,self.read_reg64(name)+8)
     def _stack_offset(self,addr,count):
         st=self.stack
         return addr-st.base if st and st.base<=addr<st.top and count<=st.top-addr else None
@@ -113,8 +130,8 @@ def _compile(block,state,indices):
     load_ty=ir.FunctionType(i32,[i64,i32]).as_pointer()
     store_ty=ir.FunctionType(i32,[i64,i32,i64]).as_pointer()
     fn=ir.Function(mod,ir.FunctionType(i32,[i64.as_pointer(),load_ty,store_ty]),name='chimera_block')
-    entry=fn.append_basic_block('entry');bad=fn.append_basic_block('undefined_state');bad_mem=fn.append_basic_block('checked_memory_fault')
-    ir.IRBuilder(bad).ret(ir.Constant(i32,FAULT));ir.IRBuilder(bad_mem).ret(ir.Constant(i32,MEMFAULT))
+    entry=fn.append_basic_block('entry');bad=fn.append_basic_block('undefined_state');bad_mem=fn.append_basic_block('checked_memory_fault');bad_stack=fn.append_basic_block('checked_stack_fault')
+    ir.IRBuilder(bad).ret(ir.Constant(i32,FAULT));ir.IRBuilder(bad_mem).ret(ir.Constant(i32,MEMFAULT));ir.IRBuilder(bad_stack).ret(ir.Constant(i32,STACKFAULT))
     b=ir.IRBuilder(entry);values={};guards=0
     def const(v,ty=i64):return ir.Constant(ty,v)
     def ty(t):return i1 if t=='bool' else ir.IntType(t)
@@ -128,6 +145,15 @@ def _compile(block,state,indices):
         nonlocal guards
         guards+=1;follow=fn.append_basic_block(f'checked{guards}');b.cbranch(ok,follow,bad if fault_block is None else fault_block);b.position_at_end(follow)
     def nz(v):return b.icmp_unsigned('!=',v,const(0,v.type))
+    def stack_pointer(name,pushing):
+        guard(b.icmp_unsigned('==',get(state.known[name]),const(s.mask(64))))
+        sp=get(state.regs[name]);st=state.stack
+        # The schema requires a declared 64-bit stack register and stack mapping.
+        if st is None or st.size<8:
+            guard(const(0,i1),bad_stack);return sp
+        lo,hi=(st.base+8,st.top) if pushing else (st.base,st.top-8)
+        guard(b.and_(b.icmp_unsigned('>=',sp,const(lo)),b.icmp_unsigned('<=',sp,const(hi))),bad_stack)
+        return sp
     for op in block.effects:
         if type(op) is s.ReadReg:
             field=s.mask(op.out.ty)<<op.lsb;k=get(state.known[op.reg])
@@ -178,6 +204,16 @@ def _compile(block,state,indices):
         elif type(op) is s.Store:
             ok=b.call(fn.args[2],[atom(op.addr),const(op.src.ty//8,i32),as64(atom(op.src))])
             guard(b.icmp_unsigned('==',ok,const(1,i32)),bad_mem)
+        elif type(op) is s.Push64:
+            sp=stack_pointer(op.stack_reg,True);new=b.sub(sp,const(8))
+            ok=b.call(fn.args[2],[new,const(8,i32),atom(op.src)])
+            guard(b.icmp_unsigned('==',ok,const(1,i32)),bad_mem)
+            put(state.regs[op.stack_reg],new)
+        elif type(op) is s.Pop64:
+            sp=stack_pointer(op.stack_reg,False)
+            ok=b.call(fn.args[1],[sp,const(8,i32)])
+            guard(b.icmp_unsigned('==',ok,const(1,i32)),bad_mem)
+            define(op.out,get(state.mem_slot));put(state.regs[op.stack_reg],b.add(sp,const(8)))
         else:raise DBTUnsupported('unsupported native effect')
     t=block.terminator
     if type(t) is s.Goto:b.ret(const(indices[t.target],i32))
@@ -186,6 +222,8 @@ def _compile(block,state,indices):
     elif type(t) is s.Syscall:
         for slot,a in zip(state.arg_slots,t.args):put(slot,atom(a))
         b.ret(const(WRITE,i32))
+    elif type(t) in (s.Call,s.LinkCall):b.ret(const(CALL,i32))
+    elif type(t) in (s.Ret,s.LinkRet):b.ret(const(RET,i32))
     else:raise DBTUnsupported('unsupported native terminator')
     module=llvm.parse_assembly(str(mod));module.verify()
     engine=llvm.create_mcjit_compiler(llvm.parse_assembly(''),tm);engine.add_module(module);engine.finalize_object()
@@ -215,6 +253,7 @@ def execute(p:s.Program,*,max_steps:int=MAX_STEPS,output_limit:int=MAX_OUTPUT,ti
             steps+=cost;hits[b.key.pc]+=1;state.memory_error=None;action=cache[i](state);t=b.terminator
             if state.memory_error is not None or action==MEMFAULT:raise DBTFault(state.memory_error or 'DBT checked memory fault')
             if action==FAULT:raise DBTFault('undefined architectural state')
+            if action==STACKFAULT:raise DBTFault('synthetic stack bounds fault')
             if action==EXIT and type(t) is s.Exit:return finish(int(state.words[state.exit_slot]))
             if action==WRITE and type(t) is s.Syscall:
                 fd,addr,count=(int(state.words[i]) for i in state.arg_slots)
@@ -226,6 +265,19 @@ def execute(p:s.Program,*,max_steps:int=MAX_STEPS,output_limit:int=MAX_OUTPUT,ti
                 for name in t.undef_regs:state.words[state.known[name]]=0
                 for name in t.undef_flags:state.words[state.flag_known[name]]=0
                 state.pc=t.next;continue
+            # Native markers authorize only the statically validated current term.
+            # Guest stack contents are checked against the immutable continuation,
+            # never interpreted as native addresses or unrestricted dispatch keys.
+            if action==CALL and type(t) is s.Call:
+                state.push64(t.stack_reg,t.return_pc);state.pc=t.target;continue
+            if action==CALL and type(t) is s.LinkCall:
+                state.set_reg(t.link_reg,t.return_pc);state.pc=t.target;continue
+            if action==RET and type(t) is s.Ret:
+                if state.peek64(t.stack_reg)!=t.expected:raise DBTFault('return continuation mismatch')
+                state.advance64(t.stack_reg);state.pc=t.target;continue
+            if action==RET and type(t) is s.LinkRet:
+                if state.read_reg64(t.link_reg)!=t.expected:raise DBTFault('return continuation mismatch')
+                state.pc=t.target;continue
             successor=(t.target,) if type(t) is s.Goto else (t.yes,t.no) if type(t) is s.Branch else ()
             if action>=len(blocks) or blocks[action].key not in successor:raise DBTFault('native block returned unapproved successor')
             state.pc=blocks[action].key

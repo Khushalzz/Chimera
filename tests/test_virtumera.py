@@ -1,7 +1,12 @@
 """Owned game: native x86-64 source build, binary-only AOT to AArch64."""
+import hashlib
+import inspect
+import json
+import os
 import platform
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -19,7 +24,7 @@ FLAGS = [
 ]
 
 
-def expected_replay():
+def expected_game(moves):
     # Independent Python board engine, not the output of the compiled C.
     board = [list(row) for row in (
         "########", "#..*...#", "#.##...#",
@@ -36,7 +41,7 @@ def expected_replay():
                 + "\n".join("".join(row) for row in rows) + "\n\n")
 
     snapshots.append(render(0))
-    for turn, move in enumerate("RRDRDDRD", 1):
+    for turn, move in enumerate(moves, 1):
         dr, dc = {"R": (0, 1), "L": (0, -1),
                   "D": (1, 0), "U": (-1, 0)}[move]
         nr, nc = r + dr, c + dc
@@ -46,9 +51,28 @@ def expected_replay():
                 score += 1
                 board[r][c] = "."
         snapshots.append(render(turn))
-    assert (r, c, score) == (4, 5, 3)
-    assert snapshots[2].splitlines()[1:] == snapshots[3].splitlines()[1:]
-    return ("".join(snapshots) + "Solved: all stars collected.\n").encode("ascii")
+    if moves == "RRDRDDRD":
+        assert snapshots[2].splitlines()[1:] == snapshots[3].splitlines()[1:]
+    won = (r, c, score) == (4, 5, 3)
+    final = "Solved: all stars collected.\n" if won else "Puzzle unfinished.\n"
+    return ("".join(snapshots) + final).encode("ascii"), 0 if won else 1
+
+
+def expected_replay():
+    output, status = expected_game("RRDRDDRD")
+    assert status == 0
+    return output
+
+
+USAGE = b"Usage: supply one move string of 0-8 uppercase R/L/U/D characters.\n"
+
+
+def expected_args(args):
+    if len(args) == 0:
+        return expected_game("RRDRDDRD")
+    if len(args) != 1 or len(args[0]) > 8 or any(c not in "RLUD" for c in args[0]):
+        return USAGE, 2
+    return expected_game(args[0])
 
 
 def run(cmd):
@@ -67,12 +91,12 @@ class VirtuMeraTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.work = Path(self.temp.name)
 
-    def build(self):
+    def build(self, entry_file="entry.S"):
         entry = self.work / "entry.o"
         game = self.work / "game.o"
         source = self.work / "virtumera-x86"
         for cmd in (
-            ["as", "--64", "-o", entry, GAME / "entry.S"],
+            ["as", "--64", "-o", entry, GAME / entry_file],
             ["gcc", "-c", "-O1", *FLAGS, GAME / "virtumera.c", "-o", game],
             ["ld", "-m", "elf_x86_64", "-s", "-static", "--build-id=none",
              "-o", source, entry, game],
@@ -107,6 +131,110 @@ class VirtuMeraTests(unittest.TestCase):
         translated = run([qemu, dest])
         self.assertEqual((translated.stdout, translated.stderr, translated.returncode),
                          (expected.stdout, expected.stderr, expected.returncode))
+
+    def test_native_user_moves(self):
+        src = self.build("entry_argv.S")
+        for args in ((), ("RRRDDRD",), ("RRDRDDRD",), ("RDL",),
+                     ("",), ("RRX",), ("RRDRDDRDD",), ("RR", "DD")):
+            with self.subTest(args=args):
+                output, status = expected_args(args)
+                p = run([src, *args])
+                self.assertEqual((p.stdout, p.stderr, p.returncode),
+                                 (output, b"", status))
+
+    def test_aot_user_moves(self):
+        qemu = shutil.which("qemu-aarch64")
+        if not qemu:
+            self.skipTest("qemu-aarch64 foreign execution oracle required")
+        try:
+            compiler_for("aarch64")
+        except RuntimeError:
+            self.skipTest("AArch64 cross compiler required")
+        if "guest_argv" not in inspect.signature(translate).parameters:
+            self.skipTest("guest_argv process-entry integration required")
+        src = self.build("entry_argv.S")
+        # Each AOT artifact embeds the bounded argv snapshot for its own run.
+        cases = [(), ("RRRDDRD",), ("RDL",), ("",), ("RRX",), ("RRDRDDRDD",), ("RR", "DD")]
+        for i, args in enumerate(cases):
+            with self.subTest(args=args):
+                output, status = expected_args(args)
+                expected = run([src, *args])
+                self.assertEqual((expected.stdout, expected.stderr, expected.returncode),
+                                 (output, b"", status))
+                dest = self.work / f"virtumera-user-{i}-arm"
+                translate(src, dest, "aarch64", guest_argv=(os.fsencode(src), *(a.encode("ascii") for a in args)))
+                verify_target(dest, "aarch64")
+                translated = run([qemu, dest])
+                self.assertEqual((translated.stdout, translated.stderr, translated.returncode),
+                                 (expected.stdout, expected.stderr, expected.returncode))
+
+
+    def test_build_bundle(self):
+        if "guest_argv" not in inspect.signature(translate).parameters:
+            self.skipTest("guest_argv process-entry integration required")
+        if not all(shutil.which(x) for x in ("qemu-aarch64", "qemu-riscv64")):
+            self.skipTest("both foreign execution oracles required")
+        for target in ("x86_64", "aarch64", "riscv64"):
+            try:
+                compiler_for(target)
+            except RuntimeError:
+                self.skipTest(f"{target} cross compiler required")
+        bundle = self.work / "bundle"
+        builder = GAME.parents[1] / "scripts" / "build_virtumera.py"
+        result = run([sys.executable, builder, "--out", bundle, "--moves", "RDL"])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        expected, game_status = expected_game("RDL")
+        self.assertEqual(result.stdout, expected)
+        manifest_file = bundle / "manifest.json"
+        before = manifest_file.read_bytes()
+        manifest = json.loads(before)
+        self.assertTrue(manifest["exact_parity"])
+        self.assertEqual(manifest["moves"], "RDL")
+        self.assertEqual(bytes.fromhex(manifest["guest_argv_hex"][1]), b"RDL")
+        self.assertEqual(set(manifest["translations"]),
+                         {"x86_64", "aarch64", "riscv64"})
+        for record in [manifest["source"], *manifest["translations"].values()]:
+            self.assertEqual(record["exit_status"], game_status)
+            self.assertEqual((bundle / record["stdout"]).read_bytes(), expected)
+            self.assertEqual((bundle / record["stderr"]).read_bytes(), b"")
+            path = bundle / record["elf"]
+            self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), record["sha256"])
+            verify_target(path, record["architecture"])
+        second = run([sys.executable, builder, "--out", bundle, "--moves", "RRRDDRD"])
+        self.assertNotEqual(second.returncode, 0)
+        self.assertEqual(manifest_file.read_bytes(), before)
+
+    def test_build_bundle_rejects_invalid_moves(self):
+        builder = GAME.parents[1] / "scripts" / "build_virtumera.py"
+        for invalid in ("X", "RRDRDDRDD"):
+            bundle = self.work / "invalid"
+            result = run([sys.executable, builder, "--out", bundle, "--moves", invalid])
+            self.assertEqual(result.returncode, 2)
+            self.assertFalse(bundle.exists())
+
+    def test_dbt_replay(self):
+        from chimera.elf import load_supported_elf
+        from chimera.lift import lift_image
+        from chimera.dbt import execute
+        src=self.build(); native=run([src]); program=lift_image(load_supported_elf(src))
+        result=execute(program,timeout=30)
+        self.assertIsNone(result.fault)
+        self.assertEqual((result.stdout,result.stderr,result.status),(native.stdout,native.stderr,native.returncode))
+        self.assertGreater(result.compiled_blocks,0)
+        self.assertGreater(max(dict(result.hot_counts).values()),1)
+
+    def test_dbt_user_moves(self):
+        from chimera.elf import load_supported_elf
+        from chimera.linux_guest_abi import lift_x86_process
+        from chimera.dbt import execute
+        src=self.build("entry_argv.S"); image=load_supported_elf(src)
+        for args in ((),("RRRDDRD",),("RDL",),("",),("RRX",),("RRDRDDRDD",),("RR","DD")):
+            with self.subTest(args=args):
+                native=run([src,*args]); program=lift_x86_process(image,(os.fsencode(src),*(a.encode('ascii') for a in args)))
+                result=execute(program,timeout=30)
+                self.assertIsNone(result.fault)
+                self.assertEqual((result.stdout,result.stderr,result.status),(native.stdout,native.stderr,native.returncode))
+                self.assertGreater(result.compiled_blocks,0)
 
 
 if __name__ == "__main__":
