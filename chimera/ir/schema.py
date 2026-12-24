@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from typing import Literal
 import re
 from ..elf import Segment,PF_W,PF_X
+from ..memory import VIRTUAL_ARENA_LO,VIRTUAL_ARENA_SIZE
 Ty=int|Literal['bool']
 WIDTHS=(8,16,32,64)
 FLAGS=('CF','PF','AF','ZF','SF','OF')
@@ -79,6 +80,10 @@ class Load:
     out:Value
     addr:Atom
 @dataclass(frozen=True,slots=True)
+class FSLoad:
+    out:Value
+    disp:int
+@dataclass(frozen=True,slots=True)
 class Store:
     addr:Atom
     src:Atom
@@ -142,7 +147,7 @@ class VStore:
     alignment:Literal[1,16]=1
 VECTOR_EFFECTS=(VReadReg,VWriteReg,VConst,VMovD,VUnpackLo8,VShuffleLo16,VShuffle32,VLoad,VStore)
 VectorEffect=VReadReg|VWriteReg|VConst|VMovD|VUnpackLo8|VShuffleLo16|VShuffle32|VLoad|VStore
-Effect=ReadReg|WriteReg|ReadFlag|WriteFlag|Alu|Cast|BoolNot|Select|Load|Store|Push64|Pop64|VectorEffect
+Effect=ReadReg|WriteReg|ReadFlag|WriteFlag|Alu|Cast|BoolNot|Select|Load|FSLoad|Store|Push64|Pop64|VectorEffect
 @dataclass(frozen=True,slots=True)
 class Goto:
     target:Key
@@ -182,7 +187,7 @@ class DynamicRet:
     stack_reg:str
 @dataclass(frozen=True,slots=True)
 class Syscall:
-    service:Literal['write','read']
+    service:Literal['write','read','arch_prctl','set_tid_address','mmap_anon']
     args:tuple[Atom,...]
     result_reg:str
     next:Key
@@ -218,6 +223,8 @@ class Program:
     # Separate fully-defined v128 state. Missing/None vector register is undefined.
     vector_registers:tuple[VRegDecl,...]=()
     initial_vectors:tuple[tuple[str,bytes|None],...]=()
+    # Explicit reference-only Linux synthetic service model.
+    linux_runtime:bool=False
 
 def has_vector_ir(p:Program)->bool:
     return bool(p.vector_registers) or any(type(op) in VECTOR_EFFECTS for b in p.blocks for op in b.effects)
@@ -229,6 +236,7 @@ def validate(p:Program)->None:
     def uint(x,bits=64):return type(x) is int and 0<=x<=mask(bits)
     def key_ok(k):return type(k) is Key and uint(k.pc) and type(k.context) is tuple and len(k.context)<=MAX_CONTEXT and all(uint(x) for x in k.context)
     need(type(p) is Program,'expected Program')
+    need(type(p.linux_runtime) is bool,'invalid Linux runtime opt-in')
     need(type(p.registers) is tuple and 1<=len(p.registers)<=128,'register declaration bounds')
     regs={}
     for r in p.registers:
@@ -263,6 +271,7 @@ def validate(p:Program)->None:
         need(type(s.initial) is bytes and len(s.initial)<=min(s.size,65536),'invalid initialized stack payload')
         extents.append((s.base,s.top));total+=s.size
     extents.sort();need(total<=MAX_MEM and all(a[1]<=b[0] for a,b in zip(extents,extents[1:])),'memory overlap or budget')
+    if p.linux_runtime:need(all(end<=VIRTUAL_ARENA_LO or start>=VIRTUAL_ARENA_LO+VIRTUAL_ARENA_SIZE for start,end in extents),'guest mapping overlaps Linux virtual arena')
     need(type(p.blocks) is tuple and 1<=len(p.blocks)<=MAX_BLOCKS,'block count bounds')
     keys=set()
     for b in p.blocks:
@@ -312,6 +321,8 @@ def validate(p:Program)->None:
             elif type(op) is BoolNot:atom(op.src,'bool');define(op.out,'bool')
             elif type(op) is Select:atom(op.cond,'bool');atom(op.yes,op.out.ty);atom(op.no,op.out.ty);define(op.out)
             elif type(op) is Load:atom(op.addr,64);need(is_bits(op.out.ty),'invalid load width');define(op.out)
+            elif type(op) is FSLoad:
+                need(p.linux_runtime and type(op.disp) is int and -(1<<63)<=op.disp<(1<<63) and is_bits(op.out.ty),'invalid or disabled FS load');define(op.out)
             elif type(op) is Store:atom(op.addr,64);need(is_bits(atom(op.src)),'invalid store width')
             elif type(op) is Push64:stack_reg(op.stack_reg);atom(op.src,64)
             elif type(op) is Pop64:stack_reg(op.stack_reg);define(op.out,64)
@@ -341,7 +352,9 @@ def validate(p:Program)->None:
             stack_reg(t.stack_reg);need(type(t.allowed) is tuple and 1<=len(t.allowed)<=MAX_BLOCKS and len(set(t.allowed))==len(t.allowed),'invalid dynamic return sites')
             for target in t.allowed:edge(target,())
         elif type(t) is Syscall:
-            need(t.service in ('write','read') and type(t.args) is tuple and len(t.args)==3 and regs.get(t.result_reg)==64,'unsupported syscall')
+            services={'write':3,'read':3}
+            if p.linux_runtime:services.update(arch_prctl=2,set_tid_address=1,mmap_anon=6)
+            need(type(t.service) is str and t.service in services and type(t.args) is tuple and len(t.args)==services[t.service] and regs.get(t.result_reg)==64,'unsupported syscall')
             for a in t.args:atom(a,64)
             edge(t.next,ctx);seen={t.result_reg}
             need(type(t.set_regs) is tuple and type(t.undef_regs) is tuple and type(t.undef_flags) is tuple,'bad syscall effects')

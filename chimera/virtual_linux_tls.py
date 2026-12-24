@@ -66,7 +66,7 @@ class VirtualLinuxTLS:
         # Non-mutating permission/extent validation; no actual pointer escapes.
         self._memory._resolve(addr,width,permission)
 
-    def arch_prctl(self,command,arg):
+    def arch_prctl(self,command,arg,*,store_bytes=None):
         if type(command) is not int:return EINVAL
         if command==ARCH_SET_FS:
             if not _addr(arg):return EINVAL
@@ -78,7 +78,8 @@ class VirtualLinuxTLS:
         if command==ARCH_GET_FS:
             try:
                 self._check(arg,8,PF_W)
-                self._memory.write(arg,self._fs_base.to_bytes(8,'little'))
+                sink=self._memory.write if store_bytes is None else store_bytes
+                sink(arg,self._fs_base.to_bytes(8,'little'))
             except MemoryFault:return EFAULT
             return 0
         return EINVAL
@@ -92,13 +93,16 @@ class VirtualLinuxTLS:
         # No writes occur on registration, and no exit/futex behavior exists.
         return FIXTURE_TID
 
-    def read_fs(self,offset:int,width:int)->int:
+    def fs_address(self,offset:int,width:int)->int:
         if not self._fs_base:raise MemoryFault('virtual FS base is unset')
         if type(offset) is not int or not -(1<<63)<=offset<(1<<63) or type(width) is not int or width not in (1,2,4,8):
             raise MemoryFault('invalid virtual FS operand')
         addr=self._fs_base+offset
         try:
             self._check(addr,width,PF_R)
-            return self._memory.load_int(addr,width)
+            return addr
         except MemoryFault as exc:
             raise MemoryFault('invalid virtual FS read') from exc
+
+    def read_fs(self,offset:int,width:int)->int:
+        return self._memory.load_int(self.fs_address(offset,width),width)

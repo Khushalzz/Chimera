@@ -74,12 +74,14 @@ def _guest_program(src,args,entry,*,allow_read=False):
     from .lift import lift_image
     return lift_image(image)
 
-def make_plan(path: Path, backend: str, *, sysroot: Path|None=None, guest_args: tuple[str,...]=(), guest_entry: bool=False, stdin: bytes | None=None) -> dict:
+def make_plan(path: Path, backend: str, *, sysroot: Path|None=None, guest_args: tuple[str,...]=(), guest_entry: bool=False, stdin: bytes | None=None, shared_engine: bool=False) -> dict:
     host=host_architecture()
     report={'input':str(path),'backend':backend,'host_arch':host,'guest_arch':None,
             'interpreter':None,'admitted':False,'reason':None,'command':None,'compiler':None,
-            'sysroot':None,'executes_guest':False}
+            'sysroot':None,'executes_guest':False,'shared_engine':False}
     try:
+        if type(shared_engine) is not bool:raise ValueError('invalid shared engine option')
+        if shared_engine and backend!='dbt':raise ValueError('--shared-engine is only for dbt')
         if backend not in ('native','aot','qemu','dbt'): raise ValueError('choose explicit backend native, aot, qemu, or dbt')
         if platform.system()!='Linux' or host not in ARCH.values(): raise ValueError('requires Linux on x86_64, aarch64 or riscv64')
         src=Path(path).resolve(strict=True)
@@ -119,7 +121,7 @@ def make_plan(path: Path, backend: str, *, sysroot: Path|None=None, guest_args: 
             p=_guest_program(src,guest_args,guest_entry,allow_read=stdin is not None);admit(p)
             available,detail=backend_status()
             if not available:raise RuntimeError(detail)
-            report['blocks']=len(p.blocks);report['jit_host']=detail;report['command']=['<in-process-dbt>']
+            report['blocks']=len(p.blocks);report['jit_host']=detail;report['command']=['<in-process-dbt>'];report['shared_engine']=shared_engine
             reason='typed direct-control scalar subset admitted; optional LLVM runtime available; guest not executed'
         else:
             if guest_args and not guest_entry: raise ValueError('AOT bootstrap does not implement guest argv')
@@ -144,14 +146,14 @@ def _child_status(cmd:list[str],timeout:float,*,qemu=False)->int:
         print('chimera: selected process timed out; no retry or fallback',file=sys.stderr); return 124
     return result.returncode if result.returncode>=0 else 128-result.returncode
 
-def execute(path:Path,backend:str,*,trust_input=False,sysroot=None,guest_args=(),timeout=30.0,guest_entry=False,stdin=None)->int:
+def execute(path:Path,backend:str,*,trust_input=False,sysroot=None,guest_args=(),timeout=30.0,guest_entry=False,stdin=None,shared_engine=False)->int:
     if not trust_input: raise ValueError('run requires --trust-input; execution is not sandboxed')
     if not math.isfinite(timeout) or timeout<=0: raise ValueError('timeout must be positive and finite')
-    plan=make_plan(path,backend,sysroot=sysroot,guest_args=guest_args,guest_entry=guest_entry,stdin=stdin)
+    plan=make_plan(path,backend,sysroot=sysroot,guest_args=guest_args,guest_entry=guest_entry,stdin=stdin,shared_engine=shared_engine)
     if not plan['admitted']: raise ValueError(plan['reason'])
     if backend=='dbt':
         from .dbt import execute as run_dbt
-        result=run_dbt(_guest_program(Path(plan['input']),guest_args,guest_entry,allow_read=stdin is not None),timeout=timeout,stdin=stdin)
+        result=run_dbt(_guest_program(Path(plan['input']),guest_args,guest_entry,allow_read=stdin is not None),timeout=timeout,stdin=stdin,shared_engine=plan['shared_engine'])
         sys.stdout.buffer.write(result.stdout);sys.stdout.buffer.flush()
         sys.stderr.buffer.write(result.stderr);sys.stderr.buffer.flush()
         return result.status
@@ -171,16 +173,16 @@ def main(argv=None)->int:
     sub=parser.add_subparsers(dest='action',required=True)
     for action in ('plan','run'):
         p=sub.add_parser(action);p.add_argument('input',type=Path)
-        p.add_argument('--backend',required=True,choices=('native','aot','qemu','dbt'));p.add_argument('--sysroot',type=Path);p.add_argument('--guest-entry',action='store_true',help='Opt in to bounded static x86-64 process entry with explicit arguments');p.add_argument('--stdin-text',default=None,help='Explicit bounded DBT stdin; not inherited host input')
+        p.add_argument('--backend',required=True,choices=('native','aot','qemu','dbt'));p.add_argument('--sysroot',type=Path);p.add_argument('--guest-entry',action='store_true',help='Opt in to bounded static x86-64 process entry with explicit arguments');p.add_argument('--stdin-text',default=None,help='Explicit bounded DBT stdin; not inherited host input');p.add_argument('--shared-engine',action='store_true',help='Opt in to run-local shared LLVM engine (DBT only)')
         if action=='run':
             p.add_argument('--trust-input',action='store_true',help='I trust this program and dependencies; not sandboxed')
             p.add_argument('--timeout',type=float,default=30.0)
     args=parser.parse_args(argv)
     stdin=None if args.stdin_text is None else os.fsencode(args.stdin_text)
     if args.action=='plan':
-        report=make_plan(args.input,args.backend,sysroot=args.sysroot,guest_args=guest_args,guest_entry=args.guest_entry,stdin=stdin)
+        report=make_plan(args.input,args.backend,sysroot=args.sysroot,guest_args=guest_args,guest_entry=args.guest_entry,stdin=stdin,shared_engine=args.shared_engine)
         print(json.dumps(report,indent=2));return 0 if report['admitted'] else 1
-    try: return execute(args.input,args.backend,trust_input=args.trust_input,sysroot=args.sysroot,guest_args=guest_args,timeout=args.timeout,guest_entry=args.guest_entry,stdin=stdin)
+    try: return execute(args.input,args.backend,trust_input=args.trust_input,sysroot=args.sysroot,guest_args=guest_args,timeout=args.timeout,guest_entry=args.guest_entry,stdin=stdin,shared_engine=args.shared_engine)
     except (OSError,ValueError,RuntimeError,subprocess.TimeoutExpired) as exc:
         print(f'chimera: {exc}',file=sys.stderr);return 1
 

@@ -125,6 +125,7 @@ static void chimera_diag(const char *text) {
 """
 def emit_c(p:ir.Program,*,freestanding=False)->str:
     ir.validate(p)
+    if p.linux_runtime:raise ir.InvalidIR('virtual Linux runtime unsupported by AOT C lowerer')
     vector_mode=ir.has_vector_ir(p)
     if vector_mode and freestanding:raise ir.InvalidIR('v128 freestanding C lowering unsupported')
     if any(type(b.terminator) is ir.Syscall and b.terminator.service=='read' for b in p.blocks):
