@@ -1,5 +1,7 @@
 """Owned typed C/reference virtual stdio parity fixtures."""
 import os,platform,shutil,struct,subprocess,tempfile,unittest
+from dataclasses import replace
+from chimera import dbt
 from pathlib import Path
 from chimera.ir import schema as s
 from chimera.ir.reference import evaluate
@@ -29,6 +31,12 @@ def write_then_status(poll_buffer):
        syscall('write',(1,P,24),2,3,(s.ReadReg(V(0),'rax'),s.WriteReg('saved',V(0)))),
        B(K(3),(s.ReadReg(V(0),'saved'),),s.Exit(V(0)))),
        segments=(Segment(P,poll_buffer,24,PF_R|PF_W),))
+
+def reverse_shared_cap():
+    # One byte emitted by writev leaves one byte less than the default budget.
+    # A subsequent oversized plain write must fail before dereferencing its VA.
+    return make((syscall('writev_stdio',(1,P,1),1,2),syscall('write',(1,U,CAP),2,3),
+                 B(K(3),(),s.Exit(C(0)))),segments=(table(((DATA,1),)),Segment(DATA,b'A',1,PF_R)))
 
 def fixtures():
     # Pure errno paths must not even resolve bogus pointer arguments.
@@ -69,6 +77,7 @@ def fixtures():
             B(K(3),(s.ReadReg(V(0),'rax'),),s.Exit(V(0)))),
             segments=(table(((DATA,2),)),Segment(DATA,b'',CAP,PF_R)))
     yield 'shared-cap-no-append',p,244,bytes(CAP-1),b''
+    yield 'reverse-shared-cap',reverse_shared_cap(),125,b'A',b'CHIMERA: reference output budget exceeded\n'
 
 class Sources(unittest.TestCase):
     def test_opt_in_only_no_host_service_calls(self):
@@ -79,6 +88,21 @@ class Sources(unittest.TestCase):
         with self.assertRaises(s.InvalidIR):emit_c(p,freestanding=True)
         from dataclasses import replace
         with self.assertRaises(s.InvalidIR):emit_c(replace(p,linux_runtime=False))
+
+available,reason=dbt.backend_status()
+@unittest.skipUnless(available,reason)
+class DBTBudgetParity(unittest.TestCase):
+    def test_runtime_exact_fault_and_scalar_legacy_text(self):
+        p=reverse_shared_cap()
+        expected=(125,b'A',b'CHIMERA: reference output budget exceeded\n')
+        r=evaluate(p);self.assertEqual((r.status,r.stdout,r.stderr),expected)
+        legacy=replace(status('write',(1,U,CAP+1)),linux_runtime=False)
+        for shared in (False,True):
+            with self.subTest(shared=shared):
+                r=dbt.execute(p,allow_linux_runtime=True,shared_engine=shared)
+                self.assertEqual((r.status,r.stdout,r.stderr),expected)
+                r=dbt.execute(legacy,shared_engine=shared)
+                self.assertEqual((r.status,r.stdout,r.stderr),(125,b'',b'CHIMERA: DBT output budget exceeded\n'))
 
 class Differential(unittest.TestCase):
     def check_target(self,arch):

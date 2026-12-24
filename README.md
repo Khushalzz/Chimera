@@ -1,87 +1,112 @@
 # CHIMERA
 
-**Binary-first, adaptive cross-architecture execution.** Take an existing executable without access to its source, translate it into target-native machine code ahead of time, and eventually add compatible dynamic fallback for uncovered regions. Initial OS: Linux. Initial input architecture: x86-64. Long-term targets include other CPUs, and optionally GPUs/tensor accelerators for independently validated regions.
+**Binary-first, adaptive cross-architecture execution.** CHIMERA translates an admitted existing executable from machine bytes into typed guest IR, then either emits native target code ahead of time or executes admitted blocks through a native JIT. The long-term goal is cross-ISA and cross-OS compatibility; the current implementation is a bounded Linux research prototype, not a general emulator or a sandbox.
 
-## Working bootstrap (2026-12-25)
+## What works today
 
-CHIMERA currently accepts a deliberately narrow subset of stripped, statically linked, non-PIE x86-64 ELF files. It decodes reachable instructions, validates a small register/control-flow semantic model, lifts into the typed whole-guest IR with explicit state effects, lowers that IR to C containing direct control flow, and compiles it to actual x86-64, AArch64 or RISC-V machine code using a native or cross compiler. There is no x86 instruction decoder or interpreter in the generated executable. It is not a recovered original source program.
-
-Verified on an x86-64 Linux test host: twelve guest executables (integer loops, stdout writes, memory, nested/reused direct calls, stack semantics, logical operations, caller-specific facts and non-returning callees) translated to three architectures; all 36 target/fixture combinations produced the original output and exit status. A compatibility-inspection command also reports admitted inputs and rejection reasons without executing them. The foreign-target executables were run with QEMU-user, not on native ARM/RISC-V hardware. Unsupported instructions and unsupported ELF layouts are rejected; no throughput or arbitrary-program compatibility claim.
-
-| Feature | Status |
+| Capability | Current scope |
 |---|---|
-| Static ELF64 x86-64 and AArch64 parsing | Narrow verified subset |
-| AOT native x86-64, AArch64, RISC-V ELF | Verified on fixtures |
-| 32/64-bit register mov, xor, add, sub, cmp, test, and, or; ZF branches, direct jump, RIP-relative LEA | Narrow documented subset |
-| Linux `write` to stdout/stderr and `exit` | Narrow shim |
-| Guest-memory reference model: bounded byte mappings, permissions, BSS, little-endian access, synthetic stack | Implemented and unit-tested |
-| Native AOT memory load/store: direct and scaled-index addressing, RIP-relative, little endian, bounded readable/writable guest segments, BSS | Implemented for admitted mov forms; verified on fixtures |
-| Native translated stack and direct calls/returns | 64-KiB synthetic stack; 64-bit register/immediate push and register pop; context-sensitive direct calls up to depth eight; checked return continuation |
-| Recursive/indirect calls and jumps, process-entry argc/argv/envp/auxv, SIMD, TLS, threads, signals/exceptions, dynamic linking, PIE | Not implemented |
-| Runtime JIT/DBT fallback, accelerator offload, cross-OS ABI | Research goals only |
+| Static ELF input | Narrow Linux x86-64 and AArch64 ET_EXEC subsets; strict structural and instruction admission |
+| AOT output | Actual x86-64, AArch64 and RV64 machine code via generated C and a native/cross compiler; no guest instruction interpreter in the output |
+| Whole-guest IR/reference | Explicit registers, known-bit/flag state, scalar ALU, checked memory/stack, direct control flow, return continuations |
+| Native-block DBT | Lazy LLVM compilation of admitted blocks; checked guest state; independent or run-local shared engine; no arbitrary guest native pointers |
+| Calls | Static context-sensitive calls, opt-in bounded dynamic-return AOT, and limited singleton-proven indirect targets in the Linux runtime profile; not general indirect dispatch |
+| Linux process entry | Opt-in x86-64 argc/argv/envp/auxv snapshot; validated PHDR and opt-in static TLS metadata; generated AOT artifacts embed arguments at translation time |
+| Virtual input | Explicit bounded DBT stdin bytes via `--stdin-text`; no inherited keyboard/host stdin or interactive terminal |
+| Vectors | Explicit limited legacy x86 v128 subset via `--allow-vector`; not general SSE/AVX/FP coverage |
+| Virtual Linux runtime | Explicit `--linux-runtime` for bounded x86 memory, TLS-pointer/TID state and selected synthetic stdio services (including denied open, nonterminal ioctl and bounded writev); no arbitrary host syscall passthrough |
+| External compatibility | Explicit native/QEMU-user execution for trusted compatible guests; ELF, PE, Mach-O and APK metadata inspection only outside supported execution paths |
 
-## Reproduce
+Default admission stays narrow. Unsupported instructions, layouts and operations fail closed. The runtime does not model arbitrary files, networking, threads, signals, dynamic linking, PIE, full TLS/libc or normal OS process state. Static TLS metadata is not a prebuilt TCB. External executable targets are not automatically downloaded or used as a fallback. The x86 runtime profile and the separate AArch64 freestanding bridge have different admitted subsets; combinations not implemented are rejected.
 
-Python 3.10+, Capstone, GNU x86-64 binutils and a static compiler. On a Linux x86-64 host, optionally use Zig via its Python wheel and install QEMU-user for foreign-target execution.
+Historical verified bootstrap: twelve owned x86 fixtures translated to three architectures, all 36 target executions matched output and exit status. Foreign targets were executed under QEMU-user on the x86 host, not on physical ARM/RISC-V hardware. [Bootstrap validation](docs/validation.md) and [Wave 2 audit](docs/wave2-audit.md) record those earlier measurements; use the current regression suite for the current tree.
+
+## Reproduce the demos
+
+On x86-64 Linux, use Python 3.10+, GNU GCC/binutils, static cross compilers or Zig and QEMU-user. Install pinned Python dependencies in a virtual environment:
 
 ```sh
-python -m pip install -r requirements.txt -r requirements-cross.txt
-as --64 -o /tmp/chimera-exit.o tests/fixtures/exit42.S
-ld -m elf_x86_64 -s -static --build-id=none -o /tmp/chimera-x86 /tmp/chimera-exit.o
-python -m chimera.inspect /tmp/chimera-x86
-python -m chimera /tmp/chimera-x86 --target aarch64 -o /tmp/chimera-arm
-python -m chimera /tmp/chimera-x86 --target riscv64 -o /tmp/chimera-rv
-readelf -h /tmp/chimera-arm
-readelf -h /tmp/chimera-rv
-qemu-aarch64 /tmp/chimera-arm; echo $?
-qemu-riscv64 /tmp/chimera-rv; echo $?
+python -m pip install -r requirements.txt -r requirements-cross.txt \
+  -r requirements-jit.txt -r requirements-verify.txt
 python -m unittest discover -s tests -v
 ```
 
-Use new output paths; CHIMERA explicitly refuses to overwrite existing output or input files. Only use benign binaries you own or have authorization to translate. The limited runtime rejects unsupported operations rather than pretending to be a complete Linux guest environment.
-
-## Explicit compatibility execution (Linux)
- 
-For benign binaries you own, CHIMERA can inspect format metadata and select an installed execution backend without compiling or running the guest during planning.
+### VirtuMera: binary-only translation of an original game
 
 ```sh
-python -m chimera probe /path/to/application
-python -m chimera plan /path/to/application --backend native -- arg1 arg2
-python -m chimera run /path/to/application --backend native --trust-input -- arg1 arg2
-python -m chimera plan /path/to/foreign.elf --backend qemu --sysroot /path/to/guest-root
-python -m chimera run /path/to/foreign.elf --backend qemu --trust-input --sysroot /path/to/guest-root -- arg1
+python scripts/build_virtumera.py --out ./virtumera-build
+python scripts/build_virtumera.py --out ./virtumera-my-moves --moves RDL
+python -m unittest discover -s tests -p test_virtumera.py -v
 ```
 
-The native backend requires compatible CPU/OS; QEMU-user is an **external** installed compatibility runner, not CHIMERA AOT or a sandbox. Explicit AOT runs are available with `--backend aot` for the currently admitted subset and do not support guest arguments. No post-launch fallback, implicit downloads, or automatic installs. Plan admission is advisory, not proof of execution or safety. ELF, PE, Mach-O and APK metadata probes are read-only, with no archive extraction; **PE/Mach-O/APK execution is not yet implemented.**
+Use fresh output directories. The builder compiles and strips the owned x86 game once, translates its ELF to x86-64, AArch64 and RV64, verifies target ELF headers and executes each to compare exact stdout, stderr and exit status. The manifest records each hash, size, argv snapshot and execution method. QEMU executes only the emitted foreign binaries as an independent oracle, not as a translator. Default moves are `RRDRDDRD` (win, exit 0); `RDL` is a legitimate unfinished puzzle (game exit 1, builder exit 0 if the outputs match). A new AOT artifact is needed for a different argument snapshot. [Full demo commands](examples/virtumera/README.md) include the independent ARM guest, reverse translation to native x86, and scripted DBT stdin.
 
-## Experimental shared-IR leaf JIT (staging proof)
+The same regression file also contains a self-authored **MiniVM** demonstrator: a fixed-ROM, CHIP-8-inspired interpreter with four actual display updates, collision results `0,0,0,1` and final `VM halted\n`, exit 0. Tests compare the original guest, independent Python oracle, AOT target executions and native-block DBT. No external ROMs, proprietary titles or arbitrary CHIP-8 compatibility.
 
-A separate pure leaf-function pipeline now supports explicit raw function bytes lifted from x86-64 SysV or AArch64 AAPCS64 into the same typed 32/64-bit bitvector IR. It provides defined-register validation, a Python reference evaluator, LLVM host-native JIT and native target relocatable object emission. No memory, flags observable by the caller, indirect control flow, or automatic ELF function discovery. The pure-function IR remains distinct from the new whole-program guest IR; this is **not production DBT**. A focused whole-ELF ARM64 input path also supports direct branches, scoped register arithmetic, bounded link-aware calls, basic loads/stores and Linux write/exit. Six original ARM64 binaries translated to x86 and RV64 produced matching behavior; physical ARM64 host performance is unverified.
+### Small cross-ISA AOT smoke test
 
 ```sh
-python -m pip install -r requirements-jit.txt
+D="$(mktemp -d)"
+as --64 -o "$D/exit.o" tests/fixtures/exit42.S
+ld -m elf_x86_64 -s -static --build-id=none -o "$D/x86" "$D/exit.o"
+python -m chimera.inspect "$D/x86"
+python -m chimera "$D/x86" --target aarch64 -o "$D/arm"
+python -m chimera "$D/x86" --target riscv64 -o "$D/rv"
+readelf -h "$D/arm"
+readelf -h "$D/rv"
+qemu-aarch64 "$D/arm"; echo $?
+qemu-riscv64 "$D/rv"; echo $?
+```
+
+Both examples should exit 42 with no output. Translation refuses to overwrite existing outputs.
+
+### Explicit trusted execution modes
+
+```sh
+python -m chimera plan ./virtumera-build/virtumera-source-x86 --backend aot --guest-entry -- RRRDDRD
+python -m chimera run ./virtumera-build/virtumera-source-x86 --backend dbt --guest-entry --shared-engine --trust-input -- RRRDDRD
+```
+
+The winning replay ends with `Solved: all stars collected.\n`, status 0. Planning is static and does not execute the guest. `run` requires explicit `--trust-input`; selected backends are not sandboxes. A separate DBT-only stdin entry fixture appears in the game README. Vector/runtime CLI flags are explicit; `--stdin-text` currently cannot combine with the entry/vector/runtime CLI profiles.
+
+For metadata or external compatibility, select the backend explicitly:
+
+```sh
+python -m chimera probe /path/to/owned-application
+python -m chimera plan /path/to/owned-application --backend native
+python -m chimera plan /path/to/owned-foreign.elf --backend qemu --sysroot /path/to/guest-root
+```
+
+Native and QEMU-user results are not CHIMERA AOT/JIT results. PE, Mach-O and APK compatibility is not implemented.
+
+## Owned libc hurdle probe (not translated execution)
+
+```sh
+python scripts/probe_libc_owned.py --fixture argv
+python scripts/probe_libc_owned.py --fixture alloc
+```
+
+The script accepts only these repository-owned C fixtures, builds static x86-64 musl executables using installed Zig, measures their native result and optionally records QEMU's external execution/syscall trace. It then reports CHIMERA's static admission separately, including legacy rejection and the explicit TLS+entry+vector+runtime profile when available. Expected native fixture results:
+
+| Fixture | stdout | stderr | Exit |
+|---|---|---|---:|
+| argv | `argc=3\|hello world\|--literal\n` | `fixture stderr\n` | 37 |
+| alloc | `sum=10480 argc=2\n` | empty | 37 |
+
+The report deliberately never executes a CHIMERA-translated libc fixture. A successful native or QEMU reference does not demonstrate libc compatibility; an `admitted_not_executed` report is also not an execution result. Record the actual first rejection at the checked compiler/version rather than extrapolating from older probes. These are the current research hurdles, not a claim arbitrary applications work.
+
+## Additional research paths
+
+- [Typed whole-guest IR](docs/ir-contract-v1.md), [static TLS metadata](docs/static-tls-loader.md), [program-entry registers](docs/linux-entry-registers.md).
+- [Verified local optimizer](docs/verified-optimization.md): opt-in `--opt-verify` installs independently proven local rewrites only; unsupported candidates remain unchanged. No general performance claim.
+- [Wave 2 exact audit](docs/wave2-audit.md): historical four freestanding C workloads at GCC -O1/-O2, bounded recursive Fibonacci and real x86 → freestanding ARM → native x86 binary round trip; output `CHIMERA roundtrip\n`, exit 42.
+- Separate pure-function leaf JIT emits native JIT functions or relocatable objects from admitted exact raw x86-64/AArch64 leaf bytes; not a standalone executable or whole-program compatibility path.
+
+```sh
 python -m chimera leaf owned-function.bin --guest x86_64 --argc 2 --backend jit --args 40 2
 python -m chimera leaf owned-function.bin --guest x86_64 --argc 2 --backend object --target aarch64 --output new-leaf.o
 ```
 
-The input is exact raw bytes of a known admitted pure function including its terminal return, not an arbitrary executable. The object is relocatable, not a standalone application. The native JIT uses internally generated verified LLVM IR, not externally supplied code.
+The input above must be known admitted pure leaf-function bytes, not an arbitrary executable. See [compatibility roadmap](docs/compatibility-backends.md). Prior art includes [Arancini](https://github.com/binary-translation/arancini-exploration), [ElevatorII](https://arxiv.org/abs/2611.19577), [QEMU TCG](https://www.qemu.org/docs/master/devel/tcg.html), and [Remill](https://github.com/lifting-bits/remill). Cross-ISA translation itself is not novel. General OS/API compatibility, wider ISA support, accelerator placement and automatic hybrid fallback are research goals, not measured achievements.
 
-## Whole-guest IR contract (Wave 1)
-
-The [typed guest IR contract](docs/ir-contract-v1.md) separates instruction admission, reference execution and C lowering. All six arithmetic flags are represented explicitly; wider instruction/branch coverage remains a future step.
-
-## Verified local optimization
-
-Install the pinned optional Z3 dependency using `requirements-verify.txt`. The opt-in `--opt-verify` mode uses proven local dead-flag elimination and constant folding; unsupported or non-equivalent rewrites remain unchanged. See [measured benchmark](docs/verified-optimization.md).
-
-## Freestanding C and round-trip verification
- 
-`--dynamic-calls` enables a bounded checked direct-call and runtime return-site mode for the admitted x86-64 subset (128 live calls; one million block transitions; original static default unchanged). Real GCC `-O1/-O2` CRC32, sort, bit-manipulation and recursive Fibonacci fixtures pass. `--freestanding` is an opt-in AArch64 output bridge with no libc startup; it is used for a genuine x86 → generated ARM → native x86 round-trip. See [Wave 2 validation and measurements](docs/wave2-audit.md).
-
-## Research roadmap
-
-Arancini ([ASPLOS 2026](https://github.com/binary-translation/arancini-exploration)) already combines static and dynamic cross-ISA translation. [ElevatorII](https://arxiv.org/abs/2611.19577) demonstrates fully static x86-64 to AArch64 recompilation with a substantial code-size tradeoff. [QEMU TCG](https://www.qemu.org/docs/master/devel/tcg.html), [Remill](https://github.com/lifting-bits/remill), FEX and Box64 are additional foundations and comparators. Cross-ISA translation itself is not a new invention.
-
-CHIMERA will investigate evidence-bearing translation plans, compact multi-target artifacts, explicit correctness coverage and adaptive execution strategies. [Design notes](docs/deepseek-max-round1.md) are research proposals, not implemented features. Next: expand guest semantics and add a compatibility runner using existing licensed backends. The ultimate goal is binary-only execution/packaging across CPUs and operating systems; converting the instruction set alone does not replace Windows, Linux, macOS or Android APIs. Native AOT is a narrow fast path, not arbitrary app compatibility.
-
-No credentials, private inputs, or provider secrets belong in this repository.
+No credentials, private inputs or provider secrets belong in this repository.
