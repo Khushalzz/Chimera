@@ -6,6 +6,7 @@ from collections import Counter
 from dataclasses import dataclass
 import hashlib
 import json
+import os
 from pathlib import Path
 import platform
 import shutil
@@ -17,7 +18,7 @@ import time
 ROOT=Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:sys.path.insert(0,str(ROOT))
 from chimera.__main__ import compiler_for
-from chimera.elf import load_supported_elf
+from chimera.elf import load_supported_elf,MAX_FILE
 from chimera.lift import lift_image
 from chimera.ir import schema as ir
 from chimera.ir.reference import ir_eval
@@ -143,7 +144,9 @@ def native_owned(path,spec):
     if spec.arch=='aarch64':
         command=[require('qemu-aarch64'),str(path)];method='qemu-user-original'
     else:command=[str(path)];method='native-original'
-    result=subprocess.run(command,capture_output=True,check=False,timeout=RUN_TIMEOUT)
+    env=os.environ.copy()
+    if spec.arch=='aarch64':env={k:v for k,v in env.items() if not k.startswith('QEMU_')}
+    result=subprocess.run(command,capture_output=True,check=False,timeout=RUN_TIMEOUT,env=env)
     if len(result.stdout)+len(result.stderr)>OUTPUT_LIMIT:
         raise RuntimeError('owned fixture exceeded expected output budget')
     return method,(result.returncode,result.stdout,result.stderr)
@@ -163,7 +166,9 @@ def profile_owned(spec):
             start=time.perf_counter()
             try:
                 path=build_owned(spec,Path(td))
-                report['elf_sha256']=hashlib.sha256(path.read_bytes()).hexdigest()
+                with path.open('rb') as f:data=f.read(MAX_FILE+1)
+                if len(data)>MAX_FILE:raise BuildFailure('owned ELF exceeds loader file budget')
+                report['elf_sha256']=hashlib.sha256(data).hexdigest()
             finally:report['build_seconds']=elapsed(start)
             report['phase']='lift';start=time.perf_counter()
             try:
