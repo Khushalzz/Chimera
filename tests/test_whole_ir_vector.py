@@ -1,4 +1,4 @@
-"""Reference-only v128 whole-guest IR validation and execution."""
+"""Whole-guest v128 IR validation and reference execution."""
 import unittest
 from dataclasses import replace
 from chimera.elf import Segment,PF_R,PF_W
@@ -121,13 +121,15 @@ class TestVectorIRValidation(unittest.TestCase):
     def test_backends_and_scalar_verifier_fail_closed(self):
         p=make([B(K(1),(s.VConst(VV(0),bytes(16)),),s.Goto(K(2))),B(K(2),(),s.Exit(C(0,64)))])
         s.validate(p)
-        with self.assertRaisesRegex(s.InvalidIR,'reference-only'):emit_c(p)
+        self.assertIn('ir_v128',emit_c(p))
+        with self.assertRaisesRegex(s.InvalidIR,'freestanding C lowering unsupported'):emit_c(p,freestanding=True)
         with self.assertRaisesRegex(DBTUnsupported,'reference-only'):admit(p)
         result=verify_equivalent(p.registers,p.blocks[0],p.blocks[0])
         self.assertEqual(result.status,'UNSUPPORTED')
-        # Declared architectural vector state must not silently disappear.
+        # Declared architectural vector state is explicitly represented by AOT.
+        # DBT still must reject it.
         declared=make([B(K(1),(),s.Exit(C(0,64)))],vregs=('xmm0',))
-        with self.assertRaisesRegex(s.InvalidIR,'reference-only'):emit_c(declared)
+        self.assertIn('vr_xmm0',emit_c(declared))
         with self.assertRaisesRegex(DBTUnsupported,'reference-only'):admit(declared)
 
 if __name__=='__main__':unittest.main()
