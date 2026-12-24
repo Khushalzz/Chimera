@@ -1,9 +1,11 @@
 """Owned synthetic IR fixtures for lazy DBT and differential checks."""
 from dataclasses import replace
-import unittest
+import unittest,struct,tempfile
+from pathlib import Path
 from unittest.mock import patch
 from chimera import dbt
-from chimera.elf import Segment,PF_R
+from chimera.elf import Segment,PF_R,PF_X,load_supported_elf
+from chimera.lift import lift_image
 from chimera.ir import schema as s
 from chimera.ir.reference import ir_eval
 
@@ -55,6 +57,19 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(result.status,15)
         self.assertEqual(result.compiled_blocks,3)
         self.assertEqual(dict(result.hot_counts)[K1.pc],5)
+    def test_owned_binary_lifting(self):
+        # Self-authored x86 sum loop and AArch64 exit42. No native guest execution.
+        x86=bytes.fromhex('b800000000 b905000000 01c8 83e901 83f900 75f6 89c7 b83c000000 0f05')
+        arm=struct.pack('<3I',0xd2800540,0xd2800ba8,0xd4000001)
+        with tempfile.TemporaryDirectory() as td:
+            for machine,payload,expected in ((62,x86,15),(183,arm,42)):
+                with self.subTest(machine=machine):
+                    ident=b'\x7fELF\x02\x01\x01'+bytes(9)
+                    eh=struct.pack('<16sHHIQQQIHHHHHH',ident,2,machine,1,0x400000,64,0,0,64,56,1,0,0,0)
+                    ph=struct.pack('<IIQQQQQQ',1,PF_R|PF_X,0x200,0x400000,0,len(payload),len(payload),1)
+                    path=Path(td)/f'owned-{machine}.elf';path.write_bytes((eh+ph).ljust(0x200,b'\0')+payload)
+                    p=lift_image(load_supported_elf(path));result=self.differential(p)
+                    self.assertEqual(result.status,expected)
     def test_checked_write(self):
         result=self.differential(writing())
         self.assertEqual((result.stdout,result.status),(b'ABC\n',4))
