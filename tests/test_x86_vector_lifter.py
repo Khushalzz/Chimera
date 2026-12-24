@@ -23,7 +23,7 @@ class VectorLifterTests(unittest.TestCase):
         self.assertFalse(ir.has_vector_ir(lift_image(image(''),allow_vector=True)))
         with self.assertRaises(Unsupported):lift_image(p,dynamic_calls=True,allow_vector=True)
     def test_reject_unmodeled_forms(self):
-        for code in ('660fefc0',       # PXOR
+        for code in ('660fef00',       # PXOR memory source excluded
                      'c5f96ec0',       # VMOVD
                      '66480f6ec0',     # MOVQ, not MOVD
                      '660f6e00',       # MOVD memory source

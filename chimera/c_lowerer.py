@@ -216,6 +216,7 @@ def vector_lines(p,uses_vector_memory):
     lines=['#include <limits.h>','#if CHAR_BIT != 8','#error "v128 needs 8-bit bytes"','#endif',
            'typedef struct { unsigned char b[16]; } ir_v128;',
            'static ir_v128 ir_vmovd(uint64_t x) { ir_v128 r={{0}}; for(unsigned i=0;i<4;i++) r.b[i]=(unsigned char)(x>>(8*i)); return r; }',
+           'static ir_v128 ir_vxor(ir_v128 a,ir_v128 b) { ir_v128 r; for(unsigned i=0;i<16;i++)r.b[i]=a.b[i]^b.b[i]; return r; }',
            'static ir_v128 ir_vunpacklo8(ir_v128 a,ir_v128 b) { ir_v128 r; for(unsigned i=0;i<8;i++){r.b[2*i]=a.b[i];r.b[2*i+1]=b.b[i];} return r; }',
            'static ir_v128 ir_vshuflw(ir_v128 a,unsigned imm) { ir_v128 r=a; for(unsigned i=0;i<4;i++){unsigned j=(imm>>(2*i))&3;for(unsigned k=0;k<2;k++)r.b[2*i+k]=a.b[2*j+k];} return r; }',
            'static ir_v128 ir_vshufd(ir_v128 a,unsigned imm) { ir_v128 r; for(unsigned i=0;i<4;i++){unsigned j=(imm>>(2*i))&3;for(unsigned k=0;k<4;k++)r.b[4*i+k]=a.b[4*j+k];} return r; }']
@@ -390,6 +391,7 @@ def emit_c(p:ir.Program,*,freestanding=False)->str:
                 else:body.append(f'vr_{op.reg}={vatom(op.src)}; vd_{op.reg}=1;')
             elif type(op) is ir.VConst:body.append(vdefine(op.out,vconst(op.data)))
             elif type(op) is ir.VMovD:body.append(vdefine(op.out,f'ir_vmovd({atom(op.src)})'))
+            elif type(op) is ir.VXor:body.append(vdefine(op.out,f'ir_vxor({vatom(op.lhs)},{vatom(op.rhs)})'))
             elif type(op) is ir.VUnpackLo8:body.append(vdefine(op.out,f'ir_vunpacklo8({vatom(op.lhs)},{vatom(op.rhs)})'))
             elif type(op) is ir.VShuffleLo16:body.append(vdefine(op.out,f'ir_vshuflw({vatom(op.src)},{op.imm8}u)'))
             elif type(op) is ir.VShuffle32:body.append(vdefine(op.out,f'ir_vshufd({vatom(op.src)},{op.imm8}u)'))
