@@ -247,7 +247,15 @@ def lower(ins,facts,returns=(),*,allow_read=False,allow_vector=False,allow_linux
             return b.const(val,w),val
         if op.type==X86_OP_MEM:
             if op.size*8!=w:err('memory width mismatch')
-            address=addr(op);v=b.value(w);b.ops.append(ir.Load(v,address));return v,None
+            address=addr(op);v=b.value(w);b.ops.append(ir.Load(v,address))
+            # Reuse only an existing push-proven exact qword. The emitted
+            # checked load is retained; arbitrary stores never create facts.
+            known=None
+            if allow_linux_runtime and facts.track_constants and w==64 and not op.mem.index:
+                offset=relative_address(op)
+                if offset is not None:
+                    known=dict(facts.stack_values).get(offset)
+            return v,known
         r,rw,lsb=reg(op)
         if rw!=w:err('mixed register widths')
         if not facts.has(r,w,lsb):err(f'read of unmodeled or undefined guest register {r}')
