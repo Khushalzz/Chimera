@@ -51,6 +51,66 @@ class VectorLifterTests(unittest.TestCase):
                 r=ir_eval(p)
                 self.assertEqual(r.status,125);self.assertIsNotNone(r.fault)
                 self.assertEqual(r.stdout,b'')
+    def test_movdqa_aligned_memory_and_faults(self):
+        for address in (0x3000,0x3001):
+            # MOVD low dword -> aligned store -> aligned load -> exit.
+            code=f'b801000000 660f6ec0 bf{address.to_bytes(4,"little").hex()} 660f7f07 660f6f0f'
+            p=lift_image(image(code,Segment(0x3000,b'',32,PF_R|PF_W)),allow_vector=True)
+            ops=[op for b in p.blocks for op in b.effects if isinstance(op,(ir.VLoad,ir.VStore))]
+            self.assertEqual([op.alignment for op in ops],[16,16])
+            r=ir_eval(p)
+            if address%16:
+                self.assertEqual(r.status,125);self.assertIn('alignment',r.fault)
+            else:self.assertEqual((r.status,r.fault),(0,None))
+        p=lift_image(image('bf01300000 660f6f0f',Segment(0x3000,b'X'*32,32,PF_R)),allow_vector=True)
+        r=ir_eval(p);self.assertEqual(r.status,125);self.assertIn('alignment',r.fault)
+        for code in ('660f6fc0','660f7fc0','66660f6f07','66480f6f07','c5f96f07','64660f6f07','67660f6f07'):
+            with self.subTest(code=code),self.assertRaises(Unsupported):
+                lift_image(image('bf00300000 b801000000 660f6ec0 '+code),allow_vector=True)
+        with self.assertRaisesRegex(Unsupported,'undefined guest vector'):
+            lift_image(image('bf00300000 660f7f07'),allow_vector=True)
+
+    def test_native_owned_movdqa(self):
+        if platform.system()!='Linux' or platform.machine().lower() not in ('x86_64','amd64') or not all(shutil.which(x) for x in ('as','ld')):
+            self.skipTest('native Linux x86-64 binutils required')
+        source_text="""\
+.global _start
+.text
+_start:
+    mov $0xaabbccdd,%eax
+    movd %eax,%xmm0
+    lea buffer+112(%rip),%r9
+    movdqa %xmm0,-112(%r9)
+    movdqa -112(%r9),%xmm8
+    movdqa %xmm8,-96(%r9)
+    lea buffer(%rip),%rsi
+    mov $32,%edx
+    mov $1,%eax
+    mov $1,%edi
+    syscall
+    xor %edi,%edi
+    mov $60,%eax
+    syscall
+.bss
+.balign 16
+buffer:
+    .zero 32
+.section .note.GNU-stack,"",@progbits
+"""
+        with tempfile.TemporaryDirectory() as td:
+            src,obj,elf=(Path(td)/name for name in ('fixture.S','fixture.o','owned-dqa'))
+            src.write_text(source_text)
+            for command in (['as','--64','-o',str(obj),str(src)],
+                    ['ld','-m','elf_x86_64','-s','-static','--build-id=none','-o',str(elf),str(obj)]):
+                subprocess.run(command,capture_output=True,check=True,timeout=30)
+            img=load_supported_elf(elf)
+            with self.assertRaises(Unsupported):lift_image(img)
+            result=ir_eval(lift_image(img,allow_vector=True))
+            native=subprocess.run([str(elf)],capture_output=True,check=False,timeout=5)
+            expected=(bytes.fromhex('ddccbbaa')+bytes(12))*2
+            self.assertEqual((native.returncode,native.stdout,native.stderr),(0,expected,b''))
+            self.assertEqual((result.status,result.stdout,result.stderr,result.fault),(0,expected,b'',None))
+
     def test_native_owned_fill(self):
         if platform.system()!='Linux' or platform.machine().lower() not in ('x86_64','amd64') or not all(shutil.which(x) for x in ('as','ld')):
             self.skipTest('native Linux x86-64 binutils required')
