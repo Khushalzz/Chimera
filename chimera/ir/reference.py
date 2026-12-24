@@ -37,6 +37,9 @@ def evaluate(p:Program,*,max_steps:int=1000000,output_limit:int=4*1024*1024)->Ev
     if p.stack is not None:
         segs.append(Segment(p.stack.base,b'',p.stack.size,PF_R|PF_W));stack_defined=bytearray(p.stack.size)
     mem=GuestMemory(segs);blocks={b.key:b for b in p.blocks};out=bytearray();err=bytearray();steps=0;key=p.entry;temps={};shadow=[]
+    if p.stack is not None and p.stack.initial:
+        size=len(p.stack.initial);mem.write(p.stack.top-size,p.stack.initial)
+        stack_defined[-size:]=b'\x01'*size
     def read_reg(name,lsb,w):
         val,known=regs[name];field=mask(w)<<lsb
         if known&field!=field:raise IRFault(f'undefined guest register {name}')
