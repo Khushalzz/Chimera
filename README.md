@@ -6,17 +6,18 @@
 
 CHIMERA currently accepts a deliberately narrow subset of stripped, statically linked, non-PIE x86-64 ELF files. It decodes reachable instructions, validates a small register/control-flow semantic model, generates C containing direct control flow, and compiles it to actual x86-64, AArch64 or RISC-V machine code using a native or cross compiler. There is no x86 instruction decoder or interpreter in the generated executable. It is not a recovered original source program.
 
-Verified on an x86-64 Linux test host: five guest executables (exit status, integer loop, stdout write, BSS/data mutation, indexed memory) translated to three architectures; all fifteen target/fixture combinations produced the original output and exit status. A compatibility-inspection command also reports admitted inputs and rejection reasons without executing them. The foreign-target executables were run with QEMU-user, not on native ARM/RISC-V hardware. Unsupported instructions and unsupported ELF layouts are rejected; no throughput or arbitrary-program compatibility claim.
+Verified on an x86-64 Linux test host: twelve guest executables (integer loops, stdout writes, memory, nested/reused direct calls, stack semantics, logical operations, caller-specific facts and non-returning callees) translated to three architectures; all 36 target/fixture combinations produced the original output and exit status. A compatibility-inspection command also reports admitted inputs and rejection reasons without executing them. The foreign-target executables were run with QEMU-user, not on native ARM/RISC-V hardware. Unsupported instructions and unsupported ELF layouts are rejected; no throughput or arbitrary-program compatibility claim.
 
 | Feature | Status |
 |---|---|
 | Static ELF64 x86-64 parsing | Narrow verified subset |
 | AOT native x86-64, AArch64, RISC-V ELF | Verified on fixtures |
-| 32/64-bit register mov, xor, add, sub, cmp; ZF branches, direct jump, RIP-relative LEA | Narrow documented subset |
+| 32/64-bit register mov, xor, add, sub, cmp, test, and, or; ZF branches, direct jump, RIP-relative LEA | Narrow documented subset |
 | Linux `write` to stdout/stderr and `exit` | Narrow shim |
 | Guest-memory reference model: bounded byte mappings, permissions, BSS, little-endian access, synthetic stack | Implemented and unit-tested |
 | Native AOT memory load/store: direct and scaled-index addressing, RIP-relative, little endian, bounded readable/writable guest segments, BSS | Implemented for admitted mov forms; verified on fixtures |
-| Translated guest stack operations, calls, indirect jumps, SIMD, TLS, threads, signals/exceptions, dynamic linking, PIE | Not implemented |
+| Native translated stack and direct calls/returns | 64-KiB synthetic stack; 64-bit register/immediate push and register pop; context-sensitive direct calls up to depth eight; checked return continuation |
+| Recursive/indirect calls and jumps, process-entry argc/argv/envp/auxv, SIMD, TLS, threads, signals/exceptions, dynamic linking, PIE | Not implemented |
 | Runtime JIT/DBT fallback, accelerator offload, cross-OS ABI | Research goals only |
 
 ## Reproduce
@@ -43,6 +44,6 @@ Use new output paths; CHIMERA explicitly refuses to overwrite existing output or
 
 Arancini ([ASPLOS 2026](https://github.com/binary-translation/arancini-exploration)) already combines static and dynamic cross-ISA translation. [ElevatorII](https://arxiv.org/abs/2611.19577) demonstrates fully static x86-64 to AArch64 recompilation with a substantial code-size tradeoff. [QEMU TCG](https://www.qemu.org/docs/master/devel/tcg.html), [Remill](https://github.com/lifting-bits/remill), FEX and Box64 are additional foundations and comparators. Cross-ISA translation itself is not a new invention.
 
-CHIMERA will investigate evidence-bearing translation plans, compact multi-target artifacts, explicit correctness coverage and adaptive execution strategies. [Design notes](docs/deepseek-max-round1.md) are research proposals, not implemented features. Next: a richer guest-semantic IR, translated stack and call/return modeling, differential register/flag validation, and same-process fallback with a shared guest-state contract.
+CHIMERA will investigate evidence-bearing translation plans, compact multi-target artifacts, explicit correctness coverage and adaptive execution strategies. [Design notes](docs/deepseek-max-round1.md) are research proposals, not implemented features. Next: expand guest semantics and add a compatibility runner using existing licensed backends. The ultimate goal is binary-only execution/packaging across CPUs and operating systems; converting the instruction set alone does not replace Windows, Linux, macOS or Android APIs. Native AOT is a narrow fast path, not arbitrary app compatibility.
 
 No credentials, private inputs, or provider secrets belong in this repository.

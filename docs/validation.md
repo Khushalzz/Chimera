@@ -23,3 +23,11 @@ A more focused DeepSeek Max request completed with 8,380 total tokens (6,668 rea
 ## Native memory milestone
 
 The native C emitter now emits checked little-endian guest loads/stores and maps mutable data/BSS in bounded byte arrays. New benign stripped guest fixtures check zero-filled BSS, 64-bit store/load, byte mutation visible in stdout, and 32-bit scaled index addressing. Five positive fixtures × three architectures passed (15 target executions; foreign targets under QEMU-user). A separate intentional write to read-only guest memory is refused with an explicit diagnostic and exit 125 on the three targets; this is **not exact x86 SIGSEGV emulation**. The full regression suite reported 16 tests passed, no skips. Guest stack/call/return and dynamic runtime remain future work.
+
+## Native stack and direct-call milestone
+
+The second overnight regression suite reported **18 tests passing, no skips** (10.693 seconds after warm cross-compiler caches). Twelve stripped original fixture executables ran on each of three architectures: **36 matching output/exit-status results**. Native x86-64 and AArch64/RV64 QEMU-user were used; this is not physical cross-hardware performance evidence.
+
+New fixtures cover nested calls, reused call targets with different continuation PCs, stack-local memory and saved registers, PUSH/POP RSP and sign-extended immediates, caller-specific register constants, non-returning functions, register AND/OR/TEST and ZF. No x86 opcode decoder runs in emitted native code. Static return contexts are bounded to depth eight; recursion is deliberately rejected, not unrolled indefinitely. Synthetic stack bytes must have been written before reading; native process-entry arguments and absolute stack addresses are not reproduced. Runtime checks refuse undefined stack reads, underflow and return mismatch with exit 125 on all three targets (nine additional rejection executions). Static checks reject recursive paths, entry RET and undefined register use without emitting an executable.
+
+Six native Dot workers contributed scoped code and test ideas, integrated and validated centrally. Earlier incomplete model calls are not counted as code contributions.

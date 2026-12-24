@@ -31,7 +31,7 @@ class TestCLI(unittest.TestCase):
         except RuntimeError as exc: self.skipTest(str(exc))
         emulator=None if target==HOST else shutil.which('qemu-'+target)
         if target!=HOST and not emulator: self.skipTest('QEMU-user not installed; cross-target execution not validated')
-        for name,expected in [('exit42',(42,b'')),('loop',(42,b'')),('write',(0,b'CHIMERA AOT\n')),('memory',(42,b'XOT\n')),('memory_index',(42,b''))]:
+        for name,expected in [('exit42',(42,b'')),('loop',(42,b'')),('write',(0,b'CHIMERA AOT\n')),('memory',(42,b'XOT\n')),('memory_index',(42,b'')),('nested_call',(42,b'')),('reused_call',(42,b'')),('stack_nested',(42,b'')),('stack_rsp',(42,b'')),('logical',(42,b'')),('call_facts',(42,b'')),('call_noreturn',(17,b''))]:
             with self.subTest(fixture=name):
                 src=self.build(name); original=run([src]); self.assertEqual((original.returncode,original.stdout),expected)
                 dst=self.work/(name+'-'+target); p=self.compile(src,dst,target); self.assertEqual(p.returncode,0,p.stderr)
@@ -55,6 +55,24 @@ class TestCLI(unittest.TestCase):
                 dst=self.work/('memory_ro-'+target)
                 p=self.compile(src,dst,target);self.assertEqual(p.returncode,0,p.stderr)
                 p=run(([emu] if emu else [])+[dst]);self.assertEqual(p.returncode,125);self.assertIn(b'guest memory fault',p.stderr)
+    def test_static_stack_rejections(self):
+        for fixture,reason in [('recursive',b'static call depth'),('entry_ret',b'approved continuation'),('undefined_test',b'undefined guest register')]:
+            with self.subTest(fixture=fixture):
+                src=self.build(fixture); dst=self.work/(fixture+'-out')
+                p=self.compile(src,dst,'x86_64')
+                self.assertNotEqual(p.returncode,0); self.assertIn(reason,p.stderr); self.assertFalse(dst.exists())
+    def test_runtime_stack_rejections(self):
+        for fixture,reason in [('stack_uninitialized',b'undefined synthetic stack read'),('stack_underflow',b'synthetic stack bounds fault'),('return_mismatch',b'return continuation mismatch')]:
+            src=self.build(fixture)
+            for target in MACHINES:
+                with self.subTest(fixture=fixture,target=target):
+                    emu=None if target==HOST else shutil.which('qemu-'+target)
+                    if target!=HOST and emu is None: continue
+                    try: compiler_for(target)
+                    except RuntimeError: continue
+                    dst=self.work/(fixture+'-'+target)
+                    p=self.compile(src,dst,target); self.assertEqual(p.returncode,0,p.stderr)
+                    p=run(([emu] if emu else [])+[dst]); self.assertEqual(p.returncode,125); self.assertIn(reason,p.stderr)
     def test_output_not_overwritten(self):
         src=self.build('exit42'); dst=self.work/'existing'; dst.write_bytes(b'keep me'); p=self.compile(src,dst,'x86_64'); self.assertNotEqual(p.returncode,0); self.assertEqual(dst.read_bytes(),b'keep me')
 
