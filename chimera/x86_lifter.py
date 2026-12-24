@@ -107,7 +107,7 @@ class Builder:
         if w==v.ty:return v
         out=self.value(w);self.ops.append(ir.Cast(out,v,'trunc'));return out
 
-def lower(ins,facts,returns=()):
+def lower(ins,facts,returns=(),*,allow_read=False):
     """Decode one admitted instruction into typed effects and a terminator."""
     b=Builder();ops,mn=ins.operands,ins.mnemonic;nxt=(ins.address+ins.size)&MASK
     key=ir.Key(ins.address,returns)
@@ -288,16 +288,16 @@ def lower(ins,facts,returns=()):
         return block(ir.Branch(v,ir.Key(dest,returns),ir.Key(nxt,returns)),[(dest,returns,facts),(nxt,returns,facts)])
     if mn=='syscall':
         check(0)
-        if 'rax' not in facts.defined or facts.rax not in (1,60):err('only statically resolved Linux x86-64 syscall write(1)/exit(60) supported')
+        if 'rax' not in facts.defined or facts.rax not in ((0,1,60) if allow_read else (1,60)):err('only statically resolved Linux x86-64 permitted syscalls supported' if allow_read else 'only statically resolved Linux x86-64 syscall write(1)/exit(60) supported')
         if 'rdi' not in facts.defined:err('undefined syscall argument RDI')
         if facts.rax==60:return block(ir.Exit(b.read('rdi')),[])
-        if not {'rsi','rdx'}<=facts.defined:err('undefined syscall write argument RSI/RDX')
+        if not {'rsi','rdx'}<=facts.defined:err('undefined syscall argument RSI/RDX' if allow_read else 'undefined syscall write argument RSI/RDX')
         after=facts.put('rax').put('rcx',nxt).forget('r11').with_flags(())
         args=(b.read('rdi'),b.read('rsi'),b.read('rdx'))
-        return block(ir.Syscall('write',args,'rax',ir.Key(nxt,returns),(('rcx',b.const(nxt)),),('r11',),ir.FLAGS),[(nxt,returns,after)],True)
+        return block(ir.Syscall('read' if facts.rax==0 else 'write',args,'rax',ir.Key(nxt,returns),(('rcx',b.const(nxt)),),('r11',),ir.FLAGS),[(nxt,returns,after)],True)
     err('instruction unsupported')
 
-def lift_x86_image(image):
+def lift_x86_image(image,*,allow_read=False):
     cap=Cs(CS_ARCH_X86,CS_MODE_64);cap.detail=True
     if any(s.vaddr<STACK_TOP and STACK_LO<s.vaddr+s.memsz for s in image.segments):raise Unsupported('ELF overlaps synthetic stack')
     entry=(image.entry,());facts_at={entry:Facts(frozenset({'rsp'}))};pending=deque([entry]);queued={entry}
@@ -311,7 +311,7 @@ def lift_x86_image(image):
                 if a in owners and owners[a]!=pc:raise Unsupported(f'0x{pc:x}: overlapping instruction decode')
                 owners[a]=pc
             insns[pc]=ins
-        body,edges,needs=lower(insns[pc],facts_at[node],returns);bodies[node]=body;has_memory|=needs
+        body,edges,needs=lower(insns[pc],facts_at[node],returns,allow_read=allow_read);bodies[node]=body;has_memory|=needs
         for dest,context,f in edges:
             k=(dest,context);old=facts_at.get(k);new=f if old is None else old.join(f)
             if old is None and len(facts_at)>=MAX_CONTEXTS:raise Unsupported('static context limit exceeded')
