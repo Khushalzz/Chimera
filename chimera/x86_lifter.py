@@ -21,7 +21,7 @@ R16=('ax','bx','cx','dx','si','di','bp','sp',*(f'r{i}w' for i in range(8,16)))
 R8=('al','bl','cl','dl','sil','dil','bpl','spl',*(f'r{i}b' for i in range(8,16)))
 REGMAP={**{r:(r,64,0) for r in REGS},**{a:(r,32,0) for a,r in zip(R32,REGS)},**{a:(r,16,0) for a,r in zip(R16,REGS)},**{a:(r,8,0) for a,r in zip(R8,REGS)},**{a:(r,8,8) for a,r in zip(('ah','bh','ch','dh'),REGS[:4])}}
 XMM=tuple(f'xmm{i}' for i in range(16))
-VECTOR_FORMS={'movd':(0x66,0x6e),'punpcklbw':(0x66,0x60),'pshuflw':(0xf2,0x70),'pshufd':(0x66,0x70),'movdqu':(0xf3,(0x6f,0x7f)),'movdqa':(0x66,(0x6f,0x7f))}
+VECTOR_FORMS={'movd':(0x66,0x6e),'punpcklbw':(0x66,0x60),'pshuflw':(0xf2,0x70),'pshufd':(0x66,0x70),'movdqu':(0xf3,(0x6f,0x7f)),'movdqa':(0x66,(0x6f,0x7f)),'movups':(None,(0x10,0x11))}
 LOGIC_FLAGS=frozenset(ir.FLAGS)-{'AF'}
 ALL_FLAGS=frozenset(ir.FLAGS)
 class Unsupported(ValueError):pass
@@ -65,17 +65,20 @@ def label(pc, returns=()):
 
 
 def vector_encoding(ins):
-    """Exact mandatory legacy prefix plus optional non-W REX, no VEX/EVEX."""
+    """Exact required legacy prefix (or none) and optional non-W REX."""
     form=VECTOR_FORMS.get(ins.mnemonic)
     if form is None:return False
     raw=bytes(ins.bytes)
-    if not raw or raw[0]!=form[0]:return False
-    i=1
+    if not raw:return False
+    i=0
+    if form[0] is not None:
+        if raw[0]!=form[0]:return False
+        i=1
     if i<len(raw) and 0x40<=raw[i]<=0x47:i+=1
     codes=form[1] if isinstance(form[1],tuple) else (form[1],)
     if len(raw)<i+3 or raw[i]!=0x0f or raw[i+1] not in codes:return False
     mod=raw[i+2]>>6
-    if ins.mnemonic in ('movdqu','movdqa'):
+    if ins.mnemonic in ('movdqu','movdqa','movups'):
         return mod!=3
     if mod!=3:return False
     return len(raw)==i+3+(ins.mnemonic in ('pshuflw','pshufd'))
