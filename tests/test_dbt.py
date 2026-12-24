@@ -4,7 +4,7 @@ import unittest,struct,tempfile
 from pathlib import Path
 from unittest.mock import patch
 from chimera import dbt
-from chimera.elf import Segment,PF_R,PF_X,load_supported_elf
+from chimera.elf import Segment,PF_R,PF_W,PF_X,load_supported_elf
 from chimera.lift import lift_image
 from chimera.ir import schema as s
 from chimera.ir.reference import ir_eval
@@ -36,8 +36,8 @@ def writing(addr=0x2000,fd=1,count=4):
     ),segments=(Segment(0x2000,b'ABC\n',4,PF_R),))
 
 class AdmissionTests(unittest.TestCase):
-    def test_reject_memory_effect_before_compile(self):
-        p=program((s.Block(K0,(s.Load(V(0),C(0x2000)),),s.Exit(V(0))),))
+    def test_reject_stack_push_before_compile(self):
+        p=replace(program((s.Block(K0,(s.Push64('n',C(1)),),s.Exit(C(0))),)),stack=s.Stack(0x3000,16))
         with patch('chimera.dbt._compile',side_effect=AssertionError('must not compile')):
             with self.assertRaises(dbt.DBTUnsupported):dbt.execute(p)
     def test_bad_edge(self):
@@ -78,6 +78,37 @@ class RuntimeTests(unittest.TestCase):
             self.assertEqual(result.stdout,b'')
         result=dbt.execute(writing(),output_limit=2)
         self.assertEqual(result.status,125);self.assertEqual(result.stdout,b'')
+    def test_checked_memory_bss_and_byte_order(self):
+        bss=s.Value(0,32);first=s.Value(1,16);actual=s.Value(2,32);ok=s.Value(3,'bool');status=V(4)
+        p=program((
+            s.Block(K0,(s.Load(bss,C(0x2008)),s.Load(first,C(0x2000)),
+                s.Store(C(0x2004),s.Const(0x44332211,32)),s.Store(C(0x2006),s.Const(0xaa,8)),
+                s.Load(actual,C(0x2004)),s.Alu(s.Value(5,32),'sub',actual,s.Const(0x44aa2211,32),(('zero',ok),)),
+                s.Select(status,ok,C(1),C(9))),s.Syscall('write',(status,C(0x2004),C(4)),'n',K1)),
+            s.Block(K1,(),s.Exit(C(42))),
+        ),segments=(Segment(0x2000,b'\x01\x02',16,PF_R|PF_W),))
+        r=self.differential(p)
+        self.assertEqual((r.status,r.stdout,r.memory_reads,r.memory_writes),(42,b'\x11\x22\xaa\x44',3,2))
+    def test_memory_faults_stop_block(self):
+        # Fault handling must not proceed to the following write syscall.
+        for addr,flags in ((0x2000,PF_R),(0x2002,PF_R|PF_W),(0x1fff,PF_R|PF_W),((1<<64)-1,PF_R|PF_W)):
+            p=program((
+                s.Block(K0,(s.Store(C(addr),s.Const(7,32)),),s.Syscall('write',(C(1),C(0x2000),C(4)),'n',K1)),
+                s.Block(K1,(),s.Exit(C(42))),
+            ),segments=(Segment(0x2000,b'ABCD',4,flags),))
+            with self.subTest(addr=addr,flags=flags):
+                r=self.differential(p);self.assertEqual(r.status,125);self.assertEqual(r.stdout,b'')
+                self.assertEqual(r.memory_writes,0);self.assertEqual(r.compiled_blocks,1)
+        for addr in (0x2000,0x2003):
+            p=program((s.Block(K0,(s.Load(V(0),C(addr)),),s.Exit(V(0))),),segments=(Segment(0x2000,b'ABCD',4,PF_R),))
+            r=self.differential(p);self.assertEqual(r.status,125);self.assertEqual(r.memory_reads,0)
+    def test_synthetic_stack_definedness(self):
+        val=s.Value(0,8);wide=V(1)
+        p=replace(program((s.Block(K0,(s.Store(C(0x3004),s.Const(42,8)),s.Load(val,C(0x3004)),s.Cast(wide,val,'zext')),s.Exit(wide)),)),stack=s.Stack(0x3000,16))
+        r=self.differential(p);self.assertEqual((r.status,r.memory_reads,r.memory_writes),(42,1,1))
+        p=replace(program((s.Block(K0,(s.Store(C(0x3004),s.Const(42,8)),s.Load(V(0),C(0x3004))),s.Exit(V(0))),)),stack=s.Stack(0x3000,16))
+        r=self.differential(p);self.assertEqual(r.status,125);self.assertIn('undefined synthetic stack',r.fault)
+        self.assertEqual((r.memory_reads,r.memory_writes),(0,1))
     def test_step_budget_and_bad_successor(self):
         p=program((s.Block(K0,(),s.Goto(K0)),))
         r=dbt.execute(p,max_steps=4)
