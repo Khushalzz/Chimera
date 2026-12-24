@@ -132,6 +132,21 @@ class RuntimeTests(unittest.TestCase):
             self.assertEqual((native.returncode,native.stdout,native.stderr),(32,b'',b''))
             self.assertEqual((r.status,r.stdout,r.stderr),(native.returncode,native.stdout,native.stderr))
             self.assertGreater(r.memory_reads,0);self.assertGreater(r.memory_writes,0);self.assertGreater(max(dict(r.hot_counts).values()),1)
+    def test_owned_static_call_assembly(self):
+        import platform,shutil,subprocess
+        if platform.system()!='Linux' or platform.machine().lower() not in ('x86_64','amd64') or not all(shutil.which(x) for x in ('as','ld')):
+            self.skipTest('native x86-64 Linux GNU binutils required')
+        source=Path(__file__).parent/'fixtures'/'dbt_static_call.S'
+        with tempfile.TemporaryDirectory() as td:
+            obj=Path(td)/'call.o';elf=Path(td)/'owned-call'
+            for command in (['as','--64','-o',str(obj),str(source)],
+                ['ld','-m','elf_x86_64','-s','-static','--build-id=none','-o',str(elf),str(obj)]):
+                subprocess.run(command,capture_output=True,check=True,timeout=30)
+            native=subprocess.run([str(elf)],capture_output=True,check=False,timeout=5)
+            result=self.differential(lift_image(load_supported_elf(elf)))
+            self.assertEqual((native.returncode,native.stdout,native.stderr),(42,b'',b''))
+            self.assertEqual((result.status,result.stdout,result.stderr),(native.returncode,native.stdout,native.stderr))
+            self.assertEqual((result.memory_reads,result.memory_writes),(2,2))
     def test_static_call_contexts_and_push_pop(self):
         a=s.Key(0x2000,(K1.pc,));b=s.Key(0x2000,(K2.pc,))
         effects=(s.Push64('n',C(2)),s.Pop64(V(0),'n'),s.ReadReg(V(1),'total'),
