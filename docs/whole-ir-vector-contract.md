@@ -39,9 +39,10 @@ Vector SSA values are reset on each block entry.
 
 The reference evaluator uses immutable byte values and independent
 byte-slice semantics. It neither decodes SSE2/AArch64 bytes nor executes
-host machine code. Existing frontend, C, DBT/JIT and scalar SMT paths are
-unchanged in supported semantics and explicitly reject this new vector
-contract until separate lowering and proof extensions land. The scalar
+host machine code. The original contract froze this state as reference-only. The separate
+[whole-IR vector AOT lowering](whole-ir-vector-aot.md) now supports explicit
+trusted vector Programs through the libc-linked C backend. Frontend,
+freestanding C, DBT/JIT and scalar SMT vector admission remain unsupported. The scalar
 verifier cannot claim equivalence for vector effects; optimizer leaves
 unknown vector effects unmodified. Native syscall/calling convention
 vector clobbers, partial lanes, broader vector arithmetic/FP, full libc
