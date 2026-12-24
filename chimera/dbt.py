@@ -43,6 +43,7 @@ class DBTResult:
 
 def admit(p:s.Program)->None:
     s.validate(p)
+    if p.linux_runtime:raise DBTUnsupported('virtual Linux runtime unsupported by DBT')
     if s.has_vector_ir(p):raise DBTUnsupported('v128 whole-guest IR is reference-only; DBT lowering unsupported')
     if len(p.blocks)>MAX_BLOCKS:raise DBTUnsupported('DBT block cap exceeded')
     for b in p.blocks:
