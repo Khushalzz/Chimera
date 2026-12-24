@@ -1,0 +1,19 @@
+# Bootstrap validation (2026-12-25)
+
+Environment: Linux x86-64; GCC 14.2.0, Capstone 5.0.9, Zig 0.17.1; QEMU-user 10.0.13 (Debian package, checksum verified). All guest inputs were self-authored freestanding static x86-64 test ELF executables, stripped by the linker. Translation accepted only binary input. No proprietary program or original source was provided to CHIMERA.
+
+| Guest fixture | Native x86 translation | AArch64 under QEMU-user | RV64 under QEMU-user |
+|---|---|---|---|
+| exit42 | exit 42 | exit 42 | exit 42 |
+| integer loop | exit 42 | exit 42 | exit 42 |
+| stdout write | exact `CHIMERA AOT\n`, exit 0 | same | same |
+
+All native target ELF headers and executable entry points were checked. `python -m unittest discover -s tests -v` reported 9 tests, all passing, no skips. The three per-target tests each cover three distinct original binary fixtures. Additional checks reject unsupported opcodes, malformed ELF layouts, and accidental input/output overwrites. No arbitrary application compatibility or native AArch64/RISC-V performance claim is made.
+
+## Remaining correctness boundaries
+
+No indirect flow/call/return, guest memory load/store/stack, general syscalls, TLS or dynamic loading; no FP/SIMD, guest faults/signals/threads or JIT. The emitter tracks only zero flags for admitted branches and rejects undefined register use. Write emulation is restricted to explicitly mapped readable bytes in one segment and stdout/stderr. The prototype should not be used with untrusted or production binaries.
+
+## Research record
+
+Six independent Dot reviewers contributed the loader, lifter, CLI, tools, test design and prior-art research. DeepSeek 1214 (`reasoning_effort=max`) ran round 1 successfully: 11,375 total tokens, 6,593 reported reasoning tokens, 71.9 seconds. The second review returned HTTP 503 then HTTP 429 on retry, so it is not included as completed work. The design document is a proposed roadmap and not a substitute for tested code.

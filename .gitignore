@@ -1,0 +1,7 @@
+/deps/
+/qemu-local/
+/build/
+__pycache__/
+*.pyc
+*.elf
+*.o

@@ -1,24 +1,45 @@
 # CHIMERA
 
-**Binary-first, adaptive cross-architecture execution.**
+**Binary-first, adaptive cross-architecture execution.** Take an existing executable without access to its source, translate it into target-native machine code ahead of time, and eventually add compatible dynamic fallback for uncovered regions. Initial OS: Linux. Initial input architecture: x86-64. Long-term targets include other CPUs, and optionally GPUs/tensor accelerators for independently validated regions.
 
-CHIMERA is an experimental compiler/runtime project: take an existing compiled executable, without its source code, and translate it ahead of time for other CPU architectures. Where full ahead-of-time translation is not possible, a future compatible runtime can dynamically translate uncovered code while preserving guest architectural state and OS ABI semantics. Unsupported inputs must be rejected explicitly.
+## Working bootstrap (2026-12-25)
 
-## Goal
+CHIMERA currently accepts a deliberately narrow subset of stripped, statically linked, non-PIE x86-64 ELF files. It decodes reachable instructions, validates a small register/control-flow semantic model, generates C containing direct control flow, and compiles it to actual x86-64, AArch64 or RISC-V machine code using a native or cross compiler. There is no x86 instruction decoder or interpreter in the generated executable. It is not a recovered original source program.
 
-- Input: an existing x86-64 Linux ELF executable.
-- Initial target outputs: genuine native-format AArch64 and RV64 Linux ELF executables, plus an x86-64 reference path.
-- Later: hybrid AOT/JIT coverage, guest dynamic loading, threading, and measured execution planning.
-- Long-term: optional GPU or tensor-core lowering of independently validated computational regions. Arbitrary CPU instructions do not automatically become profitable accelerator kernels.
+Verified on an x86-64 Linux test host: three guest executables (exit status, integer loop, stdout write) translated to three architectures; all nine target/fixture combinations produced the original output and exit status. The foreign-target executables were run with QEMU-user, not on native ARM/RISC-V hardware. Unsupported instructions and unsupported ELF layouts are rejected; no throughput or arbitrary-program compatibility claim.
 
-## First milestone (planned, not yet implemented)
+| Feature | Status |
+|---|---|
+| Static ELF64 x86-64 parsing | Narrow verified subset |
+| AOT native x86-64, AArch64, RISC-V ELF | Verified on fixtures |
+| 32/64-bit register mov, xor, add, sub, cmp; ZF branches, direct jump, RIP-relative LEA | Narrow documented subset |
+| Linux `write` to stdout/stderr and `exit` | Narrow shim |
+| General memory/stack operations, calls, indirect jumps, SIMD, TLS, threads, exceptions, dynamic linking, PIE | Not implemented |
+| Runtime JIT/DBT fallback, accelerator offload, cross-OS ABI | Research goals only |
 
-Translate a stripped, static, non-PIE, freestanding x86-64 ELF with a small supported integer/control-flow instruction subset to native machine code for both target ISAs. Confirm target machine headers, disassembly and observable behavior in cross-ISA emulation; use physical target hardware for performance claims. The source of the guest program is not supplied to the translator. Document supported instructions and reject unsupported features.
+## Reproduce
 
-## Research baseline
+Python 3.10+, Capstone, GNU x86-64 binutils and a static compiler. On a Linux x86-64 host, optionally use Zig via its Python wheel and install QEMU-user for foreign-target execution.
 
-Arancini ([ASPLOS 2026](https://github.com/binary-translation/arancini-exploration)) already combines static and dynamic cross-ISA translation. [ElevatorII](https://arxiv.org/abs/2611.19577) demonstrates fully static x86-64 to AArch64 recompilation with a substantial code-size tradeoff. [QEMU TCG](https://www.qemu.org/docs/master/devel/tcg.html), [Remill](https://github.com/lifting-bits/remill), FEX and Box64 are additional foundations and comparators. Cross-ISA translation itself is not a new invention. CHIMERA will investigate compact portable translation artifacts, explicit correctness coverage and adaptive execution strategies against these baselines.
+```sh
+python -m pip install -r requirements.txt -r requirements-cross.txt
+as --64 -o /tmp/chimera-exit.o tests/fixtures/exit42.S
+ld -m elf_x86_64 -s -static --build-id=none -o /tmp/chimera-x86 /tmp/chimera-exit.o
+python -m chimera /tmp/chimera-x86 --target aarch64 -o /tmp/chimera-arm
+python -m chimera /tmp/chimera-x86 --target riscv64 -o /tmp/chimera-rv
+readelf -h /tmp/chimera-arm
+readelf -h /tmp/chimera-rv
+qemu-aarch64 /tmp/chimera-arm; echo $?
+qemu-riscv64 /tmp/chimera-rv; echo $?
+python -m unittest discover -s tests -v
+```
 
-## Current status
+Use new output paths; CHIMERA explicitly refuses to overwrite existing output or input files. Only use benign binaries you own or have authorization to translate. The limited runtime rejects unsupported operations rather than pretending to be a complete Linux guest environment.
 
-Research and bootstrap. No compatibility, acceleration or speedup claim has been established. Only user-authorized or open-source benchmark executables should be used. Never commit credentials, private inputs or provider secrets.
+## Research roadmap
+
+Arancini ([ASPLOS 2026](https://github.com/binary-translation/arancini-exploration)) already combines static and dynamic cross-ISA translation. [ElevatorII](https://arxiv.org/abs/2611.19577) demonstrates fully static x86-64 to AArch64 recompilation with a substantial code-size tradeoff. [QEMU TCG](https://www.qemu.org/docs/master/devel/tcg.html), [Remill](https://github.com/lifting-bits/remill), FEX and Box64 are additional foundations and comparators. Cross-ISA translation itself is not a new invention.
+
+CHIMERA will investigate evidence-bearing translation plans, compact multi-target artifacts, explicit correctness coverage and adaptive execution strategies. [Design notes](docs/deepseek-max-round1.md) are research proposals, not implemented features. Next: a richer guest-semantic IR, memory and stack modeling, differential register/flag validation, a compatibility inspector, and same-process fallback with a shared guest-state contract.
+
+No credentials, private inputs, or provider secrets belong in this repository.
