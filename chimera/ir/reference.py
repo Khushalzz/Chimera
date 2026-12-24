@@ -130,6 +130,8 @@ def evaluate(p:Program,*,max_steps:int=1000000,output_limit:int=4*1024*1024,stdi
                 elif type(op) is VWriteReg:vectors[op.reg]=None if op.src is None else vatom(op.src)
                 elif type(op) is VConst:vtemps[op.out.id]=op.data
                 elif type(op) is VMovD:vtemps[op.out.id]=atom(op.src).to_bytes(4,'little')+bytes(12)
+                elif type(op) is VXor:
+                    vtemps[op.out.id]=bytes(a^b for a,b in zip(vatom(op.lhs),vatom(op.rhs)))
                 elif type(op) is VUnpackLo8:
                     a,c=vatom(op.lhs),vatom(op.rhs)
                     vtemps[op.out.id]=b''.join(a[i:i+1]+c[i:i+1] for i in range(8))

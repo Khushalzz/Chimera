@@ -394,6 +394,8 @@ def _compile(block,state,indices,shared=None,*,emit_object=False,region_symbol=F
                 put(lo,a);put(hi,c);put(known,const(1))
         elif type(op) is s.VConst:vvalues[op.out.id]=ir.Constant(vty,list(op.data))
         elif type(op) is s.VMovD:vvalues[op.out.id]=bytes_vector(as64(atom(op.src)),const(0))
+        elif type(op) is s.VXor:
+            vvalues[op.out.id]=b.xor(vvalues[op.lhs.id],vvalues[op.rhs.id])
         elif type(op) is s.VUnpackLo8:
             lanes=[j for k in range(8) for j in (k,16+k)]
             vvalues[op.out.id]=shuffle(vvalues[op.lhs.id],vvalues[op.rhs.id],lanes)

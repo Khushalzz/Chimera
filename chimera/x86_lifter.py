@@ -22,7 +22,7 @@ R16=('ax','bx','cx','dx','si','di','bp','sp',*(f'r{i}w' for i in range(8,16)))
 R8=('al','bl','cl','dl','sil','dil','bpl','spl',*(f'r{i}b' for i in range(8,16)))
 REGMAP={**{r:(r,64,0) for r in REGS},**{a:(r,32,0) for a,r in zip(R32,REGS)},**{a:(r,16,0) for a,r in zip(R16,REGS)},**{a:(r,8,0) for a,r in zip(R8,REGS)},**{a:(r,8,8) for a,r in zip(('ah','bh','ch','dh'),REGS[:4])}}
 XMM=tuple(f'xmm{i}' for i in range(16))
-VECTOR_FORMS={'movd':(0x66,0x6e),'punpcklbw':(0x66,0x60),'pshuflw':(0xf2,0x70),'pshufd':(0x66,0x70),'movdqu':(0xf3,(0x6f,0x7f)),'movdqa':(0x66,(0x6f,0x7f)),'movups':(None,(0x10,0x11)),'movaps':(None,(0x28,0x29))}
+VECTOR_FORMS={'pxor':(0x66,0xef),'movd':(0x66,0x6e),'punpcklbw':(0x66,0x60),'pshuflw':(0xf2,0x70),'pshufd':(0x66,0x70),'movdqu':(0xf3,(0x6f,0x7f)),'movdqa':(0x66,(0x6f,0x7f)),'movups':(None,(0x10,0x11)),'movaps':(None,(0x28,0x29))}
 LOGIC_FLAGS=frozenset(ir.FLAGS)-{'AF'}
 ALL_FLAGS=frozenset(ir.FLAGS)
 class Unsupported(ValueError):pass
@@ -247,7 +247,15 @@ def lower(ins,facts,returns=(),*,allow_read=False,allow_vector=False,allow_linux
             return b.const(val,w),val
         if op.type==X86_OP_MEM:
             if op.size*8!=w:err('memory width mismatch')
-            address=addr(op);v=b.value(w);b.ops.append(ir.Load(v,address));return v,None
+            address=addr(op);v=b.value(w);b.ops.append(ir.Load(v,address))
+            # Reuse only an existing push-proven exact qword. The emitted
+            # checked load is retained; arbitrary stores never create facts.
+            known=None
+            if allow_linux_runtime and facts.track_constants and w==64 and not op.mem.index:
+                offset=relative_address(op)
+                if offset is not None:
+                    known=dict(facts.stack_values).get(offset)
+            return v,known
         r,rw,lsb=reg(op)
         if rw!=w:err('mixed register widths')
         if not facts.has(r,w,lsb):err(f'read of unmodeled or undefined guest register {r}')
@@ -373,6 +381,9 @@ def lower(ins,facts,returns=(),*,allow_read=False,allow_vector=False,allow_linux
             check(2);dst=xmm(ops[0])
             if ops[1].type!=X86_OP_REG:err('only MOVD r32 to XMM supported')
             scalar,_=read(ops[1],32);v=b.vector();b.ops.append(ir.VMovD(v,scalar))
+        elif mn=='pxor':
+            check(2);dst=xmm(ops[0]);a,c=vr(ops[0]),vr(ops[1]);v=b.vector()
+            b.ops.append(ir.VXor(v,a,c))
         elif mn=='punpcklbw':
             check(2);dst=xmm(ops[0]);a,c=vr(ops[0]),vr(ops[1]);v=b.vector()
             b.ops.append(ir.VUnpackLo8(v,a,c))
