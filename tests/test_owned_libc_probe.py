@@ -1,5 +1,6 @@
 """Owned static-musl hurdle probe schema and trace parser tests."""
 import importlib.util
+import inspect
 import json
 import platform
 import shutil
@@ -25,6 +26,12 @@ class OwnedLibcProbeTests(unittest.TestCase):
         self.assertEqual(probe.parse_trace(raw),
                          ["arch_prctl", "unknown:334", "write", "writev", "exit_group"])
         self.assertEqual(probe.parse_trace(b"fixture stderr\n"), [])
+        records = probe.parse_trace_records(b"\n" + raw)
+        self.assertEqual(records[0], {"pid": 113, "name": "arch_prctl",
+                                      "qemu_line": "113 arch_prctl(4098,0x400) = 0"})
+        self.assertEqual(records[1]["qemu_line"], "113 Unknown syscall 334")
+        self.assertEqual(records[-1]["name"], "exit_group")
+        self.assertEqual([r["name"] for r in records], probe.parse_trace(raw))
 
     def test_observed_checks_all_three(self):
         out, err, status = probe.EXPECTED
@@ -61,6 +68,14 @@ class OwnedLibcProbeTests(unittest.TestCase):
         self.assertEqual(len(report["owned_elf_sha256"]), 64)
         self.assertEqual(len(report["fixture_sha256"]), 64)
         self.assertTrue(report["chimera_static_admission"])
+        from chimera.linux_guest_abi import lift_x86_process
+        if ("allow_linux_runtime" in inspect.signature(lift_x86_process).parameters
+                and report["chimera_static_admission"][0]["profile"] != "loader"):
+            runtime = [r for r in report["chimera_static_admission"]
+                       if r["profile"] == "linux_entry+vector+runtime"]
+            self.assertEqual(len(runtime), 1)
+            self.assertEqual(runtime[0]["options"],
+                             {"allow_vector": True, "allow_linux_runtime": True})
         for outcome in report["chimera_static_admission"]:
             self.assertIn(outcome["status"],
                           ("unsupported", "rejected", "admitted_not_executed"))
@@ -70,6 +85,8 @@ class OwnedLibcProbeTests(unittest.TestCase):
                       ("not_installed", "observed", "no_trace_events", "oracle_error"))
         if report["qemu"]["status"] == "observed":
             self.assertTrue(report["qemu"]["syscalls_in_order"])
+            self.assertEqual([event["name"] for event in report["qemu"]["syscall_records"]],
+                             report["qemu"]["syscalls_in_order"])
             self.assertEqual(sorted(set(report["qemu"]["syscalls_in_order"])),
                              report["qemu"]["syscall_names"])
 
