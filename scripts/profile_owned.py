@@ -42,6 +42,8 @@ class Fixture:
     expected_status:int|None
     expected_stdout:bytes|None
     rejection_only:bool=False
+    allow_vector:bool=False
+    allow_linux_runtime:bool=False
 
 FIXTURES={f.name:f for f in (
     Fixture('x86-exit','x86_64','asm','exit42.S',42,b''),
@@ -54,6 +56,9 @@ FIXTURES={f.name:f for f in (
     Fixture('arm-nested','aarch64','asm','arm_nested.S',42,b''),
     Fixture('virtumera','x86_64','game','virtumera.c',0,None),
     Fixture('x86-reject','x86_64','asm','unsupported.S',None,None,True),
+    Fixture('x86-vector-fill','x86_64','asm','x86_vector_fill.S',0,b'\x00'+b'\xa7'*32+b'\x00',allow_vector=True),
+    Fixture('x86-linux-runtime','x86_64','asm','linux_runtime_owned.S',42,b'',allow_linux_runtime=True),
+    Fixture('mini-vm','x86_64','game','mini_vm.c',0,None),
 )}
 DEFAULT=('x86-loop','x86-bitcount','x86-call','arm-loop','arm-memory','virtumera','x86-reject')
 GAME_FLAGS=[
@@ -105,6 +110,20 @@ def build_owned(spec,work):
         build_command([require('ld'),'-m','elf_x86_64','-s','-static','--build-id=none','-o',dest,obj])
     else:raise BuildFailure('unknown owned build kind')
     return dest
+
+def dbt_options(spec):
+    assert_owned(spec)
+    options={}
+    if spec.allow_vector:options['allow_vectors']=True
+    if spec.allow_linux_runtime:options['allow_linux_runtime']=True
+    return options
+
+def lift_owned(spec,image):
+    assert_owned(spec)
+    if not (spec.allow_vector or spec.allow_linux_runtime):return lift_image(image)
+    if spec.arch!='x86_64' or image.machine!=62:raise ValueError('owned x86 opt-in fixture architecture mismatch')
+    from chimera.x86_lifter import lift_x86_image
+    return lift_x86_image(image,allow_vector=spec.allow_vector,allow_linux_runtime=spec.allow_linux_runtime)
 
 def count_names(xs):return dict(sorted(Counter(xs).items()))
 def static_summary(program):
@@ -175,13 +194,13 @@ def profile_owned(spec):
                 image=load_supported_elf(path)
                 expected_machine={'x86_64':62,'aarch64':183}[spec.arch]
                 if image.machine!=expected_machine:raise ValueError('owned fixture architecture mismatch')
-                program=lift_image(image);report['static']=static_summary(program)
+                program=lift_owned(spec,image);report['static']=static_summary(program)
             except ValueError as exc:
                 return fail('expected_rejection' if spec.rejection_only else 'rejected',exc)
             finally:report['lift_seconds']=elapsed(start)
             if spec.rejection_only:return fail('unexpected_admission','rejection-only fixture admitted; never executed')
             report['phase']='dbt_admission'
-            try:dbt.admit(program)
+            try:dbt.admit(program,**dbt_options(spec))
             except ValueError as exc:return fail('dbt_rejected',exc)
             report['phase']='reference';start=time.perf_counter()
             try:reference=ir_eval(program,max_steps=dbt.MAX_STEPS,output_limit=OUTPUT_LIMIT)
@@ -190,7 +209,7 @@ def profile_owned(spec):
             report['reference']=result_record(*expected)
             if reference.fault:return fail('reference_fault',reference.fault)
             report['phase']='dbt';start=time.perf_counter()
-            try:result=dbt.execute(program,timeout=RUN_TIMEOUT,output_limit=OUTPUT_LIMIT)
+            try:result=dbt.execute(program,timeout=RUN_TIMEOUT,output_limit=OUTPUT_LIMIT,**dbt_options(spec))
             finally:report['jit_seconds']=elapsed(start)
             actual=(result.status,result.stdout,result.stderr)
             report['dbt']={**result_record(*actual),'fault':result.fault,'steps':result.steps,
