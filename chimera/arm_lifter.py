@@ -80,10 +80,10 @@ def lower(word,pc,ctx,facts):
         return block(ir.Goto(ir.Key(dest,ctx)),[(dest,ctx,facts)])
     if word&0xff000010==0x54000000:
         cond=word&15
-        if cond not in (0,1) or not facts.zf:fail('only EQ/NE with defined Z flag supported')
+        if cond not in (0,1,2,3) or not facts.zf:fail('only EQ/NE/HS/LO with defined NZCV supported')
         dest=(pc+sext((word>>5)&0x7ffff,19)*4)&MASK
-        v=b.value('bool');b.ops.append(ir.ReadFlag(v,'ZF'))
-        if cond==1:v=b.invert(v)
+        v=b.value('bool');b.ops.append(ir.ReadFlag(v,'ZF' if cond in (0,1) else 'CF'))
+        if cond in (1,3):v=b.invert(v)
         return block(ir.Branch(v,ir.Key(dest,ctx),ir.Key(nxt,ctx)),[(dest,ctx,facts),(nxt,ctx,facts)])
     if word==0xd4000001:
         if facts.x8 not in (64,93) or 'x8' not in facts.defined:fail('only statically resolved Linux ARM write(64)/exit(93)')
@@ -129,6 +129,16 @@ def lower(word,pc,ctx,facts):
         old,ov=read(rd,w);field=0xffff<<shift
         v=b.binary('or',b.binary('and',old,b.const(~field,w),w),b.const(imm,w),w)
         return go(write(rd,v,None if ov is None else (ov&~field)|imm))
+    # LDRB/STRB unsigned immediate byte offset only; reject signed/indexed forms.
+    # A byte load into Wt zeros the remainder of Xt, and a byte store reads low 8 bits.
+    if word&0xff800000==0x39000000:
+        load=bool(word&(1<<22));disp=(word>>10)&0xfff
+        base,_=read(rn,64,'sp');addr=b.binary('add',base,b.const(disp),64)
+        if load:
+            v=b.value(8);b.ops.append(ir.Load(v,addr));f=write(rd,v)
+        else:
+            v,_=read(rd,8);b.ops.append(ir.Store(addr,v));f=facts
+        return go(f,True)
     if word&0xbf800000==0xb9000000:
         width=64 if word&(1<<30) else 32;load=bool(word&(1<<22));disp=((word>>10)&0xfff)*(width//8)
         base,_=read(rn,64,'sp');addr=b.binary('add',base,b.const(disp),64)

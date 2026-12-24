@@ -86,6 +86,8 @@ static void chimera_diag(const char *text) {
 """
 def emit_c(p:ir.Program,*,freestanding=False)->str:
     ir.validate(p)
+    if any(type(b.terminator) is ir.Syscall and b.terminator.service=='read' for b in p.blocks):
+        raise ir.InvalidIR('virtual stdin read unsupported by AOT C lowerer')
     if freestanding and p.stack is not None and p.stack.initial:
         raise ir.InvalidIR('initialized entry stack not supported by freestanding bridge')
     lines=['/* CHIMERA typed guest IR AOT output */','#include <stdint.h>','#include <stddef.h>','#include <unistd.h>','#include <errno.h>','#include <stdio.h>']

@@ -85,3 +85,58 @@ qemu-aarch64 "$D/virtumera-user-arm"
 ```
 
 The output target receives the explicit initial guest argv snapshot captured during translation. It does not yet read new host arguments from its own command line. To play a different move sequence, run the native x86 input with new arguments, or generate a new target path with a different guest argv snapshot. The alternative entry does actual guest-side argument scanning; move selection is not an output string precomputed during translation.
+
+
+## Reverse direction: original ARM64 guest
+
+`virtumera_arm.S` is an independently authored freestanding AArch64 implementation
+of the same fixed eight-move grid puzzle, not compiler-generated output from
+`virtumera.c`. It mutates terrain, calculates the score, checks unsigned bounds,
+and generates all nine frames from live guest state. It uses the narrow typed-IR
+ARM subset, including unsigned-offset LDRB/STRB and conditional B.HS/B.LO.
+
+With an AArch64 GNU cross toolchain, from the repository root:
+
+```sh
+D="$(mktemp -d)"
+aarch64-linux-gnu-gcc -nostdlib -static -no-pie \
+  -Wl,-T,examples/virtumera/virtumera_arm.ld,--build-id=none,-s,-e,_start \
+  examples/virtumera/virtumera_arm.S -o "$D/virtumera-arm-original"
+readelf -h "$D/virtumera-arm-original"
+qemu-aarch64 "$D/virtumera-arm-original"
+python -m chimera "$D/virtumera-arm-original" --target x86_64 -o "$D/virtumera-arm-to-x86"
+readelf -h "$D/virtumera-arm-to-x86"
+"$D/virtumera-arm-to-x86"
+python -m unittest discover -s tests -p test_virtumera.py -v
+```
+
+The test can also use CHIMERA's configured Zig cross compiler. It compares the
+original ARM under QEMU-user, typed-IR reference evaluation and the translated
+native x86 executable against the complete independently calculated replay.
+QEMU is solely an execution oracle for the original ARM guest; translated
+execution runs directly on x86, without emulation. Actual test results should be
+reported separately from this documented procedure. This does not demonstrate
+same-C compiler coverage, ARM argv/interactive play, or general library support.
+
+
+## Scripted stdin replay (DBT only)
+
+With bounded virtual-input support integrated, the original game also accepts
+one line from Linux stdin. Build a separate owned guest using the same game
+object from the manual build above:
+
+```sh
+as --64 -o "$D/entry_stdin.o" examples/virtumera/entry_stdin.S
+ld -m elf_x86_64 -s -static --build-id=none -o "$D/virtumera-stdin-x86" \
+  "$D/entry_stdin.o" "$D/game.o"
+printf 'RRRDDRD\n' | "$D/virtumera-stdin-x86"
+python -m chimera run "$D/virtumera-stdin-x86" --backend dbt --trust-input --stdin-text RRRDDRD
+```
+
+The guest reads one byte at a time until newline or EOF, accepting at most eight
+uppercase R/L/U/D characters. An empty line or empty EOF plays zero moves, not
+the built-in winning replay. A ninth move, embedded NUL, or other invalid byte
+causes usage/status 2. A second line is ignored. Native output is the same
+board engine as before. CHIMERA passes only the explicit finite virtual stdin
+bytes to this guest, not the host's real file descriptor or keyboard. This
+is scripted input for DBT and not a live interactive game or AOT stdin feature.

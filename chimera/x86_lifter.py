@@ -13,6 +13,9 @@ MAX_CONTEXTS = 100000
 
 MASK = (1 << 64) - 1
 REGS = ('rax','rbx','rcx','rdx','rsi','rdi','rbp','rsp', *(f'r{i}' for i in range(8,16)))
+# Linux v6.12 native ELF exec: elf_common_init plus successful exec return
+# in RAX. Not generic SysV or arbitrary function-entry semantics.
+LINUX_ENTRY_ZERO = ('rax','rbx','rcx','rdx','rsi','rdi','rbp',*(f'r{i}' for i in range(8,16)))
 R32 = ('eax','ebx','ecx','edx','esi','edi','ebp','esp', *(f'r{i}d' for i in range(8,16)))
 R16=('ax','bx','cx','dx','si','di','bp','sp',*(f'r{i}w' for i in range(8,16)))
 R8=('al','bl','cl','dl','sil','dil','bpl','spl',*(f'r{i}b' for i in range(8,16)))
@@ -107,7 +110,7 @@ class Builder:
         if w==v.ty:return v
         out=self.value(w);self.ops.append(ir.Cast(out,v,'trunc'));return out
 
-def lower(ins,facts,returns=()):
+def lower(ins,facts,returns=(),*,allow_read=False):
     """Decode one admitted instruction into typed effects and a terminator."""
     b=Builder();ops,mn=ins.operands,ins.mnemonic;nxt=(ins.address+ins.size)&MASK
     key=ir.Key(ins.address,returns)
@@ -288,19 +291,21 @@ def lower(ins,facts,returns=()):
         return block(ir.Branch(v,ir.Key(dest,returns),ir.Key(nxt,returns)),[(dest,returns,facts),(nxt,returns,facts)])
     if mn=='syscall':
         check(0)
-        if 'rax' not in facts.defined or facts.rax not in (1,60):err('only statically resolved Linux x86-64 syscall write(1)/exit(60) supported')
+        if 'rax' not in facts.defined or facts.rax not in ((0,1,60) if allow_read else (1,60)):err('only statically resolved Linux x86-64 permitted syscalls supported' if allow_read else 'only statically resolved Linux x86-64 syscall write(1)/exit(60) supported')
         if 'rdi' not in facts.defined:err('undefined syscall argument RDI')
         if facts.rax==60:return block(ir.Exit(b.read('rdi')),[])
-        if not {'rsi','rdx'}<=facts.defined:err('undefined syscall write argument RSI/RDX')
+        if not {'rsi','rdx'}<=facts.defined:err('undefined syscall argument RSI/RDX' if allow_read else 'undefined syscall write argument RSI/RDX')
         after=facts.put('rax').put('rcx',nxt).forget('r11').with_flags(())
         args=(b.read('rdi'),b.read('rsi'),b.read('rdx'))
-        return block(ir.Syscall('write',args,'rax',ir.Key(nxt,returns),(('rcx',b.const(nxt)),),('r11',),ir.FLAGS),[(nxt,returns,after)],True)
+        return block(ir.Syscall('read' if facts.rax==0 else 'write',args,'rax',ir.Key(nxt,returns),(('rcx',b.const(nxt)),),('r11',),ir.FLAGS),[(nxt,returns,after)],True)
     err('instruction unsupported')
 
-def lift_x86_image(image):
+def lift_x86_image(image,*,allow_read=False,linux_entry=False):
+    if linux_entry and image.machine!=62:raise Unsupported('Linux entry profile requires static x86-64 guest')
+    initial=(('rsp',STACK_TOP,MASK),)+tuple((r,0,MASK) for r in LINUX_ENTRY_ZERO if linux_entry)
     cap=Cs(CS_ARCH_X86,CS_MODE_64);cap.detail=True
     if any(s.vaddr<STACK_TOP and STACK_LO<s.vaddr+s.memsz for s in image.segments):raise Unsupported('ELF overlaps synthetic stack')
-    entry=(image.entry,());facts_at={entry:Facts(frozenset({'rsp'}))};pending=deque([entry]);queued={entry}
+    entry=(image.entry,());facts_at={entry:Facts(frozenset(r for r,_,_ in initial),rax=0 if linux_entry else None)};pending=deque([entry]);queued={entry}
     insns,owners,bodies={},{},{};has_memory=False
     while pending:
         node=pending.popleft();queued.remove(node);pc,returns=node
@@ -311,7 +316,7 @@ def lift_x86_image(image):
                 if a in owners and owners[a]!=pc:raise Unsupported(f'0x{pc:x}: overlapping instruction decode')
                 owners[a]=pc
             insns[pc]=ins
-        body,edges,needs=lower(insns[pc],facts_at[node],returns);bodies[node]=body;has_memory|=needs
+        body,edges,needs=lower(insns[pc],facts_at[node],returns,allow_read=allow_read);bodies[node]=body;has_memory|=needs
         for dest,context,f in edges:
             k=(dest,context);old=facts_at.get(k);new=f if old is None else old.join(f)
             if old is None and len(facts_at)>=MAX_CONTEXTS:raise Unsupported('static context limit exceeded')
@@ -320,7 +325,7 @@ def lift_x86_image(image):
                 if k not in queued:pending.append(k);queued.add(k)
     # Preserve prior emitter's 4 MiB active-memory limit exactly.
     if has_memory and sum(s.memsz for s in image.segments if s.flags&(PF_R|PF_W))+STACK_SIZE>4*1024*1024:raise Unsupported('guest image exceeds 4 MiB emitter limit')
-    program=ir.Program(tuple(ir.RegDecl(r) for r in REGS),(('rsp',STACK_TOP,MASK),),tuple((f,None) for f in ir.FLAGS),image.segments,ir.Stack(STACK_LO,STACK_SIZE) if has_memory else None,ir.Key(image.entry),tuple(bodies[k] for k in sorted(bodies)))
+    program=ir.Program(tuple(ir.RegDecl(r) for r in REGS),initial,tuple((f,None) for f in ir.FLAGS),image.segments,ir.Stack(STACK_LO,STACK_SIZE) if has_memory else None,ir.Key(image.entry),tuple(bodies[k] for k in sorted(bodies)))
     ir.validate(program);return program
 
 def lift_x86_dynamic(image):

@@ -75,8 +75,22 @@ def expected_args(args):
     return expected_game(args[0])
 
 
-def run(cmd):
-    return subprocess.run([str(a) for a in cmd],
+STDIN_CASES = (
+    b"RRRDDRD\n", b"RRDRDDRD\n", b"RRDRDDRD",
+    b"RDL\n", b"", b"\n", b"RRX\n", b"RRDRDDRDD\n",
+    b"RR\x00DD\n", b"RDL\r\n", b"RRRDDRD\nRDL\n",
+)
+
+
+def expected_stdin(data):
+    line = data.split(b"\n", 1)[0]
+    if len(line) > 8 or any(c not in b"RLUD" for c in line):
+        return USAGE, 2
+    return expected_game(line.decode("ascii"))
+
+
+def run(cmd, stdin=None):
+    return subprocess.run([str(a) for a in cmd], input=stdin,
                           capture_output=True, timeout=240)
 
 
@@ -235,6 +249,67 @@ class VirtuMeraTests(unittest.TestCase):
                 self.assertIsNone(result.fault)
                 self.assertEqual((result.stdout,result.stderr,result.status),(native.stdout,native.stderr,native.returncode))
                 self.assertGreater(result.compiled_blocks,0)
+
+    def test_owned_arm_guest_to_x86_native(self):
+        # Independent AArch64 assembly game, not same-C cross-compilation.
+        qemu = shutil.which("qemu-aarch64")
+        if not qemu:
+            self.skipTest("qemu-aarch64 original ARM execution oracle required")
+        try:
+            cc = compiler_for("aarch64")
+        except RuntimeError:
+            self.skipTest("AArch64 assembler/linker required")
+        src = self.work / "virtumera-arm-original"
+        result = run([*cc, "-nostdlib", "-static", "-no-pie",
+                      f'-Wl,-T,{GAME/"virtumera_arm.ld"},--build-id=none,-s,-e,_start',
+                      GAME/"virtumera_arm.S", "-o", src])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        verify_target(src, "aarch64")
+        original = run([qemu, src])
+        self.assertEqual((original.stdout, original.stderr, original.returncode),
+                         (expected_replay(), b"", 0))
+        from chimera.elf import load_arm_elf
+        from chimera.arm_lifter import lift_arm_image
+        from chimera.ir.reference import ir_eval
+        oracle = ir_eval(lift_arm_image(load_arm_elf(src)))
+        self.assertEqual((oracle.stdout, oracle.stderr, oracle.status),
+                         (expected_replay(), b"", 0))
+        dest = self.work / "virtumera-arm-to-x86"
+        translate(src, dest, "x86_64")
+        verify_target(dest, "x86_64")
+        native = run([dest])  # no QEMU in translation or translated execution
+        self.assertEqual((native.stdout, native.stderr, native.returncode),
+                         (original.stdout, original.stderr, original.returncode))
+
+    def test_native_stdin_moves(self):
+        src = self.build("entry_stdin.S")
+        for data in STDIN_CASES:
+            with self.subTest(data=data):
+                output, status = expected_stdin(data)
+                native = run([src], stdin=data)
+                self.assertEqual((native.stdout, native.stderr, native.returncode),
+                                 (output, b"", status))
+
+    def test_dbt_stdin_moves(self):
+        from chimera.elf import load_supported_elf
+        from chimera.x86_lifter import lift_x86_image
+        from chimera.dbt import execute
+        if ("allow_read" not in inspect.signature(lift_x86_image).parameters or
+                "stdin" not in inspect.signature(execute).parameters):
+            self.skipTest("explicit bounded virtual stdin integration required")
+        src = self.build("entry_stdin.S")
+        program = lift_x86_image(load_supported_elf(src), allow_read=True)
+        for data in STDIN_CASES:
+            with self.subTest(data=data):
+                native = run([src], stdin=data)
+                output, status = expected_stdin(data)
+                self.assertEqual((native.stdout, native.stderr, native.returncode),
+                                 (output, b"", status))
+                result = execute(program, stdin=data, timeout=30)
+                self.assertIsNone(result.fault)
+                self.assertEqual((result.stdout, result.stderr, result.status),
+                                 (native.stdout, native.stderr, native.returncode))
+                self.assertGreater(result.compiled_blocks, 0)
 
 
 if __name__ == "__main__":

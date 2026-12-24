@@ -193,7 +193,7 @@ def lift_x86_process(image, argv: tuple[bytes, ...], envp: tuple[bytes, ...] = (
     from .x86_lifter import lift_x86_image
     if image.machine != 62:
         raise ValueError('entry stack bridge only supports x86-64 guest')
-    program = lift_x86_image(image)
+    program = lift_x86_image(image,linux_entry=True)
     if program.stack is None:
         raise ValueError('entry stack bridge requires a guest memory operation')
     s = build_entry_stack(argv, envp, entry=image.entry,
