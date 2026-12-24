@@ -138,5 +138,18 @@ buffer:
                 actual=subprocess.run([*emu,str(dst)],capture_output=True,check=False,timeout=10)
                 self.assertEqual((actual.returncode,actual.stdout,actual.stderr),(native.returncode,native.stdout,native.stderr))
             with self.assertRaises(ValueError):translate(elf,Path(td)/'no-proof','x86_64',allow_vector=True,opt_verify=True)
+            import sys,json
+            from chimera.dbt import execute as dbt_execute
+            for shared in (False,True):
+                j=dbt_execute(p,allow_vectors=True,shared_engine=shared)
+                self.assertEqual((j.status,j.stdout,j.stderr),(native.returncode,native.stdout,native.stderr))
+            cli=[sys.executable,'-m','chimera']
+            for backend in ('aot','dbt'):
+                tail=[str(elf),'--backend',backend]
+                plan=subprocess.run([*cli,'plan',*tail,'--allow-vector'],capture_output=True,timeout=30)
+                self.assertEqual(plan.returncode,0,plan.stderr);self.assertTrue(json.loads(plan.stdout)['allow_vector'])
+                default=subprocess.run([*cli,'plan',*tail],capture_output=True,timeout=30);self.assertEqual(default.returncode,1)
+                actual=subprocess.run([*cli,'run',*tail,'--allow-vector','--trust-input',*(['--shared-engine'] if backend=='dbt' else [])],capture_output=True,timeout=30)
+                self.assertEqual((actual.returncode,actual.stdout,actual.stderr),(native.returncode,native.stdout,native.stderr))
 
 if __name__=='__main__':unittest.main()

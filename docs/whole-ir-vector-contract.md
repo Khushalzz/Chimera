@@ -41,8 +41,9 @@ The reference evaluator uses immutable byte values and independent
 byte-slice semantics. It neither decodes SSE2/AArch64 bytes nor executes
 host machine code. The original contract froze this state as reference-only. The separate
 [whole-IR vector AOT lowering](whole-ir-vector-aot.md) now supports explicit
-trusted vector Programs through the libc-linked C backend. Frontend,
-freestanding C, DBT/JIT and scalar SMT vector admission remain unsupported. The scalar
+trusted vector Programs through the libc-linked C backend. The separate [opt-in whole-IR vector DBT lowering](whole-ir-vector-dbt.md)
+supports the same trusted explicit Programs. Freestanding C and scalar SMT
+vector admission remain unsupported; default DBT still refuses vectors. The scalar
 verifier cannot claim equivalence for vector effects; optimizer leaves
 unknown vector effects unmodified. Native syscall/calling convention
 vector clobbers, partial lanes, broader vector arithmetic/FP, full libc

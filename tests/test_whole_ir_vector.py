@@ -123,13 +123,13 @@ class TestVectorIRValidation(unittest.TestCase):
         s.validate(p)
         self.assertIn('ir_v128',emit_c(p))
         with self.assertRaisesRegex(s.InvalidIR,'freestanding C lowering unsupported'):emit_c(p,freestanding=True)
-        with self.assertRaisesRegex(DBTUnsupported,'reference-only'):admit(p)
+        with self.assertRaisesRegex(DBTUnsupported,'explicit opt-in'):admit(p)
         result=verify_equivalent(p.registers,p.blocks[0],p.blocks[0])
         self.assertEqual(result.status,'UNSUPPORTED')
         # Declared architectural vector state is explicitly represented by AOT.
-        # DBT still must reject it.
+        # DBT remains disabled unless explicitly enabled.
         declared=make([B(K(1),(),s.Exit(C(0,64)))],vregs=('xmm0',))
         self.assertIn('vr_xmm0',emit_c(declared))
-        with self.assertRaisesRegex(DBTUnsupported,'reference-only'):admit(declared)
+        with self.assertRaisesRegex(DBTUnsupported,'explicit opt-in'):admit(declared)
 
 if __name__=='__main__':unittest.main()
