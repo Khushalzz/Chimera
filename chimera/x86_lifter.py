@@ -419,6 +419,7 @@ def lower(ins,facts,returns=(),*,allow_read=False,allow_vector=False,allow_linux
     err('instruction unsupported')
 
 def lift_x86_image(image,*,allow_read=False,linux_entry=False,allow_vector=False,allow_linux_runtime=False):
+    if getattr(image,'tls',None) is not None and not (linux_entry and allow_linux_runtime):raise Unsupported('TLS metadata requires explicit Linux runtime and entry profile')
     if (linux_entry or allow_linux_runtime) and image.machine!=62:raise Unsupported('Linux entry profile requires static x86-64 guest')
     initial=(('rsp',STACK_TOP,MASK),)+tuple((r,0,MASK) for r in LINUX_ENTRY_ZERO if linux_entry)
     cap=Cs(CS_ARCH_X86,CS_MODE_64);cap.detail=True
@@ -448,6 +449,7 @@ def lift_x86_image(image,*,allow_read=False,linux_entry=False,allow_vector=False
     ir.validate(program);return program
 
 def lift_x86_dynamic(image):
+    if getattr(image,'tls',None) is not None:raise Unsupported('TLS metadata unsupported by dynamic-call lifter')
     """Opt-in bounded context-insensitive direct-call graph with checked runtime returns.
 
     Discover and analyze code by function owner, propagate only actual reachable
