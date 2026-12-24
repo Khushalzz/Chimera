@@ -10,7 +10,7 @@ Verified on an x86-64 Linux test host: twelve guest executables (integer loops, 
 
 | Feature | Status |
 |---|---|
-| Static ELF64 x86-64 parsing | Narrow verified subset |
+| Static ELF64 x86-64 and AArch64 parsing | Narrow verified subset |
 | AOT native x86-64, AArch64, RISC-V ELF | Verified on fixtures |
 | 32/64-bit register mov, xor, add, sub, cmp, test, and, or; ZF branches, direct jump, RIP-relative LEA | Narrow documented subset |
 | Linux `write` to stdout/stderr and `exit` | Narrow shim |
@@ -56,7 +56,7 @@ The native backend requires compatible CPU/OS; QEMU-user is an **external** inst
 
 ## Experimental shared-IR leaf JIT (staging proof)
 
-A separate pure leaf-function pipeline now supports explicit raw function bytes lifted from x86-64 SysV or AArch64 AAPCS64 into the same typed 32/64-bit bitvector IR. It provides defined-register validation, a Python reference evaluator, LLVM host-native JIT and native target relocatable object emission. No memory, flags observable by the caller, indirect control flow, or automatic ELF function discovery. The pure-function IR remains distinct from the new whole-program guest IR; this is **not production DBT**.
+A separate pure leaf-function pipeline now supports explicit raw function bytes lifted from x86-64 SysV or AArch64 AAPCS64 into the same typed 32/64-bit bitvector IR. It provides defined-register validation, a Python reference evaluator, LLVM host-native JIT and native target relocatable object emission. No memory, flags observable by the caller, indirect control flow, or automatic ELF function discovery. The pure-function IR remains distinct from the new whole-program guest IR; this is **not production DBT**. A focused whole-ELF ARM64 input path also supports direct branches, scoped register arithmetic, bounded link-aware calls, basic loads/stores and Linux write/exit. Six original ARM64 binaries translated to x86 and RV64 produced matching behavior; physical ARM64 host performance is unverified.
 
 ```sh
 python -m pip install -r requirements-jit.txt

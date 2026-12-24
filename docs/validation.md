@@ -51,3 +51,11 @@ The focused official DeepSeek Harness successfully produced the bitvector add/su
 The arithmetic flags module incorporates two actual DeepSeek Harness-generated reference modules and checks all six semantic flags across 143,072 independently derived oracle comparisons (exhaustive 8-bit, deterministic wider widths). Synthetic typed IR checks include partial-register merge and 32-bit zero-extension, undefined state, mistyped/duplicate SSA values and independently C-compiled flag observations for signed overflow, unsigned carry and borrow. The C lowerer produces flag assignments and explicit definedness checks independently, with no new branch admission beyond ZF in the x86 frontend. See [IR v1 contract](ir-contract-v1.md).
 
 The shared whole-program IR is now the contract for Wave 2; ARM64 ELF guest lifting, SMT verification, expanded freestanding-C semantics, and dead-flag optimization are not yet included.
+
+## Wave 2 B and A — verifier and first reverse whole-ELF translation
+
+The exact verifier branch tree passed **55 tests, no skips** (16.762s), six new tests beyond Wave 1. Z3 proves valid rewrites and rejects wrong CF vs OF, wrong 32-bit zero-extension, and disappearing undefined-register faults; 10,000 deterministic differential checks are separately reported as tests, never proof.
+
+The ARM64 guest ELF candidate atop verifier passed **62 tests, no skips** (18.720s). Six stripped, self-authored AArch64 ELF fixtures ran under QEMU-user for independent original results, then CHIMERA translated each to native x86-64 and RV64, producing 12 matching target executions (six executed natively on x86, six RV64 under QEMU-user), with matching IR reference. The narrow ARM64 frontend explicitly models register links BL/RET without emulating x86 stack pushes; it maps ARM subtraction C to !borrow. Negative tests reject malformed/alignment-invalid ELF, unsupported instructions, recursive BL and changed link-return continuation. This is genuine reverse ELF translation, not a complete same-process DBT or physical RV64 hardware proof.
+
+Reviewed guest IR extension: typed Select; only 32/64-bit masked shift result ops (no exposed generic arithmetic flags); LinkCall/LinkRet. Verifier explicitly rejects new unsupported operations until modeled. These extensions do not relax x86 instruction admission.

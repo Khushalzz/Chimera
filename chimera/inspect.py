@@ -3,7 +3,7 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
-from .elf import load_elf, PF_R, PF_W, PF_X
+from .elf import load_supported_elf, PF_R, PF_W, PF_X
 from .lift import emit_c, Unsupported
 
 
@@ -12,11 +12,11 @@ def inspect_binary(path: Path) -> dict:
               "segments": [], "admitted": False, "reason": None,
               "targets": [], "scope": "narrow-aot-bootstrap"}
     try:
-        image = load_elf(path)
+        image = load_supported_elf(path)
     except (OSError, ValueError) as exc:
         report["reason"] = str(exc)
         return report
-    report["input_architecture"] = "x86_64-linux-elf64-et_exec"
+    report["input_architecture"] = ("x86_64" if image.machine==62 else "aarch64") + "-linux-elf64-et_exec"
     report["entry"] = hex(image.entry)
     report["segments"] = [{"guest_address": hex(s.vaddr), "file_bytes": len(s.data),
                             "memory_bytes": s.memsz,

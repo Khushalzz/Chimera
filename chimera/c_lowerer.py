@@ -58,6 +58,7 @@ def emit_c(p:ir.Program)->str:
     uses_memory=any(any(type(op) in (ir.Load,ir.Store,ir.Push64,ir.Pop64) for op in b.effects) or type(b.terminator) in (ir.Call,ir.Ret,ir.Syscall) for b in p.blocks)
     if uses_memory:lines+=memory_lines(p)
     lines+=['static void ir_undefined(void){fputs("CHIMERA: undefined architectural state\\n",stderr);_exit(125);}',
+            'static uint64_t ir_ashr(uint64_t x,uint64_t c,unsigned w){ c&=(w-1); uint64_t m=w==64?UINT64_MAX:(UINT64_C(1)<<w)-1; x&=m; if (!c) return x; uint64_t r=x>>c; if(x&(UINT64_C(1)<<(w-1))) r|=(m<<(w-c))&m; return r; }',
             'static unsigned parity8(uint64_t x){ x &= 255; x^=x>>4; x^=x>>2; x^=x>>1; return (unsigned)(!(x&1)); }']
     widths={r.name:r.width for r in p.registers}
     initial={r:(v,d) for r,v,d in p.initial_regs};init_flags=dict(p.initial_flags)
@@ -90,8 +91,13 @@ def emit_c(p:ir.Program)->str:
                 else:body.append(f'f_{op.name}=(unsigned){atom(op.src)}; df_{op.name}=1;')
             elif type(op) is ir.Alu:
                 a,c=atom(op.lhs),atom(op.rhs);w=op.out.ty;sign=u64(1<<(w-1));m=u64(ir.mask(w));r=vname(op.out)
-                symbol={'add':'+','sub':'-','mul':'*','and':'&','or':'|','xor':'^'}[op.op]
-                body.append(define(op.out,f'(({a}) {symbol} ({c})) & {m}'))
+                if op.op=='ashr':body.append(define(op.out,f'ir_ashr({a},{c},{w})'))
+                elif op.op in ('shl','lshr'):
+                    symbol='<<' if op.op=='shl' else '>>'
+                    body.append(define(op.out,f'(({a}) {symbol} ({c}&{w-1})) & {m}'))
+                else:
+                    symbol={'add':'+','sub':'-','mul':'*','and':'&','or':'|','xor':'^'}[op.op]
+                    body.append(define(op.out,f'(({a}) {symbol} ({c})) & {m}'))
                 for kind,v in op.flags:
                     expressions={'zero':f'{r}==0','sign':f'({r}&{sign})!=0','parity':f'parity8({r})','carry':f'{r}<{a}','borrow':f'{a}<{c}','aux':f'(({a}^{c}^{r})&16)!=0','overflow':f'({("~" if op.op=="add" else "")}({a}^{c})&({a}^{r})&{sign})!=0'}
                     body.append(define(v,expressions[kind]))
@@ -101,6 +107,7 @@ def emit_c(p:ir.Program)->str:
                     sign=u64(1<<(op.src.ty-1));value=f'(({value}^{sign})-{sign})'
                 body.append(define(op.out,f'{value}&{m}'))
             elif type(op) is ir.BoolNot:body.append(define(op.out,f'!{atom(op.src)}'))
+            elif type(op) is ir.Select:body.append(define(op.out,f'{atom(op.cond)} ? {atom(op.yes)} : {atom(op.no)}'))
             elif type(op) is ir.Load:body.append(define(op.out,f'guest_load({atom(op.addr)},{op.out.ty//8},{pc})'))
             elif type(op) is ir.Store:body.append(f'guest_store({atom(op.addr)},{op.src.ty//8},{atom(op.src)},{pc});')
             elif type(op) is ir.Push64:
@@ -116,6 +123,9 @@ def emit_c(p:ir.Program)->str:
         elif type(t) is ir.Ret:
             body.append(check_reg(t.stack_reg,ir.mask(64)));body.append(f'if (guest_peek64(r_{t.stack_reg},{pc}) != {u64(t.expected)}) {{ fputs("CHIMERA: return continuation mismatch\\n",stderr); _exit(125); }}')
             body.append(f'r_{t.stack_reg}+=UINT64_C(8); goto {label(t.target)};')
+        elif type(t) is ir.LinkCall:body+=write_reg(t.link_reg,u64(t.return_pc),64);body.append(f'goto {label(t.target)};')
+        elif type(t) is ir.LinkRet:
+            body.append(check_reg(t.link_reg,ir.mask(64)));body.append(f'if (r_{t.link_reg}!={u64(t.expected)}) {{ fputs("CHIMERA: return continuation mismatch\\n",stderr); _exit(125); }} goto {label(t.target)};')
         elif type(t) is ir.Syscall:
             args=','.join(map(atom,t.args));body+=write_reg(t.result_reg,f'guest_write({args})',64)
             for name,c in t.set_regs:body+=write_reg(name,atom(c),c.ty)

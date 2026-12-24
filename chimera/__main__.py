@@ -9,7 +9,7 @@ import struct
 import subprocess
 import sys
 import tempfile
-from .elf import load_elf
+from .elf import load_supported_elf
 from .lift import emit_c, Unsupported
 
 MACHINES = {"x86_64": 62, "aarch64": 183, "riscv64": 243}
@@ -69,7 +69,7 @@ def translate(source: Path, output: Path, target: str) -> None:
         raise ValueError("Input and output must be different files")
     if output.exists():
         raise ValueError("Output exists; choose a new output path")
-    image = load_elf(source)
+    image = load_supported_elf(source)
     c_source = emit_c(image)
     compiler = compiler_for(target)
     if not output.parent.is_dir():

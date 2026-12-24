@@ -12,7 +12,7 @@ import struct
 import subprocess
 import sys
 import tempfile
-from .elf import load_elf
+from .elf import load_supported_elf
 from .lift import emit_c
 from .__main__ import compiler_for, translate
 
@@ -95,8 +95,8 @@ def make_plan(path: Path, backend: str, *, sysroot: Path|None=None, guest_args: 
             reason='installed QEMU-user selected; dependencies and compatibility not verified'
         else:
             if guest_args: raise ValueError('AOT bootstrap does not implement guest argv')
-            if guest!='x86_64': raise ValueError('AOT bootstrap input must be x86_64')
-            generated=emit_c(load_elf(src))
+            if guest not in ('x86_64','aarch64'): raise ValueError('AOT bootstrap input must be x86_64 or aarch64')
+            generated=emit_c(load_supported_elf(src))
             report['generated_c_bytes']=len(generated.encode()); report['compiler']=compiler_for(host)
             report['target']=host; report['command']=['<temporary-native-elf>']
             reason='AOT subset admitted and compiler located; compilation and runtime unverified'

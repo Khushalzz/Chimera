@@ -24,6 +24,7 @@ class Segment:
 class ElfImage:
     entry: int
     segments: tuple[Segment, ...]
+    machine: int = 62
 
     def read_exec(self, addr: int, max_bytes: int) -> bytes:
         """Read at most max_bytes from one file-backed executable segment."""
@@ -36,20 +37,21 @@ class ElfImage:
         raise ValueError(f'address 0x{addr:x} is not file-backed executable memory')
 
 
-def load_elf(path: str | Path) -> ElfImage:
+def load_elf(path: str | Path, *, machine: int = 62) -> ElfImage:
     """Read a little-endian x86-64 ET_EXEC ELF; no loader, relocations or execution."""
+    if machine not in (62,183): raise ValueError('unsupported static ELF architecture')
     with Path(path).open('rb') as f:
         raw = f.read(MAX_FILE + 1)
     if len(raw) > MAX_FILE:
         raise ValueError('ELF exceeds file size limit')
     if len(raw) < _EHDR.size:
         raise ValueError('truncated ELF header')
-    (ident, typ, machine, version, entry, phoff, shoff, flags,
+    (ident, typ, actual_machine, version, entry, phoff, shoff, flags,
      ehsize, phentsize, phnum, shentsize, shnum, shstrndx) = _EHDR.unpack_from(raw)
     if ident[:4] != b'\x7fELF' or ident[4:7] != b'\x02\x01\x01':
         raise ValueError('requires ELF64 little-endian version 1')
-    if typ != 2 or machine != 62 or version != 1:
-        raise ValueError('requires static x86-64 ET_EXEC; PIE and other architectures unsupported')
+    if typ != 2 or actual_machine != machine or version != 1:
+        raise ValueError(('requires static x86-64 ET_EXEC' if machine==62 else 'requires static AArch64 ET_EXEC')+'; PIE and other architectures unsupported')
     if ident[7] not in (0, 3) or flags != 0:
         raise ValueError('unsupported ELF ABI')
     if ehsize != _EHDR.size or phentsize != _PHDR.size or not 1 <= phnum <= MAX_PHDR:
@@ -89,6 +91,16 @@ def load_elf(path: str | Path) -> ElfImage:
     for a, b in zip(segments, segments[1:]):
         if a.vaddr + a.memsz > b.vaddr:
             raise ValueError('overlapping loadable segments')
-    image = ElfImage(entry, tuple(segments))
-    image.read_exec(entry, 1)
+    image = ElfImage(entry, tuple(segments), actual_machine)
+    if machine==183:
+        if entry%4 or len(image.read_exec(entry,4))!=4: raise ValueError("invalid aligned AArch64 entry")
+    else: image.read_exec(entry, 1)
     return image
+
+
+def load_arm_elf(path):return load_elf(path,machine=183)
+def load_supported_elf(path):
+    with Path(path).open('rb') as f:h=f.read(20)
+    if len(h)<20 or h[:7]!=b'\x7fELF\x02\x01\x01':raise ValueError('requires ELF64 little-endian version 1')
+    machine=struct.unpack_from('<H',h,18)[0]
+    return load_elf(path,machine=machine)

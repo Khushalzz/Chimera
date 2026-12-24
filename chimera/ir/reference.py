@@ -17,6 +17,10 @@ def alu_flags(op,width,lhs,rhs):
     if width not in WIDTHS or op not in ALU_FLAGS:raise InvalidIR('invalid ALU op/width')
     m=mask(width);a=lhs&m;b=rhs&m
     if op=='mul':return (a*b)&m,{}
+    if op in ('shl','lshr','ashr'):
+        if width not in (32,64):raise InvalidIR('unsupported shift width')
+        n=b&(width-1);signed=a-(1<<width) if a&(1<<(width-1)) else a
+        return ({'shl':lambda:a<<n,'lshr':lambda:a>>n,'ashr':lambda:signed>>n}[op]())&m,{}
     if op=='add':r,z,s,c,o,p,af=add_full(a,b,width)
     elif op=='sub':r,z,s,c,o,p,af=sub_full(a,b,width)
     else:r,z,s,c,o,p,af=logic_full({'and':a&b,'or':a|b,'xor':a^b}[op],width)
@@ -92,6 +96,7 @@ def evaluate(p:Program,*,max_steps:int=1000000,output_limit:int=4*1024*1024)->Ev
                     if op.kind=='sext' and v&(1<<(old-1)):v-=1<<old
                     temps[op.out.id]=v&mask(op.out.ty)
                 elif type(op) is BoolNot:temps[op.out.id]=not atom(op.src)
+                elif type(op) is Select:temps[op.out.id]=atom(op.yes) if atom(op.cond) else atom(op.no)
                 elif type(op) is Load:temps[op.out.id]=int.from_bytes(mem_read(atom(op.addr),op.out.ty//8),'little')
                 elif type(op) is Store:mem_store(atom(op.addr),op.src.ty//8,atom(op.src))
                 elif type(op) is Push64:push(op.stack_reg,atom(op.src))
@@ -104,6 +109,10 @@ def evaluate(p:Program,*,max_steps:int=1000000,output_limit:int=4*1024*1024)->Ev
             elif type(t) is Ret:
                 if peek(t.stack_reg)!=t.expected:raise IRFault('return continuation mismatch')
                 advance(t.stack_reg);key=t.target
+            elif type(t) is LinkCall:write_reg(t.link_reg,t.return_pc,64);key=t.target
+            elif type(t) is LinkRet:
+                if read_reg(t.link_reg,0,64)!=t.expected:raise IRFault('return continuation mismatch')
+                key=t.target
             elif type(t) is Exit:return EvalResult(atom(t.status)&255,bytes(out),bytes(err),steps)
             elif type(t) is Syscall:
                 fd,addr,count=map(atom,t.args)

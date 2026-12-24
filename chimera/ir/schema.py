@@ -8,7 +8,7 @@ Ty=int|Literal['bool']
 WIDTHS=(8,16,32,64)
 FLAGS=('CF','PF','AF','ZF','SF','OF')
 _COMMON=frozenset(('zero','sign','parity'))
-ALU_FLAGS={'add':_COMMON|{'carry','overflow','aux'},'sub':_COMMON|{'borrow','overflow','aux'},'and':_COMMON,'or':_COMMON,'xor':_COMMON,'mul':frozenset()}
+ALU_FLAGS={'add':_COMMON|{'carry','overflow','aux'},'sub':_COMMON|{'borrow','overflow','aux'},'and':_COMMON,'or':_COMMON,'xor':_COMMON,'mul':frozenset(),'shl':frozenset(),'lshr':frozenset(),'ashr':frozenset()}
 MAX_BLOCKS=100000;MAX_CONTEXT=8;MAX_EFFECTS=256;MAX_MEM=64*1024*1024
 U64_MAX=(1<<64)-1
 NAME=re.compile(r'[A-Za-z][A-Za-z0-9_]{0,31}\Z')
@@ -69,6 +69,12 @@ class BoolNot:
     out:Value
     src:Atom
 @dataclass(frozen=True,slots=True)
+class Select:
+    out:Value
+    cond:Atom
+    yes:Atom
+    no:Atom
+@dataclass(frozen=True,slots=True)
 class Load:
     out:Value
     addr:Atom
@@ -84,7 +90,7 @@ class Push64:
 class Pop64:
     out:Value
     stack_reg:str
-Effect=ReadReg|WriteReg|ReadFlag|WriteFlag|Alu|Cast|BoolNot|Load|Store|Push64|Pop64
+Effect=ReadReg|WriteReg|ReadFlag|WriteFlag|Alu|Cast|BoolNot|Select|Load|Store|Push64|Pop64
 @dataclass(frozen=True,slots=True)
 class Goto:
     target:Key
@@ -104,6 +110,16 @@ class Ret:
     expected:int
     stack_reg:str
 @dataclass(frozen=True,slots=True)
+class LinkCall:
+    target:Key
+    return_pc:int
+    link_reg:str
+@dataclass(frozen=True,slots=True)
+class LinkRet:
+    target:Key
+    expected:int
+    link_reg:str
+@dataclass(frozen=True,slots=True)
 class Syscall:
     service:Literal['write']
     args:tuple[Atom,...]
@@ -115,7 +131,7 @@ class Syscall:
 @dataclass(frozen=True,slots=True)
 class Exit:
     status:Atom
-Term=Goto|Branch|Call|Ret|Syscall|Exit
+Term=Goto|Branch|Call|Ret|LinkCall|LinkRet|Syscall|Exit
 @dataclass(frozen=True,slots=True)
 class Block:
     key:Key
@@ -196,7 +212,7 @@ def validate(p:Program)->None:
                 need(op.name in FLAGS,'unknown flag')
                 if op.src is not None:atom(op.src,'bool')
             elif type(op) is Alu:
-                need(op.op in ALU_FLAGS and is_bits(op.out.ty),'invalid ALU op');atom(op.lhs,op.out.ty);atom(op.rhs,op.out.ty)
+                need(op.op in ALU_FLAGS and is_bits(op.out.ty),'invalid ALU op');need(op.op not in ('shl','lshr','ashr') or op.out.ty in (32,64),'shift width unsupported');atom(op.lhs,op.out.ty);atom(op.rhs,op.out.ty)
                 define(op.out);need(type(op.flags) is tuple,'flag tuple');seen=set()
                 for name,v in op.flags:
                     need(name in ALU_FLAGS[op.op] and name not in seen,'invalid ALU flag');seen.add(name);define(v,'bool')
@@ -204,6 +220,7 @@ def validate(p:Program)->None:
                 old=atom(op.src);new=op.out.ty;need(is_bits(old) and is_bits(new),'invalid cast type')
                 need((op.kind=='trunc' and new<old) or (op.kind in ('zext','sext') and new>old),'invalid cast direction');define(op.out)
             elif type(op) is BoolNot:atom(op.src,'bool');define(op.out,'bool')
+            elif type(op) is Select:atom(op.cond,'bool');atom(op.yes,op.out.ty);atom(op.no,op.out.ty);define(op.out)
             elif type(op) is Load:atom(op.addr,64);need(is_bits(op.out.ty),'invalid load width');define(op.out)
             elif type(op) is Store:atom(op.addr,64);need(is_bits(atom(op.src)),'invalid store width')
             elif type(op) is Push64:stack_reg(op.stack_reg);atom(op.src,64)
@@ -214,6 +231,8 @@ def validate(p:Program)->None:
         elif type(t) is Branch:atom(t.cond,'bool');edge(t.yes,ctx);edge(t.no,ctx)
         elif type(t) is Call:stack_reg(t.stack_reg);need(uint(t.return_pc) and len(ctx)<MAX_CONTEXT,'invalid call return/depth');edge(t.target,ctx+(t.return_pc,))
         elif type(t) is Ret:stack_reg(t.stack_reg);need(bool(ctx) and t.expected==ctx[-1] and t.target.pc==t.expected,'invalid return continuation');edge(t.target,ctx[:-1])
+        elif type(t) is LinkCall:need(regs.get(t.link_reg)==64 and uint(t.return_pc) and len(ctx)<MAX_CONTEXT,'invalid link call');edge(t.target,ctx+(t.return_pc,))
+        elif type(t) is LinkRet:need(regs.get(t.link_reg)==64 and bool(ctx) and t.expected==ctx[-1] and t.target.pc==t.expected,'invalid link return');edge(t.target,ctx[:-1])
         elif type(t) is Syscall:
             need(t.service=='write' and type(t.args) is tuple and len(t.args)==3 and regs.get(t.result_reg)==64,'unsupported syscall')
             for a in t.args:atom(a,64)
