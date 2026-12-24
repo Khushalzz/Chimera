@@ -197,7 +197,7 @@ def lift_x86_process(image, argv: tuple[bytes, ...], envp: tuple[bytes, ...] = (
     if program.stack is None:
         raise ValueError('entry stack bridge requires a guest memory operation')
     s = build_entry_stack(argv, envp, entry=image.entry,
-                          top=program.stack.top, size=program.stack.size)
+                          top=program.stack.top, size=program.stack.size, phdr=image.phdr)
     original = tuple(t for t in program.initial_regs if t[0] != 'rsp')
     program = replace(program, stack=replace(program.stack, initial=s.initialized),
                       initial_regs=original+(('rsp',s.sp,ir.mask(64)),))
