@@ -113,6 +113,8 @@ def evaluate(p:Program,*,max_steps:int=1000000,output_limit:int=4*1024*1024,stdi
                 elif type(op) is BoolNot:temps[op.out.id]=not atom(op.src)
                 elif type(op) is Select:temps[op.out.id]=atom(op.yes) if atom(op.cond) else atom(op.no)
                 elif type(op) is Load:temps[op.out.id]=int.from_bytes(mem_read(atom(op.addr),op.out.ty//8),'little')
+                elif type(op) is CheckTarget:
+                    if atom(op.src)!=op.expected:raise IRFault('guest indirect target mismatch')
                 elif type(op) is FSLoad:
                     try:addr=runtime.fs_address(op.disp,op.out.ty//8)
                     except MemoryFault as exc:raise IRFault('invalid virtual FS read') from exc
