@@ -2,7 +2,7 @@
 
 Emits an isolated relocatable object through the exact DBT lowering/ABI.
 No MCJIT function is resolved or executed, no guest Program is modified.
-Only isolated .text footprint is compared; latency is never inferred.
+Only isolated .text (or x86-64 LLVM .ltext) footprint is compared; latency is never inferred.
 """
 from dataclasses import dataclass
 from hashlib import sha256
@@ -64,10 +64,12 @@ def isolated_text(blob,triple):
             required=24 if typ==4 else 16
             if not 0<link<shnum or rows[link][1]!=2 or not 0<info<shnum or entsize!=required or size%required:raise ValueError('invalid relocation table')
         if sflags&4 and size:
-            if typ!=1 or not sflags&2 or (name!=b'.text' and not name.startswith(b'.text.')):raise ValueError('unexpected executable section')
-            codes.append((i,data(row)))
+            normal=name==b'.text' or name.startswith(b'.text.')
+            large=(name==b'.ltext' or name.startswith(b'.ltext.')) and mach==MACH['x86_64']
+            if typ!=1 or not sflags&2 or not(normal or large):raise ValueError('unexpected executable section')
+            codes.append((i,data(row),large))
     if len(codes)!=1:raise ValueError('expected one isolated executable section')
-    text_index,code=codes[0]
+    text_index,code,large=codes[0]
     if any(r[1] in (4,9) and r[7]==text_index and r[5] for r in rows):raise ValueError('unresolved executable relocations')
     matches=0
     for row in rows:
@@ -79,6 +81,7 @@ def isolated_text(blob,triple):
             nameoff,info,other,index,value,size=SY.unpack_from(symbols,off)
             if string(names,nameoff)==b'chimera_block':
                 if info&15!=2 or index!=text_index or not 0<size<=len(code) or value>len(code)-size:raise ValueError('invalid block function symbol')
+                if large and (value!=0 or size!=len(code)):raise ValueError('large text function must cover entire executable section')
                 matches+=1
     if matches!=1:raise ValueError('expected exactly one chimera_block function symbol')
     return code
