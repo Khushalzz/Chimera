@@ -1,6 +1,6 @@
 import struct,tempfile,unittest,subprocess,shutil,platform
 from pathlib import Path
-from chimera.elf import ElfImage,Segment,PF_R,PF_X,load_arm_elf,load_elf
+from chimera.elf import ElfImage,Segment,PF_R,PF_W,PF_X,load_arm_elf,load_elf
 from chimera.arm_lifter import lift_arm_image,lower,Facts
 from chimera.ir import schema as ir
 from chimera.ir.reference import ir_eval
@@ -29,6 +29,33 @@ class ArmTests(unittest.TestCase):
         cf=next(op for op in b.effects if type(op) is ir.WriteFlag and op.name=='CF')
         self.assertEqual(cf.src,inv.out)
         self.assertEqual(inv.src,dict(next(op for op in b.effects if type(op) is ir.Alu).flags)['borrow'])
+    def test_byte_memory_and_zero_extension(self):
+        # mov x1,#0x500000 / mov x0,#0x1234 / strb/ldrb [x1,#1] /
+        # cmp x0,#0x34 / b.ne fail / exit current value.
+        payload=raw(0xd2a00a01,0xd2824680,0x39000420,0x39400420,0xf100d01f,
+                    0x54000081,EXIT,SVC,0xd503201f,0xd2800c60,EXIT,SVC)
+        guest=ElfImage(BASE,(Segment(BASE,payload,len(payload),PF_R|PF_X),
+                            Segment(0x500000,b'\xaa\xbb\xcc\xdd',4,PF_R|PF_W)),183)
+        p=lift_arm_image(guest);r=ir_eval(p);self.assertEqual(r.status,0x34);self.assertIsNone(r.fault)
+        width8=[op for block in p.blocks for op in block.effects if type(op) is ir.Load and op.out.ty==8]
+        self.assertEqual(len(width8),1)
+        self.assertTrue(any(type(op) is ir.WriteReg and op.policy=='zero_extend' and op.src.ty==8 for block in p.blocks for op in block.effects))
+    def test_unsigned_branches_use_carry(self):
+        for start,branch in ((1,0x54000063),(3,0x54000062)): # LO vs HS after cmp w0,#2
+            p=lift_arm_image(image(0x52800000+(start<<5),0x7100081f,branch,
+                0x52800c60,0x14000002,0x52800540,EXIT,SVC))
+            self.assertEqual(ir_eval(p).status,42)
+        with self.assertRaises(ValueError):lower(0x54000062,BASE,(),Facts())
+        with self.assertRaises(ValueError):lower(0x54000064,BASE,(),Facts(frozenset(),True))
+    def test_other_byte_address_modes_rejected(self):
+        for word in (0x39800020,0x38001c20,0x38626820): # signed load, preindex, register offset
+            with self.subTest(word=hex(word)),self.assertRaises(ValueError):
+                lower(word,BASE,(),Facts(frozenset({'x0','x1','x2'})))
+        # Checked guest permissions must remain active for admitted STRB/LDRB.
+        payload=raw(0xd2a00a01,0xd2800540,0x39000020,EXIT,SVC)
+        guest=ElfImage(BASE,(Segment(BASE,payload,len(payload),PF_R|PF_X),
+                            Segment(0x500000,b'\xaa',1,PF_R)),183)
+        r=ir_eval(lift_arm_image(guest));self.assertEqual(r.status,125);self.assertIsNotNone(r.fault)
     def test_reject(self):
         for guest in [image(RET),image(0x94000000),image(0xd61f0000),image(0x8b010400,EXIT,SVC),image(0xd10023ff,EXIT,SVC),image(0xd2800008,SVC),image(0x8b090000,EXIT,SVC),image(RET,entry=BASE+1),image(0xd2800540,EXIT)]:
             with self.subTest(guest=guest),self.assertRaises(ValueError):lift_arm_image(guest)
