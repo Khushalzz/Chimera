@@ -14,7 +14,8 @@ Verified on an x86-64 Linux test host: three guest executables (exit status, int
 | AOT native x86-64, AArch64, RISC-V ELF | Verified on fixtures |
 | 32/64-bit register mov, xor, add, sub, cmp; ZF branches, direct jump, RIP-relative LEA | Narrow documented subset |
 | Linux `write` to stdout/stderr and `exit` | Narrow shim |
-| General memory/stack operations, calls, indirect jumps, SIMD, TLS, threads, exceptions, dynamic linking, PIE | Not implemented |
+| Guest-memory reference model: bounded byte mappings, permissions, BSS, little-endian access, synthetic stack | Implemented and unit-tested; **not yet wired into the AOT emitter** |
+| General translated memory/stack operations, calls, indirect jumps, SIMD, TLS, threads, exceptions, dynamic linking, PIE | Not implemented |
 | Runtime JIT/DBT fallback, accelerator offload, cross-OS ABI | Research goals only |
 
 ## Reproduce

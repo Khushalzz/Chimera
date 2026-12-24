@@ -8,7 +8,7 @@ Environment: Linux x86-64; GCC 14.2.0, Capstone 5.0.9, Zig 0.17.1; QEMU-user 10.
 | integer loop | exit 42 | exit 42 | exit 42 |
 | stdout write | exact `CHIMERA AOT\n`, exit 0 | same | same |
 
-All native target ELF headers and executable entry points were checked. `python -m unittest discover -s tests -v` reported 9 tests, all passing, no skips at the first commit. After adding the compatibility inspector, 10 tests passed with no skips. The three per-target tests each cover three distinct original binary fixtures. Additional checks reject unsupported opcodes, malformed ELF layouts, and accidental input/output overwrites. No arbitrary application compatibility or native AArch64/RISC-V performance claim is made.
+All native target ELF headers and executable entry points were checked. `python -m unittest discover -s tests -v` reported 9 tests, all passing, no skips at the first commit. After adding the compatibility inspector, 10 tests passed with no skips. After implementing the independent guest-memory reference model, 15 passed with no skips. This reference model is not yet integrated into generated native C. The three per-target tests each cover three distinct original binary fixtures. Additional checks reject unsupported opcodes, malformed ELF layouts, and accidental input/output overwrites. No arbitrary application compatibility or native AArch64/RISC-V performance claim is made.
 
 ## Remaining correctness boundaries
 
@@ -17,3 +17,5 @@ No indirect flow/call/return, guest memory load/store/stack, general syscalls, T
 ## Research record
 
 Six independent Dot reviewers contributed the loader, lifter, CLI, tools, test design and prior-art research. DeepSeek 1214 (`reasoning_effort=max`) ran round 1 successfully: 11,375 total tokens, 6,593 reported reasoning tokens, 71.9 seconds. The second review initially returned HTTP 503 then HTTP 429. A resumed Max request returned HTTP 200 with 14,000 reasoning tokens and zero answer tokens, reaching its output cap; no review conclusion is claimed. The design document is a proposed roadmap and not a substitute for tested code.
+
+A more focused DeepSeek Max request completed with 8,380 total tokens (6,668 reasoning tokens), 60.9 seconds. See [memory design plan](deepseek-max-memory-plan.md). The official Harness then ran four tool calls but stopped at its max-token limit without writing the requested files; the reference module was implemented and tested independently after that incomplete run. The focused plan is not an implemented CALL/RET capability.
