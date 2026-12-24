@@ -1,0 +1,125 @@
+{
+  "schema": 1,
+  "status": "completed",
+  "fixture": "tests/fixtures/libc_alloc.c",
+  "fixture_key": "alloc",
+  "argv": [
+    "x"
+  ],
+  "expected": {
+    "stdout_hex": "73756d3d313034383020617267633d320a",
+    "stderr_hex": "",
+    "exit_status": 37
+  },
+  "scope": "Owned original native reference; optional QEMU observation; CHIMERA static admission only, never translated execution.",
+  "fixture_sha256": "e6233dd1d3ae73c8077a621dccd384cf47003cf1cc88baceb23c0e6faa9a9c01",
+  "zig_version": "0.17.1",
+  "compiler_flags": [
+    "cc",
+    "-target",
+    "x86_64-linux-musl",
+    "-static",
+    "-fno-pie",
+    "-no-pie",
+    "-O2",
+    "-s",
+    "-fno-builtin-malloc",
+    "-fno-builtin-free"
+  ],
+  "owned_elf_sha256": "3430968e60aa49a485879bb8fbbd4a2121d3a111f547948ba4172f43bfe01432",
+  "owned_elf_size_bytes": 22632,
+  "native": {
+    "stdout_hex": "73756d3d313034383020617267633d320a",
+    "stderr_hex": "",
+    "exit_status": 37,
+    "exact_fixture_parity": true
+  },
+  "qemu": {
+    "status": "observed",
+    "plain": {
+      "stdout_hex": "73756d3d313034383020617267633d320a",
+      "stderr_hex": "",
+      "exit_status": 37,
+      "exact_fixture_parity": true
+    },
+    "strace_exit_status": 37,
+    "strace_stdout_hex": "73756d3d313034383020617267633d320a",
+    "strace_stderr_hex": "3332383920617263685f707263746c28343039382c31363830373339322c302c383338383630382c302c3833383836303829203d20300a33323839207365745f7469645f616464726573732830783130303735383829203d20333238390a333238392073636865645f676574616666696e69747928302c3132382c307837663130303631666432353029203d2033320a33323839206d6d6170284e554c4c2c3132363937362c50524f545f524541447c50524f545f57524954452c4d41505f505249564154457c4d41505f414e4f4e594d4f55532c2d312c3029203d203078303030303766313030353964663030300a33323839206d756e6d6170283078303030303766313030353964663030302c3430393629203d20300a33323839206d756e6d6170283078303030303766313030353966303030302c353733343429203d20300a3332383920696f63746c28312c54494f434757494e535a2c30783030303037663130303631666232613829203d202d31206572726e6f3d32352028496e617070726f70726961746520696f63746c20666f7220646576696365290a333238392077726974657628312c30783766313030363166623234302c30783229203d2031370a3332383920657869745f67726f7570283337290a",
+    "syscalls_in_order": [
+      "arch_prctl",
+      "set_tid_address",
+      "sched_getaffinity",
+      "mmap",
+      "munmap",
+      "munmap",
+      "ioctl",
+      "writev",
+      "exit_group"
+    ],
+    "syscall_records": [
+      {
+        "pid": 3289,
+        "name": "arch_prctl",
+        "qemu_line": "3289 arch_prctl(4098,16807392,0,8388608,0,8388608) = 0"
+      },
+      {
+        "pid": 3289,
+        "name": "set_tid_address",
+        "qemu_line": "3289 set_tid_address(0x1007588) = 3289"
+      },
+      {
+        "pid": 3289,
+        "name": "sched_getaffinity",
+        "qemu_line": "3289 sched_getaffinity(0,128,0x7f10061fd250) = 32"
+      },
+      {
+        "pid": 3289,
+        "name": "mmap",
+        "qemu_line": "3289 mmap(NULL,126976,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0) = 0x00007f10059df000"
+      },
+      {
+        "pid": 3289,
+        "name": "munmap",
+        "qemu_line": "3289 munmap(0x00007f10059df000,4096) = 0"
+      },
+      {
+        "pid": 3289,
+        "name": "munmap",
+        "qemu_line": "3289 munmap(0x00007f10059f0000,57344) = 0"
+      },
+      {
+        "pid": 3289,
+        "name": "ioctl",
+        "qemu_line": "3289 ioctl(1,TIOCGWINSZ,0x00007f10061fb2a8) = -1 errno=25 (Inappropriate ioctl for device)"
+      },
+      {
+        "pid": 3289,
+        "name": "writev",
+        "qemu_line": "3289 writev(1,0x7f10061fb240,0x2) = 17"
+      },
+      {
+        "pid": 3289,
+        "name": "exit_group",
+        "qemu_line": "3289 exit_group(37)"
+      }
+    ],
+    "syscall_names": [
+      "arch_prctl",
+      "exit_group",
+      "ioctl",
+      "mmap",
+      "munmap",
+      "sched_getaffinity",
+      "set_tid_address",
+      "writev"
+    ],
+    "caveat": "QEMU user-mode trace, not native kernel observation; trace stderr includes guest stderr; syscall observations do not establish static reachability or native OS behavior."
+  },
+  "chimera_static_admission": [
+    {
+      "profile": "loader",
+      "status": "rejected",
+      "first_reason": "dynamic linking and TLS are unsupported"
+    }
+  ]
+}

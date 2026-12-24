@@ -153,7 +153,63 @@ def runtime_memory_lines(p):
       '  if(!valid || !valid_user(addr,width,4u)){fputs("CHIMERA: invalid virtual FS read\\n",stderr);_exit(125);}',
       '  return guest_load(addr,width,pc);',
       '}'])
+    if any(type(b.terminator) is ir.Syscall and b.terminator.service in
+           ('poll_stdio','open_denied','ioctl_nontty','writev_stdio') for b in p.blocks):
+        lines+=runtime_stdio_lines()
     return lines
+
+def runtime_stdio_lines():
+    """Bounded, deterministic guest-only startup/output service subset."""
+    return [
+      '#define GUEST_IOV_MAX 16u',
+      '#define GUEST_IO_MAX UINT64_C(4194304)',
+      'static unsigned char guest_output_snapshot[4194304];',
+      'static unsigned char *guest_checked(uint64_t addr,uint64_t count,unsigned permission){enum guest_fault fault;return guest_resolve(addr,count,permission,&fault);}',
+      'static void guest_require_defined(uint64_t addr,uint64_t count){',
+      '  if(addr>=STACK_LO && addr<STACK_HI && count<=STACK_HI-addr){',
+      '    size_t off=(size_t)(addr-STACK_LO);for(size_t i=0;i<(size_t)count;i++)if(!stack_defined[off+i]){fputs("CHIMERA: undefined synthetic stack read\\n",stderr);_exit(125);}',
+      '  }',
+      '}',
+      'static uint64_t guest_decode_le(const unsigned char *p,unsigned width){uint64_t v=0;for(unsigned i=0;i<width;i++)v|=(uint64_t)p[i]<<(8*i);return v;}',
+      'static uint64_t guest_poll_stdio(uint64_t addr,uint64_t nfds,uint64_t timeout,uint64_t pc){',
+      '  if(nfds!=3 || timeout!=0)return (uint64_t)-22;',
+      '  if(!guest_checked(addr,24,2u))return (uint64_t)-14;',
+      '  const unsigned char *inputs[3];unsigned char snapshot[24];',
+      '  for(unsigned i=0;i<3;i++){inputs[i]=guest_checked(addr+8*i,6,4u);if(!inputs[i])return (uint64_t)-14;}',
+      '  for(unsigned i=0;i<3;i++)guest_require_defined(addr+8*i,6);',
+      '  for(unsigned i=0;i<3;i++){',
+      '    if(guest_decode_le(inputs[i],4)!=i || guest_decode_le(inputs[i]+4,2)!=0)return (uint64_t)-22;',
+      '    for(unsigned j=0;j<6;j++)snapshot[8*i+j]=inputs[i][j];',
+      '    snapshot[8*i+6]=0;snapshot[8*i+7]=0;',
+      '  }',
+      '  unsigned char *dst=guest_ptr(addr,24,2u,pc);for(unsigned i=0;i<24;i++)dst[i]=snapshot[i];return 0;',
+      '}',
+      'static uint64_t guest_open_denied(uint64_t path,uint64_t flags,uint64_t mode){(void)path;(void)flags;(void)mode;return (uint64_t)-13;}',
+      'static uint64_t guest_ioctl_nontty(uint64_t fd,uint64_t request,uint64_t arg){(void)arg;if(fd>2)return (uint64_t)-9;return request==UINT64_C(0x5413)?(uint64_t)-25:(uint64_t)-22;}',
+      'static uint64_t guest_writev_stdio(uint64_t fd,uint64_t addr,uint64_t count){',
+      '  if(fd!=1 && fd!=2)return (uint64_t)-9;',
+      '  if(count>GUEST_IOV_MAX)return (uint64_t)-22;',
+      '  if(!count)return 0;',
+      '  const unsigned char *table=guest_checked(addr,16*count,4u);if(!table)return (uint64_t)-14;',
+      '  guest_require_defined(addr,16*count);',
+      '  uint64_t bases[GUEST_IOV_MAX],lengths[GUEST_IOV_MAX],total=0;',
+      '  const unsigned char *payloads[GUEST_IOV_MAX];',
+      '  for(unsigned i=0;i<(unsigned)count;i++){',
+      '    bases[i]=guest_decode_le(table+16*i,8);lengths[i]=guest_decode_le(table+16*i+8,8);',
+      '    if(lengths[i]>GUEST_IO_MAX-total)return (uint64_t)-22;',
+      '    total+=lengths[i];',
+      '  }',
+      '  for(unsigned i=0;i<(unsigned)count;i++){',
+      '    payloads[i]=NULL;if(!lengths[i])continue;',
+      '    payloads[i]=guest_checked(bases[i],lengths[i],4u);if(!payloads[i])return (uint64_t)-14;',
+      '  }',
+      '  for(unsigned i=0;i<(unsigned)count;i++)if(lengths[i])guest_require_defined(bases[i],lengths[i]);',
+      '  if(total>GUEST_IO_MAX-guest_output_count)return (uint64_t)-12;',
+      '  size_t offset=0;',
+      '  for(unsigned i=0;i<(unsigned)count;i++)for(size_t j=0;j<(size_t)lengths[i];j++)guest_output_snapshot[offset++]=payloads[i][j];',
+      '  if(total){FILE *stream=fd==1?stdout:stderr;if(fwrite(guest_output_snapshot,1,(size_t)total,stream)!=(size_t)total || fflush(stream)!=0){fputs("CHIMERA: host output failed\\n",stderr);_exit(125);}}',
+      '  guest_output_count+=total;return total;',
+      '}']
 
 def vector_lines(p,uses_vector_memory):
     """Portable by-value 16-byte vector helpers for explicit v128 IR only."""
@@ -367,6 +423,8 @@ def emit_c(p:ir.Program,*,freestanding=False)->str:
             elif p.linux_runtime and t.service=='arch_prctl':expr=f'guest_arch_prctl({args},{pc})'
             elif p.linux_runtime and t.service=='set_tid_address':expr=f'guest_set_tid_address({args})'
             elif p.linux_runtime and t.service=='mmap_anon':expr=f'guest_mmap_anon({args})'
+            elif p.linux_runtime and t.service=='poll_stdio':expr=f'guest_poll_stdio({args},{pc})'
+            elif p.linux_runtime and t.service in ('open_denied','ioctl_nontty','writev_stdio'):expr=f'guest_{t.service}({args})'
             else:raise ir.InvalidIR('unsupported AOT syscall service')
             body+=write_reg(t.result_reg,expr,64)
             for name,c in t.set_regs:body+=write_reg(name,atom(c),c.ty)

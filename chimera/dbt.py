@@ -10,6 +10,7 @@ from .elf import Segment,PF_R,PF_W
 from .memory import GuestMemory,MemoryFault
 from .virtual_stdin import input_for_program
 from .virtual_linux_runtime import VirtualLinuxRuntime
+from .virtual_linux_stdio import poll_stdio,open_denied,ioctl_nontty,writev_stdio
 from .jit import _backend,BackendUnavailable,backend_status
 
 MAX_BLOCKS=512
@@ -27,7 +28,11 @@ ARCH_PRCTL=0xfffffff7
 SET_TID=0xfffffff6
 MMAP_ANON=0xfffffff5
 GUESTTRAP=0xfffffff4
-SYSCALL_MARKERS={'read':READ,'write':WRITE,'arch_prctl':ARCH_PRCTL,'set_tid_address':SET_TID,'mmap_anon':MMAP_ANON}
+POLL_STDIO=0xfffffff3
+OPEN_DENIED=0xfffffff2
+IOCTL_NONTTY=0xfffffff1
+WRITEV_STDIO=0xfffffff0
+SYSCALL_MARKERS={'read':READ,'write':WRITE,'arch_prctl':ARCH_PRCTL,'set_tid_address':SET_TID,'mmap_anon':MMAP_ANON,'poll_stdio':POLL_STDIO,'open_denied':OPEN_DENIED,'ioctl_nontty':IOCTL_NONTTY,'writev_stdio':WRITEV_STDIO}
 LOAD_CB=ctypes.CFUNCTYPE(ctypes.c_uint32,ctypes.c_uint64,ctypes.c_uint32)
 STORE_CB=ctypes.CFUNCTYPE(ctypes.c_uint32,ctypes.c_uint64,ctypes.c_uint32,ctypes.c_uint64)
 VLOAD_CB=ctypes.CFUNCTYPE(ctypes.c_uint32,ctypes.c_uint64,ctypes.c_uint32)
@@ -64,6 +69,7 @@ def admit(p:s.Program,*,allow_vectors:bool=False,allow_linux_runtime:bool=False)
     if len(p.blocks)>MAX_BLOCKS:raise DBTUnsupported('DBT block cap exceeded')
     for b in p.blocks:
         if type(b.terminator) not in TERMS:raise DBTUnsupported(f'DBT unsupported terminator {type(b.terminator).__name__}')
+        if type(b.terminator) is s.Syscall and b.terminator.service not in SYSCALL_MARKERS:raise DBTUnsupported('DBT syscall service not implemented')
         for op in b.effects:
             if type(op) not in SCALAR and not (allow_vectors and type(op) in s.VECTOR_EFFECTS) and not (p.linux_runtime and allow_linux_runtime and type(op) is s.FSLoad):raise DBTUnsupported(f'DBT unsupported effect {type(op).__name__}')
 
@@ -481,6 +487,12 @@ def execute(p:s.Program,*,max_steps:int=MAX_STEPS,output_limit:int=MAX_OUTPUT,ti
                 elif t.service=='set_tid_address':result=state.runtime.set_tid_address(*args)
                 elif t.service=='mmap_anon':result=state.runtime.mmap_anon(*args)
                 elif t.service=='read':result=virtual_input.read_into(*args,state.store_bytes)
+                elif t.service=='poll_stdio':result=poll_stdio(state.memory,*args,read_bytes=state.read_memory,store_bytes=state.store_bytes)
+                elif t.service=='open_denied':result=open_denied(*args)
+                elif t.service=='ioctl_nontty':result=ioctl_nontty(*args)
+                elif t.service=='writev_stdio':
+                    result,data=writev_stdio(state.memory,*args,output_limit-len(out)-len(err),read_bytes=state.read_memory)
+                    if result>=0:(out if args[0]==1 else err).extend(data)
                 else:
                     fd,addr,count=args
                     if fd not in (1,2):raise DBTFault('only stdout/stderr supported by write shim')

@@ -5,18 +5,29 @@ an already-installed Zig (either `zig` on PATH or Python `ziglang`).
 
 ```sh
 python scripts/probe_libc_owned.py > owned-libc-report.json
+python scripts/probe_libc_owned.py --fixture alloc > owned-libc-alloc-report.json
 python -m unittest discover -s tests -p test_owned_libc_probe.py -v
 ```
 
-The probe takes **no inputs**. It builds only the repository's own
-`tests/fixtures/argv_stdio.c` as a statically linked x86-64 musl ELF, in a
+The only selectable input is the fixed fixture key (`argv` by default, or
+`alloc`). The probe accepts no paths, custom arguments or source code. It
+builds the chosen repository-owned source as a statically linked x86-64 musl ELF, in a
 temporary directory with local compiler caches and no tool downloads. It
 verifies the output ELF machine and static layout, then runs the owned
-original with two fixed literal arguments. Expected native results are:
+original with fixed literal arguments. For `argv`, the source is
+`tests/fixtures/argv_stdio.c` and the expected native results are:
 
 - stdout: `argc=3|hello world|--literal\n`
 - stderr: `fixture stderr\n`
 - process exit status: 37
+
+For `alloc`, the source is `tests/fixtures/libc_alloc.c`. It allocates 32
+unsigned elements with `malloc`, fills `i*i+argc` using volatile accesses,
+sums the array and frees it. Compiler flags also disable builtin malloc/free
+optimization. With the fixed argument `x`, its expected native result is
+stdout `sum=10480 argc=2\n`, empty stderr and exit status 37. The actual
+allocator-related syscalls depend on the installed musl/toolchain; the optional
+QEMU observation records them rather than hardcoding an expected trace.
 
 If installed, QEMU user-mode x86-64 runs the same freshly built fixture twice,
 once for exact output/status comparison and once with `-strace`. The latter

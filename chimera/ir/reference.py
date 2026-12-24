@@ -6,6 +6,7 @@ from .flags import add_full,sub_full,logic_full
 from ..elf import Segment,PF_R,PF_W
 from ..memory import GuestMemory,MemoryFault
 from ..virtual_linux_runtime import VirtualLinuxRuntime
+from ..virtual_linux_stdio import poll_stdio,open_denied,ioctl_nontty,writev_stdio
 from ..virtual_stdin import input_for_program
 class IRFault(ValueError):pass
 @dataclass(frozen=True,slots=True)
@@ -168,6 +169,12 @@ def evaluate(p:Program,*,max_steps:int=1000000,output_limit:int=4*1024*1024,stdi
                 elif t.service=='set_tid_address':result=runtime.set_tid_address(*args)
                 elif t.service=='mmap_anon':result=runtime.mmap_anon(*args)
                 elif t.service=='read':result=virtual_input.read_into(*args,store_bytes)
+                elif t.service=='poll_stdio':result=poll_stdio(mem,*args,read_bytes=mem_read,store_bytes=store_bytes)
+                elif t.service=='open_denied':result=open_denied(*args)
+                elif t.service=='ioctl_nontty':result=ioctl_nontty(*args)
+                elif t.service=='writev_stdio':
+                    result,data=writev_stdio(mem,*args,output_limit-len(out)-len(err),read_bytes=mem_read)
+                    if result>=0:(out if args[0]==1 else err).extend(data)
                 else:
                     fd,addr,count=args
                     if fd not in (1,2):raise IRFault('only stdout/stderr supported by write shim')
