@@ -150,6 +150,8 @@ class Block:
 class Stack:
     base:int
     size:int
+    # Tail bytes placed at top-len(initial); all lower stack bytes undefined.
+    initial:bytes=b''
     @property
     def top(self):return self.base+self.size
 @dataclass(frozen=True,slots=True)
@@ -188,6 +190,7 @@ def validate(p:Program)->None:
         extents.append((s.vaddr,s.vaddr+s.memsz));total+=s.memsz
     if p.stack is not None:
         s=p.stack;need(type(s) is Stack and uint(s.base) and type(s.size) is int and 0<s.size<=U64_MAX-s.base,'invalid stack')
+        need(type(s.initial) is bytes and len(s.initial)<=min(s.size,65536),'invalid initialized stack payload')
         extents.append((s.base,s.top));total+=s.size
     extents.sort();need(total<=MAX_MEM and all(a[1]<=b[0] for a,b in zip(extents,extents[1:])),'memory overlap or budget')
     need(type(p.blocks) is tuple and 1<=len(p.blocks)<=MAX_BLOCKS,'block count bounds')

@@ -180,3 +180,26 @@ class VirtualServices:
             return EINVAL
         del self._maps[addr]
         return 0
+
+
+def lift_x86_process(image, argv: tuple[bytes, ...], envp: tuple[bytes, ...] = ()):
+    """Opt in to fixture-only entry state for an admitted static x86-64 ELF.
+
+    The supplied argv/envp are embedded at translation time, not forwarded
+    from the native executable's host argument vector. No loader or TLS.
+    """
+    from dataclasses import replace
+    from .ir import schema as ir
+    from .x86_lifter import lift_x86_image
+    if image.machine != 62:
+        raise ValueError('entry stack bridge only supports x86-64 guest')
+    program = lift_x86_image(image)
+    if program.stack is None:
+        raise ValueError('entry stack bridge requires a guest memory operation')
+    s = build_entry_stack(argv, envp, entry=image.entry,
+                          top=program.stack.top, size=program.stack.size)
+    original = tuple(t for t in program.initial_regs if t[0] != 'rsp')
+    program = replace(program, stack=replace(program.stack, initial=s.initialized),
+                      initial_regs=original+(('rsp',s.sp,ir.mask(64)),))
+    ir.validate(program)
+    return program

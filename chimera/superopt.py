@@ -175,13 +175,14 @@ def main(argv=None):
     from .c_lowerer import emit_c
     p=argparse.ArgumentParser(description='Proof-gated local superoptimization of a trusted freestanding ELF; never executes guest')
     p.add_argument('elf',type=Path);p.add_argument('--cache',type=Path,required=True);p.add_argument('--emit-c',type=Path);p.add_argument('--max-candidates',type=int,default=128)
+    p.add_argument('--dynamic-calls',action='store_true',help='Opt-in checked bounded x86-64 recursive call/return dispatch')
     a=p.parse_args(argv)
     try:
         paths=[a.elf,a.cache]+([a.emit_c] if a.emit_c is not None else [])
         if len({x.resolve() for x in paths})!=len(paths) or any(x.exists() and y.exists() and x.samefile(y) for i,x in enumerate(paths) for y in paths[i+1:]):raise ValueError('ELF, cache and C output must differ')
         if a.emit_c is not None and a.emit_c.exists():raise ValueError('C output already exists')
-        original=lift_image(load_supported_elf(a.elf));r=optimize_superopt(original,cache_path=a.cache,max_candidates=a.max_candidates)
+        original=lift_image(load_supported_elf(a.elf),dynamic_calls=a.dynamic_calls);r=optimize_superopt(original,cache_path=a.cache,max_candidates=a.max_candidates)
         if a.emit_c is not None:
             with a.emit_c.open('x',encoding='utf-8') as f:f.write(emit_c(r.program))
-        print(json.dumps({'provider':'local-rules','fuzz_cases_per_valid_candidate':CASES,'static_cost_before':sum(cost(b) for b in original.blocks),'static_cost_after':sum(cost(b) for b in r.program.blocks),'records':[asdict(x) for x in r.records],'executed_guest':False},sort_keys=True,indent=2));return 0
+        print(json.dumps({'provider':'local-rules','dynamic_calls':a.dynamic_calls,'fuzz_cases_per_valid_candidate':CASES,'static_cost_before':sum(cost(b) for b in original.blocks),'static_cost_after':sum(cost(b) for b in r.program.blocks),'records':[asdict(x) for x in r.records],'executed_guest':False},sort_keys=True,indent=2));return 0
     except (OSError,ValueError,RuntimeError) as exc:print('chimera: '+str(exc),file=sys.stderr);return 1

@@ -1,4 +1,6 @@
 import json
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -81,5 +83,25 @@ class TestSuperopt(unittest.TestCase):
         # Alias remapping even though non-Goto blocks are excluded by proof gate.
         q=replace(b,terminator=ir.Exit(ir.Value(1,64)))
         self.assertEqual(so._identity_cse(q).terminator,ir.Exit(ir.Value(0,64)))
+
+    def test_dynamic_calls_cli_owned_fib(self):
+        fixture_dir=Path(__file__).parent/'fixtures'
+        flags=['-ffreestanding','-fno-builtin','-fno-pie','-fno-pic','-fno-stack-protector','-fno-tree-vectorize','-fno-asynchronous-unwind-tables','-fno-unwind-tables','-fno-optimize-sibling-calls']
+        def run(args):
+            return subprocess.run([str(x) for x in args],capture_output=True,timeout=240)
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td);entry=root/'entry.o';obj=root/'fib.o';exe=root/'fib';cache=root/'cache.json';generated=root/'out.c';dest=root/'out'
+            for cmd in (['as','--64','-o',entry,fixture_dir/'c_entry.S'],
+                        ['gcc','-c','-O2',*flags,fixture_dir/'c_fib_recursive.c','-o',obj],
+                        ['ld','-m','elf_x86_64','-s','-static','--build-id=none','-o',exe,entry,obj]):
+                proc=run(cmd);self.assertEqual(proc.returncode,0,proc.stderr)
+            cmd=[sys.executable,'-m','chimera','superopt',exe,'--cache',cache,'--emit-c',generated]
+            proc=run(cmd);self.assertNotEqual(proc.returncode,0);self.assertIn(b'static call depth',proc.stderr)
+            self.assertFalse(cache.exists());self.assertFalse(generated.exists())
+            proc=run([*cmd,'--dynamic-calls']);self.assertEqual(proc.returncode,0,proc.stderr)
+            report=json.loads(proc.stdout);self.assertTrue(report['dynamic_calls']);self.assertFalse(report['executed_guest'])
+            proc=run(['gcc','-static','-O2',generated,'-o',dest]);self.assertEqual(proc.returncode,0,proc.stderr)
+            for binary in (exe,dest):
+                proc=run([binary]);self.assertEqual((proc.returncode,proc.stdout,proc.stderr),(42,b'',b''))
 
 if __name__=='__main__':unittest.main()

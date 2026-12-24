@@ -86,6 +86,8 @@ static void chimera_diag(const char *text) {
 """
 def emit_c(p:ir.Program,*,freestanding=False)->str:
     ir.validate(p)
+    if freestanding and p.stack is not None and p.stack.initial:
+        raise ir.InvalidIR('initialized entry stack not supported by freestanding bridge')
     lines=['/* CHIMERA typed guest IR AOT output */','#include <stdint.h>','#include <stddef.h>','#include <unistd.h>','#include <errno.h>','#include <stdio.h>']
     uses_memory=any(any(type(op) in (ir.Load,ir.Store,ir.Push64,ir.Pop64) for op in b.effects) or type(b.terminator) in (ir.Call,ir.Ret,ir.Syscall,ir.DynamicCall,ir.DynamicRet) for b in p.blocks)
     if freestanding:lines=_FREESTANDING_HEADER.splitlines()
@@ -103,6 +105,12 @@ def emit_c(p:ir.Program,*,freestanding=False)->str:
         lines.append(f'  uint64_t r_{name}={u64(value)}, d_{name}={u64(known)};')
     for flag in ir.FLAGS:
         v=init_flags.get(flag);lines.append(f'  unsigned f_{flag}={int(bool(v))}, df_{flag}={int(v is not None)};')
+    if uses_memory and p.stack is not None and p.stack.initial:
+        payload=p.stack.initial;offset=p.stack.size-len(payload)
+        lines.append('  static const unsigned char entry_bytes[] = {')
+        for i in range(0,len(payload),24):lines.append('    '+','.join(f'0x{x:02x}' for x in payload[i:i+24])+',')
+        lines.append('  };')
+        lines.append(f'  for(size_t i=0;i<sizeof(entry_bytes);i++) {{ stack_bytes[{offset}+i]=entry_bytes[i]; stack_defined[{offset}+i]=1; }}')
     lines.append(f'  goto {label(p.entry)};')
     def atom(a):return u64(int(a.value)) if type(a) is ir.Const else f'v_{a.id}'
     def vname(v):return f'v_{v.id}'
