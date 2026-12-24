@@ -49,6 +49,11 @@ class DBTResult:
     hot_counts:tuple[tuple[int,int],...]
     memory_reads:int=0
     memory_writes:int=0
+    compiled_regions:int=0
+    region_hits:int=0
+    region_fallbacks:int=0
+    region_prepared:int=0
+    region_shadow_checks:int=0
 
 def admit(p:s.Program,*,allow_vectors:bool=False,allow_linux_runtime:bool=False)->None:
     s.validate(p)
@@ -231,10 +236,11 @@ class SharedEngine:
         if engine is not None:engine.close()
         self.symbols.clear();self.backend=None
 
-def _compile(block,state,indices,shared=None,*,emit_object=False):
+def _compile(block,state,indices,shared=None,*,emit_object=False,region_symbol=False):
     if type(emit_object) is not bool or (emit_object and shared is not None):raise ValueError('object emission requires an isolated compiler')
+    if type(region_symbol) is not bool or (region_symbol and (shared is None or state.vector_mode or state.runtime_mode)):raise ValueError('invalid region compilation mode')
     llvm,ir,tm,triple=_backend() if shared is None else shared.backend
-    symbol='chimera_block' if shared is None else f'chimera_block_{indices[block.key]}'
+    symbol='chimera_block' if shared is None else (f'chimera_region_{indices[block.key]}' if region_symbol else f'chimera_block_{indices[block.key]}')
     i64=ir.IntType(64);i32=ir.IntType(32);i1=ir.IntType(1)
     mod=ir.Module(name='chimera_dbt');mod.triple=triple;mod.data_layout=str(tm.target_data)
     load_ty=ir.FunctionType(i32,[i64,i32]).as_pointer()
@@ -424,23 +430,33 @@ def _compile(block,state,indices,shared=None,*,emit_object=False):
         engine.close()
         raise
 
-def execute(p:s.Program,*,max_steps:int=MAX_STEPS,output_limit:int=MAX_OUTPUT,timeout:float=30.0,stdin:bytes|None=None,shared_engine:bool=False,allow_vectors:bool=False,allow_linux_runtime:bool=False)->DBTResult:
+def execute(p:s.Program,*,max_steps:int=MAX_STEPS,output_limit:int=MAX_OUTPUT,timeout:float=30.0,stdin:bytes|None=None,shared_engine:bool=False,allow_vectors:bool=False,allow_linux_runtime:bool=False,verified_region_heads:tuple[s.Key,...]=())->DBTResult:
     admit(p,allow_vectors=allow_vectors,allow_linux_runtime=allow_linux_runtime)
     if type(shared_engine) is not bool:raise ValueError('invalid DBT engine mode')
+    if type(verified_region_heads) is not tuple or len(verified_region_heads)>4 or any(type(k) is not s.Key for k in verified_region_heads) or len(set(verified_region_heads))!=len(verified_region_heads):raise ValueError('verified_region_heads must be up to four distinct original Keys')
+    if verified_region_heads and (not shared_engine or allow_vectors or allow_linux_runtime or s.has_vector_ir(p) or p.linux_runtime):raise ValueError('verified regions require scalar shared-engine mode without Linux runtime')
     virtual_input=input_for_program(p,stdin)
     if type(max_steps) is not int or not 1<=max_steps<=MAX_STEPS:raise ValueError('invalid DBT step budget')
     if type(output_limit) is not int or not 0<=output_limit<=MAX_OUTPUT:raise ValueError('invalid DBT output budget')
     if not math.isfinite(timeout) or timeout<=0:raise ValueError('invalid DBT timeout')
     state=GuestState(p);blocks=tuple(sorted(p.blocks,key=lambda b:b.key));indices={b.key:i for i,b in enumerate(blocks)}
     cache={};hits=Counter();out=bytearray();err=bytearray();steps=0;deadline=time.monotonic()+timeout
-    shared=None
+    shared=None;regions=None
     def finish(status,fault=None):
         if fault:err.extend(('CHIMERA: '+fault+'\n').encode())
-        return DBTResult(status,bytes(out),bytes(err),steps,fault,len(cache),tuple(sorted(hits.items())),state.memory_reads,state.memory_writes)
+        return DBTResult(status,bytes(out),bytes(err),steps,fault,len(cache),tuple(sorted(hits.items())),state.memory_reads,state.memory_writes,*(regions.metrics() if regions is not None else (0,0,0,0,0)))
     try:
+        if verified_region_heads:
+            from .region_dbt import NativeRegionRuntime
+            regions=NativeRegionRuntime(p,indices,verified_region_heads,min(deadline,time.monotonic()+min(5.0,timeout/4)))
         while True:
             if time.monotonic()>deadline:raise DBTFault('DBT timeout')
             if state.pc not in indices:raise DBTFault('guest PC outside admitted table')
+            if regions is not None:
+                committed=regions.try_dispatch(state,steps,hits,max_steps,deadline)
+                if committed is not None:
+                    steps,hits=committed
+                    continue
             i=indices[state.pc];b=blocks[i];cost=1+len(b.effects)
             if cost>max_steps-steps:raise DBTFault('DBT step budget exceeded')
             if i not in cache:
@@ -500,4 +516,7 @@ def execute(p:s.Program,*,max_steps:int=MAX_STEPS,output_limit:int=MAX_OUTPUT,ti
         finally:
             try:
                 if shared is not None:shared.close()
-            finally:state.close()
+            finally:
+                try:
+                    if regions is not None:regions.close()
+                finally:state.close()

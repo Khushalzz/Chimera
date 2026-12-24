@@ -22,6 +22,15 @@ class SharedEngineBenchTests(unittest.TestCase):
         self.assertEqual(bench.FIXTURES,
                          ("x86-loop", "x86-bitcount", "x86-call", "virtumera"))
         self.assertEqual(bench.PAIRS, 10)
+        self.assertEqual(bench.EXTENDED_FIXTURES,
+                         ("x86-vector-fill", "x86-linux-runtime", "mini-vm"))
+        self.assertEqual(bench.owned.DEFAULT,
+                         ("x86-loop", "x86-bitcount", "x86-call", "arm-loop",
+                          "arm-memory", "virtumera", "x86-reject"))
+        for name, options in (("x86-vector-fill", {"allow_vectors": True}),
+                              ("x86-linux-runtime", {"allow_linux_runtime": True}),
+                              ("mini-vm", {})):
+            self.assertEqual(bench.owned.dbt_options(bench.owned.FIXTURES[name]), options)
         with self.assertRaises(ValueError):
             bench.benchmark_fixture("unowned")
 
@@ -41,6 +50,18 @@ class SharedEngineBenchTests(unittest.TestCase):
         self.assertEqual(report["legacy_over_shared_median_ratio"], 2)
         self.assertTrue(report["verified"])
         self.assertEqual(report["pairs"][1]["order"], ["shared", "legacy"])
+
+    def test_options_are_explicit_and_applied_to_both_modes(self):
+        calls = []
+        def execute(_program, **kwargs):
+            calls.append(kwargs)
+            return self.result()
+        with patch.object(bench.owned.dbt, "execute", side_effect=execute):
+            report = bench.measure_pairs(None, self.result(), pair_count=1,
+                                         dbt_options={"allow_vectors": True})
+        self.assertTrue(report["verified"])
+        self.assertEqual([c["allow_vectors"] for c in calls], [True, True])
+        self.assertEqual([c["shared_engine"] for c in calls], [False, True])
 
     def test_invalid_parity_never_claims_speedup(self):
         for changed in (dict(stdout=b"wrong"), dict(steps=12),
