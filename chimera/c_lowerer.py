@@ -86,6 +86,7 @@ static void chimera_diag(const char *text) {
 """
 def emit_c(p:ir.Program,*,freestanding=False)->str:
     ir.validate(p)
+    if ir.has_vector_ir(p):raise ir.InvalidIR('v128 whole-guest IR is reference-only; C lowering unsupported')
     if any(type(b.terminator) is ir.Syscall and b.terminator.service=='read' for b in p.blocks):
         raise ir.InvalidIR('virtual stdin read unsupported by AOT C lowerer')
     if freestanding and p.stack is not None and p.stack.initial:
