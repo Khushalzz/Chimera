@@ -15,6 +15,7 @@ from pathlib import Path
 import profile_owned as owned
 
 FIXTURES = ("x86-loop", "x86-bitcount", "x86-call", "virtumera")
+EXTENDED_FIXTURES = ("x86-vector-fill", "x86-linux-runtime", "mini-vm")
 PAIRS = 10
 MODES = ("legacy", "shared")
 
@@ -35,8 +36,9 @@ def observed(result):
     return (result.status, result.stdout, result.stderr)
 
 
-def measure_pairs(program, reference, pair_count=PAIRS):
+def measure_pairs(program, reference, pair_count=PAIRS, *, dbt_options=None):
     expected = observed(reference)
+    options = {} if dbt_options is None else dbt_options
     rows = []
     baseline = None
     first_failure = None
@@ -50,7 +52,7 @@ def measure_pairs(program, reference, pair_count=PAIRS):
             start = time.perf_counter_ns()
             result = owned.dbt.execute(program, timeout=owned.RUN_TIMEOUT,
                                        output_limit=owned.OUTPUT_LIMIT,
-                                       shared_engine=(mode == "shared"))
+                                       shared_engine=(mode == "shared"), **options)
             duration = time.perf_counter_ns() - start
             actual_counters = counters(result)
             if baseline is None:
@@ -88,7 +90,7 @@ def measure_pairs(program, reference, pair_count=PAIRS):
 
 
 def benchmark_fixture(name):
-    if name not in FIXTURES:
+    if name not in FIXTURES + EXTENDED_FIXTURES:
         raise ValueError("only the fixed benchmark fixtures are supported")
     spec = owned.FIXTURES[name]
     record = {"fixture": name, "verdict": "error"}
@@ -99,8 +101,10 @@ def benchmark_fixture(name):
             image = owned.load_supported_elf(path)
             if image.machine != 62:
                 raise ValueError("expected x86-64 owned fixture")
-            program = owned.lift_image(image)
-            owned.dbt.admit(program)
+            program = owned.lift_owned(spec, image)
+            options = owned.dbt_options(spec)
+            record["admission_options"] = options
+            owned.dbt.admit(program, **options)
             reference = owned.ir_eval(program, max_steps=owned.dbt.MAX_STEPS,
                                       output_limit=owned.OUTPUT_LIMIT)
             if reference.fault:
@@ -108,7 +112,7 @@ def benchmark_fixture(name):
             expected = observed(reference)
             record["reference"] = owned.result_record(*expected)
             record["reference_steps"] = reference.steps
-            result = measure_pairs(program, reference)
+            result = measure_pairs(program, reference, dbt_options=options)
             record.update(result)
             if not result["verified"]:
                 record["verdict"] = "mismatch"
@@ -137,6 +141,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--trust-owned-fixtures", action="store_true",
                         help="explicitly trust these fixed repository-owned fixtures")
+    parser.add_argument("--extended", action="store_true",
+                        help="run the separate vector/runtime/MiniVM group instead of the default four")
     args = parser.parse_args(argv)
     if not args.trust_owned_fixtures:
         parser.error("explicit --trust-owned-fixtures required")
@@ -149,7 +155,8 @@ def main(argv=None):
         "timing_note": "DBT execute wall-clock nanoseconds: state setup/validation, "
                        "lazy compile, dispatch, teardown; excludes build, lift, "
                        "reference/native execution and comparison. Not execution-only.",
-        "results": [benchmark_fixture(name) for name in FIXTURES],
+        "fixture_group": "extended" if args.extended else "default",
+        "results": [benchmark_fixture(name) for name in (EXTENDED_FIXTURES if args.extended else FIXTURES)],
     }
     print(json.dumps(report, indent=2, sort_keys=True))
     return 0 if all(r["verdict"] == "verified" for r in report["results"]) else 1
