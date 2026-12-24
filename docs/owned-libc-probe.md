@@ -21,14 +21,16 @@ original with two fixed literal arguments. Expected native results are:
 If installed, QEMU user-mode x86-64 runs the same freshly built fixture twice,
 once for exact output/status comparison and once with `-strace`. The latter
 reports QEMU's syscall observations, including unknown syscall numbers, in
-order. It is **not** a native kernel trace. Guest stderr and QEMU trace stderr
+order, including each matching raw trace line and PID. It is **not** a native kernel trace and does not establish CHIMERA's static reachability. Guest stderr and QEMU trace stderr
 share the same stream during tracing; the separate plain run checks stderr.
 No ptrace or privilege escalation is used. QEMU is only an optional oracle
 here, never a fallback for CHIMERA.
 
 Finally the script tries CHIMERA's explicit Linux entry-stack admission,
-both with and without the opt-in vector path. Each profile records only the
-first actual unsupported/rejected reason or `admitted_not_executed`. A
+both with and without the opt-in vector path. If supported by the installed
+CHIMERA version, it also tries the explicit vector + Linux-runtime profile
+(`allow_vector=True, allow_linux_runtime=True`). Each profile records only
+the first actual unsupported/rejected reason or `admitted_not_executed`. A
 successful lift is not a successful translation or libc compatibility test.
 The script never executes a CHIMERA guest, and never probes arbitrary
 binaries. A completed report with a rejected lift is a useful hurdle ledger,
