@@ -1,0 +1,148 @@
+"""Explicit Linux ELF execution backends; planning never executes a guest."""
+from __future__ import annotations
+import argparse
+import json
+import math
+import os
+from pathlib import Path, PurePosixPath
+import platform
+import shutil
+import stat
+import struct
+import subprocess
+import sys
+import tempfile
+from .elf import load_elf
+from .lift import emit_c
+from .__main__ import compiler_for, translate
+
+ARCH = {62:'x86_64', 183:'aarch64', 243:'riscv64'}
+QEMU = {a:'qemu-'+a for a in ARCH.values()}
+EHDR = struct.Struct('<16sHHIQQQIHHHHHH')
+PHDR = struct.Struct('<IIQQQQQQ')
+
+def host_architecture():
+    raw=platform.machine().lower()
+    return {'amd64':'x86_64','arm64':'aarch64'}.get(raw,raw)
+
+def elf_metadata(path: Path) -> dict:
+    """Bounded structural precheck, not proof that a binary is safe or runnable."""
+    fd=os.open(path,os.O_RDONLY|getattr(os,'O_NONBLOCK',0))
+    with os.fdopen(fd,'rb') as f:
+        info=os.fstat(f.fileno())
+        if not stat.S_ISREG(info.st_mode): raise ValueError('input must be a regular file')
+        h=f.read(EHDR.size)
+        if len(h)!=EHDR.size: raise ValueError('truncated ELF header')
+        ident,typ,machine,version,entry,phoff,_,_,ehsize,phentsize,phnum,_,_,_=EHDR.unpack(h)
+        if ident[:7]!=b'\x7fELF\x02\x01\x01' or ident[7] not in (0,3) or version!=1:
+            raise ValueError('requires little-endian ELF64 SysV/Linux ABI version 1')
+        if typ not in (2,3) or machine not in ARCH: raise ValueError('unsupported ELF type or machine')
+        if ehsize!=EHDR.size or phoff<ehsize or phentsize!=PHDR.size or not 1<=phnum<=256 or phoff+phnum*phentsize>info.st_size:
+            raise ValueError('invalid program header table')
+        f.seek(phoff); table=f.read(phnum*phentsize)
+        if len(table)!=phnum*phentsize: raise ValueError('truncated program header table')
+        interpreter=None; executable_entry=False
+        for i in range(phnum):
+            kind,flags,off,va,_,filesz,memsz,_=PHDR.unpack_from(table,i*phentsize)
+            if kind not in (1,3): continue
+            if off>info.st_size or filesz>info.st_size-off: raise ValueError('segment outside file')
+            if kind==1:
+                if filesz>memsz or va+memsz>1<<64: raise ValueError('invalid PT_LOAD bounds')
+                executable_entry |= bool(flags&1) and va<=entry<va+filesz
+            else:
+                if interpreter is not None or not 2<=filesz<=4096: raise ValueError('invalid PT_INTERP')
+                f.seek(off); raw=f.read(filesz)
+                if len(raw)!=filesz or raw[-1:]!=b'\0' or b'\0' in raw[:-1]: raise ValueError('invalid interpreter path')
+                path_text=os.fsdecode(raw[:-1]); guest=PurePosixPath(path_text)
+                if not guest.is_absolute() or '..' in guest.parts or guest==PurePosixPath('/'):
+                    raise ValueError('unsupported interpreter path')
+                interpreter=path_text
+        if not executable_entry: raise ValueError('entry outside file-backed executable PT_LOAD')
+    return {'guest_arch':ARCH[machine],'elf_type':'ET_EXEC' if typ==2 else 'ET_DYN','entry':hex(entry),'interpreter':interpreter}
+
+def make_plan(path: Path, backend: str, *, sysroot: Path|None=None, guest_args: tuple[str,...]=()) -> dict:
+    host=host_architecture()
+    report={'input':str(path),'backend':backend,'host_arch':host,'guest_arch':None,
+            'interpreter':None,'admitted':False,'reason':None,'command':None,'compiler':None,
+            'sysroot':None,'executes_guest':False}
+    try:
+        if backend not in ('native','aot','qemu'): raise ValueError('choose explicit backend native, aot, or qemu')
+        if platform.system()!='Linux' or host not in ARCH.values(): raise ValueError('requires Linux on x86_64, aarch64 or riscv64')
+        src=Path(path).resolve(strict=True)
+        if not src.is_file(): raise ValueError('input must be a regular file')
+        report['input']=str(src); report.update(elf_metadata(src)); guest=report['guest_arch']
+        if backend!='qemu' and sysroot is not None: raise ValueError('--sysroot is only for qemu')
+        if backend=='native':
+            if guest!=host: raise ValueError(f'native backend requires matching ISA ({guest} vs {host})')
+            if not os.access(src,os.X_OK): raise ValueError('input is not executable')
+            report['command']=[str(src),*guest_args]
+            reason='native ISA/header checks passed; loader and dependencies not verified'
+        elif backend=='qemu':
+            exe=shutil.which(QEMU[guest]) or shutil.which(QEMU[guest]+'-static')
+            if not exe: raise ValueError(f'{QEMU[guest]} not installed; install QEMU user-mode manually')
+            if not os.access(src,os.X_OK): raise ValueError('input is not executable')
+            command=[str(Path(exe).resolve())]; root=None
+            if sysroot is not None:
+                root=Path(sysroot).resolve(strict=True)
+                if not root.is_dir(): raise ValueError('sysroot must be a directory')
+                report['sysroot']=str(root); command+=['-L',str(root)]
+            if report['interpreter']:
+                if root is None: raise ValueError('dynamic guest requires explicit --sysroot with guest loader/libraries')
+                interp=(root/report['interpreter'].lstrip('/')).resolve(strict=True)
+                if not interp.is_relative_to(root) or not interp.is_file(): raise ValueError('guest interpreter outside sysroot or missing')
+                if elf_metadata(interp)['guest_arch']!=guest: raise ValueError('guest interpreter architecture mismatch')
+            report['command']=[*command,str(src),*guest_args]
+            reason='installed QEMU-user selected; dependencies and compatibility not verified'
+        else:
+            if guest_args: raise ValueError('AOT bootstrap does not implement guest argv')
+            if guest!='x86_64': raise ValueError('AOT bootstrap input must be x86_64')
+            generated=emit_c(load_elf(src))
+            report['generated_c_bytes']=len(generated.encode()); report['compiler']=compiler_for(host)
+            report['target']=host; report['command']=['<temporary-native-elf>']
+            reason='AOT subset admitted and compiler located; compilation and runtime unverified'
+        report.update(admitted=True,reason=reason)
+    except (OSError,ValueError,RuntimeError) as exc:
+        report.update(admitted=False,reason=str(exc),command=None)
+    return report
+
+def _child_status(cmd:list[str],timeout:float,*,qemu=False)->int:
+    env=os.environ.copy()
+    if qemu: env={k:v for k,v in env.items() if not k.startswith('QEMU_')}
+    try: result=subprocess.run(cmd,check=False,timeout=timeout,env=env)
+    except subprocess.TimeoutExpired:
+        print('chimera: selected process timed out; no retry or fallback',file=sys.stderr); return 124
+    return result.returncode if result.returncode>=0 else 128-result.returncode
+
+def execute(path:Path,backend:str,*,trust_input=False,sysroot=None,guest_args=(),timeout=30.0)->int:
+    if not trust_input: raise ValueError('run requires --trust-input; execution is not sandboxed')
+    if not math.isfinite(timeout) or timeout<=0: raise ValueError('timeout must be positive and finite')
+    plan=make_plan(path,backend,sysroot=sysroot,guest_args=guest_args)
+    if not plan['admitted']: raise ValueError(plan['reason'])
+    if backend=='aot':
+        with tempfile.TemporaryDirectory(prefix='chimera-run-') as td:
+            binary=Path(td)/'translated.elf'
+            translate(Path(plan['input']),binary,plan['target'])
+            return _child_status([str(binary)],timeout)
+    return _child_status(plan['command'],timeout,qemu=(backend=='qemu'))
+
+def main(argv=None)->int:
+    argv=list(sys.argv[1:] if argv is None else argv); guest_args=()
+    if '--' in argv:
+        cut=argv.index('--'); guest_args=tuple(argv[cut+1:]); argv=argv[:cut]
+    parser=argparse.ArgumentParser(description='Plan or explicitly execute a trusted ELF via one backend')
+    sub=parser.add_subparsers(dest='action',required=True)
+    for action in ('plan','run'):
+        p=sub.add_parser(action);p.add_argument('input',type=Path)
+        p.add_argument('--backend',required=True,choices=('native','aot','qemu'));p.add_argument('--sysroot',type=Path)
+        if action=='run':
+            p.add_argument('--trust-input',action='store_true',help='I trust this program and dependencies; not sandboxed')
+            p.add_argument('--timeout',type=float,default=30.0)
+    args=parser.parse_args(argv)
+    if args.action=='plan':
+        report=make_plan(args.input,args.backend,sysroot=args.sysroot,guest_args=guest_args)
+        print(json.dumps(report,indent=2));return 0 if report['admitted'] else 1
+    try: return execute(args.input,args.backend,trust_input=args.trust_input,sysroot=args.sysroot,guest_args=guest_args,timeout=args.timeout)
+    except (OSError,ValueError,RuntimeError,subprocess.TimeoutExpired) as exc:
+        print(f'chimera: {exc}',file=sys.stderr);return 1
+
+if __name__=='__main__': raise SystemExit(main())

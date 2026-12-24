@@ -93,6 +93,13 @@ def translate(source: Path, output: Path, target: str) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    argv=list(sys.argv[1:] if argv is None else argv)
+    if argv and argv[0]=='probe':
+        from .metadata import main as metadata_main
+        return metadata_main(argv[1:])
+    if argv and argv[0] in ('plan','run'):
+        from .runner import main as runner_main
+        return runner_main(argv)
     parser = argparse.ArgumentParser(description="AOT translate a supported x86-64 ELF to a native ELF")
     parser.add_argument("input", type=Path)
     parser.add_argument("--target", required=True, choices=MACHINES)

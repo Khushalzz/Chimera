@@ -40,6 +40,20 @@ python -m unittest discover -s tests -v
 
 Use new output paths; CHIMERA explicitly refuses to overwrite existing output or input files. Only use benign binaries you own or have authorization to translate. The limited runtime rejects unsupported operations rather than pretending to be a complete Linux guest environment.
 
+## Explicit compatibility execution (Linux)
+ 
+For benign binaries you own, CHIMERA can inspect format metadata and select an installed execution backend without compiling or running the guest during planning.
+
+```sh
+python -m chimera probe /path/to/application
+python -m chimera plan /path/to/application --backend native -- arg1 arg2
+python -m chimera run /path/to/application --backend native --trust-input -- arg1 arg2
+python -m chimera plan /path/to/foreign.elf --backend qemu --sysroot /path/to/guest-root
+python -m chimera run /path/to/foreign.elf --backend qemu --trust-input --sysroot /path/to/guest-root -- arg1
+```
+
+The native backend requires compatible CPU/OS; QEMU-user is an **external** installed compatibility runner, not CHIMERA AOT or a sandbox. Explicit AOT runs are available with `--backend aot` for the currently admitted subset and do not support guest arguments. No post-launch fallback, implicit downloads, or automatic installs. Plan admission is advisory, not proof of execution or safety. ELF, PE, Mach-O and APK metadata probes are read-only, with no archive extraction; **PE/Mach-O/APK execution is not yet implemented.**
+
 ## Research roadmap
 
 Arancini ([ASPLOS 2026](https://github.com/binary-translation/arancini-exploration)) already combines static and dynamic cross-ISA translation. [ElevatorII](https://arxiv.org/abs/2611.19577) demonstrates fully static x86-64 to AArch64 recompilation with a substantial code-size tradeoff. [QEMU TCG](https://www.qemu.org/docs/master/devel/tcg.html), [Remill](https://github.com/lifting-bits/remill), FEX and Box64 are additional foundations and comparators. Cross-ISA translation itself is not a new invention.
