@@ -1,4 +1,6 @@
 """Owned game: native x86-64 source build, binary-only AOT to AArch64."""
+import inspect
+import os
 import platform
 import shutil
 import subprocess
@@ -19,7 +21,7 @@ FLAGS = [
 ]
 
 
-def expected_replay():
+def expected_game(moves):
     # Independent Python board engine, not the output of the compiled C.
     board = [list(row) for row in (
         "########", "#..*...#", "#.##...#",
@@ -36,7 +38,7 @@ def expected_replay():
                 + "\n".join("".join(row) for row in rows) + "\n\n")
 
     snapshots.append(render(0))
-    for turn, move in enumerate("RRDRDDRD", 1):
+    for turn, move in enumerate(moves, 1):
         dr, dc = {"R": (0, 1), "L": (0, -1),
                   "D": (1, 0), "U": (-1, 0)}[move]
         nr, nc = r + dr, c + dc
@@ -46,9 +48,28 @@ def expected_replay():
                 score += 1
                 board[r][c] = "."
         snapshots.append(render(turn))
-    assert (r, c, score) == (4, 5, 3)
-    assert snapshots[2].splitlines()[1:] == snapshots[3].splitlines()[1:]
-    return ("".join(snapshots) + "Solved: all stars collected.\n").encode("ascii")
+    if moves == "RRDRDDRD":
+        assert snapshots[2].splitlines()[1:] == snapshots[3].splitlines()[1:]
+    won = (r, c, score) == (4, 5, 3)
+    final = "Solved: all stars collected.\n" if won else "Puzzle unfinished.\n"
+    return ("".join(snapshots) + final).encode("ascii"), 0 if won else 1
+
+
+def expected_replay():
+    output, status = expected_game("RRDRDDRD")
+    assert status == 0
+    return output
+
+
+USAGE = b"Usage: supply one move string of 0-8 uppercase R/L/U/D characters.\n"
+
+
+def expected_args(args):
+    if len(args) == 0:
+        return expected_game("RRDRDDRD")
+    if len(args) != 1 or len(args[0]) > 8 or any(c not in "RLUD" for c in args[0]):
+        return USAGE, 2
+    return expected_game(args[0])
 
 
 def run(cmd):
@@ -67,12 +88,12 @@ class VirtuMeraTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.work = Path(self.temp.name)
 
-    def build(self):
+    def build(self, entry_file="entry.S"):
         entry = self.work / "entry.o"
         game = self.work / "game.o"
         source = self.work / "virtumera-x86"
         for cmd in (
-            ["as", "--64", "-o", entry, GAME / "entry.S"],
+            ["as", "--64", "-o", entry, GAME / entry_file],
             ["gcc", "-c", "-O1", *FLAGS, GAME / "virtumera.c", "-o", game],
             ["ld", "-m", "elf_x86_64", "-s", "-static", "--build-id=none",
              "-o", source, entry, game],
@@ -107,6 +128,42 @@ class VirtuMeraTests(unittest.TestCase):
         translated = run([qemu, dest])
         self.assertEqual((translated.stdout, translated.stderr, translated.returncode),
                          (expected.stdout, expected.stderr, expected.returncode))
+
+    def test_native_user_moves(self):
+        src = self.build("entry_argv.S")
+        for args in ((), ("RRRDDRD",), ("RRDRDDRD",), ("RDL",),
+                     ("",), ("RRX",), ("RRDRDDRDD",), ("RR", "DD")):
+            with self.subTest(args=args):
+                output, status = expected_args(args)
+                p = run([src, *args])
+                self.assertEqual((p.stdout, p.stderr, p.returncode),
+                                 (output, b"", status))
+
+    def test_aot_user_moves(self):
+        qemu = shutil.which("qemu-aarch64")
+        if not qemu:
+            self.skipTest("qemu-aarch64 foreign execution oracle required")
+        try:
+            compiler_for("aarch64")
+        except RuntimeError:
+            self.skipTest("AArch64 cross compiler required")
+        if "guest_argv" not in inspect.signature(translate).parameters:
+            self.skipTest("guest_argv process-entry integration required")
+        src = self.build("entry_argv.S")
+        # Each AOT artifact embeds the bounded argv snapshot for its own run.
+        cases = [(), ("RRRDDRD",), ("RDL",), ("",), ("RRX",), ("RRDRDDRDD",), ("RR", "DD")]
+        for i, args in enumerate(cases):
+            with self.subTest(args=args):
+                output, status = expected_args(args)
+                expected = run([src, *args])
+                self.assertEqual((expected.stdout, expected.stderr, expected.returncode),
+                                 (output, b"", status))
+                dest = self.work / f"virtumera-user-{i}-arm"
+                translate(src, dest, "aarch64", guest_argv=(os.fsencode(src), *(a.encode("ascii") for a in args)))
+                verify_target(dest, "aarch64")
+                translated = run([qemu, dest])
+                self.assertEqual((translated.stdout, translated.stderr, translated.returncode),
+                                 (expected.stdout, expected.stderr, expected.returncode))
 
 
 if __name__ == "__main__":
