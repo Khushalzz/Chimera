@@ -1,0 +1,27 @@
+{
+  "source_elf_sha256": "5572bfa077e67c2439966d6cef347552048f1c5c055db62be2bca5660cac93ac",
+  "translated": [
+    {
+      "target": "x86_64",
+      "bytes": 759944,
+      "sha256": "c017e19b3aaaa21e4a66d3e70cae399d950fdf9da00972db5866558efdc10710",
+      "output_bytes": 749,
+      "status": 0
+    },
+    {
+      "target": "aarch64",
+      "bytes": 1461160,
+      "sha256": "02ff5a4481a7cd8c44e28861478a5a69e35881b772cae384a2377a99dee2f460",
+      "output_bytes": 749,
+      "status": 0
+    },
+    {
+      "target": "riscv64",
+      "bytes": 1707408,
+      "sha256": "4bdd6fabe2608d5bc7db6834b550d32812a52479a6bbe0b3c35eb5d3ec05dcdb",
+      "output_bytes": 749,
+      "status": 0
+    }
+  ],
+  "oracle": "native x86, QEMU user-mode for AArch64 and RV64 only"
+}

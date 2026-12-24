@@ -60,7 +60,18 @@ def elf_metadata(path: Path) -> dict:
         if not executable_entry: raise ValueError('entry outside file-backed executable PT_LOAD')
     return {'guest_arch':ARCH[machine],'elf_type':'ET_EXEC' if typ==2 else 'ET_DYN','entry':hex(entry),'interpreter':interpreter}
 
-def make_plan(path: Path, backend: str, *, sysroot: Path|None=None, guest_args: tuple[str,...]=()) -> dict:
+def _guest_argv(src,args):
+    return (os.fsencode(src), *(os.fsencode(a) for a in args))
+
+def _guest_program(src,args,entry):
+    image=load_supported_elf(src)
+    if entry:
+        from .linux_guest_abi import lift_x86_process
+        return lift_x86_process(image,_guest_argv(src,args))
+    from .lift import lift_image
+    return lift_image(image)
+
+def make_plan(path: Path, backend: str, *, sysroot: Path|None=None, guest_args: tuple[str,...]=(), guest_entry: bool=False) -> dict:
     host=host_architecture()
     report={'input':str(path),'backend':backend,'host_arch':host,'guest_arch':None,
             'interpreter':None,'admitted':False,'reason':None,'command':None,'compiler':None,
@@ -71,6 +82,7 @@ def make_plan(path: Path, backend: str, *, sysroot: Path|None=None, guest_args: 
         src=Path(path).resolve(strict=True)
         if not src.is_file(): raise ValueError('input must be a regular file')
         report['input']=str(src); report.update(elf_metadata(src)); guest=report['guest_arch']
+        if guest_entry and (backend not in ('aot','dbt') or guest!='x86_64' or report['elf_type']!='ET_EXEC' or report['interpreter'] is not None): raise ValueError('--guest-entry requires AOT/DBT static x86-64 ET_EXEC')
         if backend!='qemu' and sysroot is not None: raise ValueError('--sysroot is only for qemu')
         if backend=='native':
             if guest!=host: raise ValueError(f'native backend requires matching ISA ({guest} vs {host})')
@@ -94,23 +106,25 @@ def make_plan(path: Path, backend: str, *, sysroot: Path|None=None, guest_args: 
             report['command']=[*command,str(src),*guest_args]
             reason='installed QEMU-user selected; dependencies and compatibility not verified'
         elif backend=='dbt':
-            if guest_args:raise ValueError('DBT bootstrap does not implement guest argv')
+            if guest_args and not guest_entry:raise ValueError('DBT bootstrap does not implement guest argv')
             if guest not in ('x86_64','aarch64'):raise ValueError('DBT bootstrap guest unsupported')
-            from .lift import lift_image
             from .dbt import admit,backend_status
-            p=lift_image(load_supported_elf(src));admit(p)
+            p=_guest_program(src,guest_args,guest_entry);admit(p)
             available,detail=backend_status()
             if not available:raise RuntimeError(detail)
             report['blocks']=len(p.blocks);report['jit_host']=detail;report['command']=['<in-process-dbt>']
             reason='typed direct-control scalar subset admitted; optional LLVM runtime available; guest not executed'
         else:
-            if guest_args: raise ValueError('AOT bootstrap does not implement guest argv')
+            if guest_args and not guest_entry: raise ValueError('AOT bootstrap does not implement guest argv')
             if guest not in ('x86_64','aarch64'): raise ValueError('AOT bootstrap input must be x86_64 or aarch64')
-            generated=emit_c(load_supported_elf(src))
+            if guest_entry:
+                from .c_lowerer import emit_c as emit_ir_c
+                generated=emit_ir_c(_guest_program(src,guest_args,True))
+            else: generated=emit_c(load_supported_elf(src))
             report['generated_c_bytes']=len(generated.encode()); report['compiler']=compiler_for(host)
             report['target']=host; report['command']=['<temporary-native-elf>']
             reason='AOT subset admitted and compiler located; compilation and runtime unverified'
-        report.update(admitted=True,reason=reason)
+        report.update(admitted=True,reason=reason,guest_entry=guest_entry)
     except (OSError,ValueError,RuntimeError) as exc:
         report.update(admitted=False,reason=str(exc),command=None)
     return report
@@ -123,22 +137,22 @@ def _child_status(cmd:list[str],timeout:float,*,qemu=False)->int:
         print('chimera: selected process timed out; no retry or fallback',file=sys.stderr); return 124
     return result.returncode if result.returncode>=0 else 128-result.returncode
 
-def execute(path:Path,backend:str,*,trust_input=False,sysroot=None,guest_args=(),timeout=30.0)->int:
+def execute(path:Path,backend:str,*,trust_input=False,sysroot=None,guest_args=(),timeout=30.0,guest_entry=False)->int:
     if not trust_input: raise ValueError('run requires --trust-input; execution is not sandboxed')
     if not math.isfinite(timeout) or timeout<=0: raise ValueError('timeout must be positive and finite')
-    plan=make_plan(path,backend,sysroot=sysroot,guest_args=guest_args)
+    plan=make_plan(path,backend,sysroot=sysroot,guest_args=guest_args,guest_entry=guest_entry)
     if not plan['admitted']: raise ValueError(plan['reason'])
     if backend=='dbt':
-        from .lift import lift_image
         from .dbt import execute as run_dbt
-        result=run_dbt(lift_image(load_supported_elf(Path(plan['input']))),timeout=timeout)
+        result=run_dbt(_guest_program(Path(plan['input']),guest_args,guest_entry),timeout=timeout)
         sys.stdout.buffer.write(result.stdout);sys.stdout.buffer.flush()
         sys.stderr.buffer.write(result.stderr);sys.stderr.buffer.flush()
         return result.status
     if backend=='aot':
         with tempfile.TemporaryDirectory(prefix='chimera-run-') as td:
             binary=Path(td)/'translated.elf'
-            translate(Path(plan['input']),binary,plan['target'])
+            if guest_entry: translate(Path(plan['input']),binary,plan['target'],guest_argv=_guest_argv(Path(plan['input']),guest_args))
+            else: translate(Path(plan['input']),binary,plan['target'])
             return _child_status([str(binary)],timeout)
     return _child_status(plan['command'],timeout,qemu=(backend=='qemu'))
 
@@ -150,15 +164,15 @@ def main(argv=None)->int:
     sub=parser.add_subparsers(dest='action',required=True)
     for action in ('plan','run'):
         p=sub.add_parser(action);p.add_argument('input',type=Path)
-        p.add_argument('--backend',required=True,choices=('native','aot','qemu','dbt'));p.add_argument('--sysroot',type=Path)
+        p.add_argument('--backend',required=True,choices=('native','aot','qemu','dbt'));p.add_argument('--sysroot',type=Path);p.add_argument('--guest-entry',action='store_true',help='Opt in to bounded static x86-64 process entry with explicit arguments')
         if action=='run':
             p.add_argument('--trust-input',action='store_true',help='I trust this program and dependencies; not sandboxed')
             p.add_argument('--timeout',type=float,default=30.0)
     args=parser.parse_args(argv)
     if args.action=='plan':
-        report=make_plan(args.input,args.backend,sysroot=args.sysroot,guest_args=guest_args)
+        report=make_plan(args.input,args.backend,sysroot=args.sysroot,guest_args=guest_args,guest_entry=args.guest_entry)
         print(json.dumps(report,indent=2));return 0 if report['admitted'] else 1
-    try: return execute(args.input,args.backend,trust_input=args.trust_input,sysroot=args.sysroot,guest_args=guest_args,timeout=args.timeout)
+    try: return execute(args.input,args.backend,trust_input=args.trust_input,sysroot=args.sysroot,guest_args=guest_args,timeout=args.timeout,guest_entry=args.guest_entry)
     except (OSError,ValueError,RuntimeError,subprocess.TimeoutExpired) as exc:
         print(f'chimera: {exc}',file=sys.stderr);return 1
 

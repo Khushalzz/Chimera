@@ -120,6 +120,21 @@ fail:
             oversized=replace(program,stack=replace(program.stack,initial=b'x'*(program.stack.size+1)))
             with self.assertRaises(ir.InvalidIR):ir.validate(oversized)
             with self.assertRaises(ir.InvalidIR):emit_c(program,freestanding=True)
+            import sys,json
+            hostcli=[sys.executable,'-m','chimera']
+            for backend in ('aot','dbt'):
+                for argument in ('hello','world'):
+                    cmd=hostcli+['run',str(p/'entry'),'--backend',backend,'--trust-input','--guest-entry','--',argument]
+                    actual=run(cmd); expected=run([str(p/'entry'),argument])
+                    self.assertEqual((actual.returncode,actual.stdout,actual.stderr),(expected.returncode,expected.stdout,expected.stderr))
+                plan=run(hostcli+['plan',str(p/'entry'),'--backend',backend,'--guest-entry','--','hello'])
+                self.assertTrue(json.loads(plan.stdout)['guest_entry'])
+                reject=subprocess.run(hostcli+['plan',str(p/'entry'),'--backend',backend,'--','hello'],capture_output=True,timeout=30)
+                self.assertEqual(reject.returncode,1);self.assertIn('does not implement guest argv',json.loads(reject.stdout)['reason'])
+                no_trust=subprocess.run(hostcli+['run',str(p/'entry'),'--backend',backend,'--guest-entry','--','hello'],capture_output=True,timeout=30)
+                self.assertEqual(no_trust.returncode,1)
+            reject=subprocess.run(hostcli+['plan',str(p/'entry'),'--backend','native','--guest-entry'],capture_output=True,timeout=30)
+            self.assertEqual(reject.returncode,1)
 
 if __name__=='__main__':
     unittest.main()

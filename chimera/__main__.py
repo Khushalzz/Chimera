@@ -64,14 +64,20 @@ def verify_target(path: Path, target: str) -> None:
             raise ValueError("Target entry point is outside executable segments")
 
 
-def translate(source: Path, output: Path, target: str, *, opt_verify: bool = False, freestanding: bool = False, dynamic_calls: bool = False) -> None:
+def translate(source: Path, output: Path, target: str, *, opt_verify: bool = False, freestanding: bool = False, dynamic_calls: bool = False, guest_argv: tuple[bytes,...] | None = None) -> None:
     if source.resolve() == output.resolve() or (output.exists() and source.samefile(output)):
         raise ValueError("Input and output must be different files")
     if output.exists():
         raise ValueError("Output exists; choose a new output path")
     image = load_supported_elf(source)
     if freestanding and target!="aarch64": raise ValueError("freestanding output bridge requires AArch64 target")
-    c_source = emit_c(image,opt_verify=opt_verify,freestanding=freestanding,dynamic_calls=dynamic_calls)
+    if guest_argv is None:
+        c_source = emit_c(image,opt_verify=opt_verify,freestanding=freestanding,dynamic_calls=dynamic_calls)
+    else:
+        if opt_verify or freestanding or dynamic_calls: raise ValueError("guest entry cannot be combined with those translation options yet")
+        from .linux_guest_abi import lift_x86_process
+        from .c_lowerer import emit_c as emit_ir_c
+        c_source=emit_ir_c(lift_x86_process(image,guest_argv))
     compiler = compiler_for(target)
     if not output.parent.is_dir():
         raise ValueError(f"Output directory does not exist: {output.parent}")
