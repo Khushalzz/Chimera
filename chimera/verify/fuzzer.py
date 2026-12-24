@@ -1,5 +1,6 @@
 """Deterministic differential tests for admitted straight-line IR, not proof."""
 from random import Random
+from time import monotonic
 from dataclasses import dataclass
 from ..ir.schema import *
 from ..ir.reference import alu_flags
@@ -59,12 +60,13 @@ def _cases(widths,count,seed):
             rs.append((n,v&m,k))
         fs=tuple((n,rng.choice((False,True)) if i<256 else rng.choice((False,True,None))) for n in FLAGS)
         yield tuple(rs),fs
-def fuzz_equivalent(registers,before,after,*,live_regs=None,live_flags=None,cases=10000,seed=0):
+def fuzz_equivalent(registers,before,after,*,live_regs=None,live_flags=None,cases=10000,seed=0,deadline=None):
     try:
         widths,rs,fs=check_contract(registers,before,after,live_regs,live_flags)
         if type(cases) is not int or cases<1:raise InvalidIR('invalid case count')
     except (InvalidIR,ValueError,TypeError,AttributeError) as exc:return VerificationResult(UNSUPPORTED,str(exc))
     for n,(r,f) in enumerate(_cases(widths,cases,seed),1):
+        if deadline is not None and monotonic()>=deadline:return VerificationResult(UNSUPPORTED,'concrete check time budget exceeded')
         a=evaluate_block(registers,before,r,f);b=evaluate_block(registers,after,r,f)
         if observable(a,rs,fs)!=observable(b,rs,fs):return VerificationResult(COUNTEREXAMPLE,f'concrete case {n}/{cases}, seed={seed}',r,f)
     return VerificationResult(TESTED_NO_COUNTEREXAMPLE,f'{cases} concrete cases, seed={seed}; not a proof')

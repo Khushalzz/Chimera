@@ -7,9 +7,10 @@ timeout and per-block tracing parity are explicitly outside this prototype.
 """
 from collections import Counter
 from dataclasses import dataclass,replace
+from time import monotonic
 from . import schema as ir
 from .regions import PureRegion,extract_regions,flatten,propose_region
-from ..verify.smt import PROVEN_EQUIVALENT
+from ..verify.smt import PROVEN_EQUIVALENT,UNSUPPORTED
 from ..verify.fuzzer import evaluate_block
 
 @dataclass(frozen=True)
@@ -85,23 +86,34 @@ def derive_no_fault_guard(registers,region):
     return NoFaultGuard(tuple((n,v) for n,v in required.items() if v),
                         tuple(n for n in ir.FLAGS if n in required_flags),impossible)
 
-def prepare_region(program,head,*,timeout_ms=5000):
-    """Derive candidate from the exact original CFG, not a caller's proof flag.
+@dataclass(frozen=True)
+class Preparation:
+    plan:RegionPlan|None
+    status:str
+    reason:str
 
-    Return None if the requested head is not an eligible canonical region,
-    no local improvement exists, proof is not available, or a read is
-    unconditionally undefined. Never installs or executes the candidate.
+def prepare_region(program,head,*,timeout_ms=5000,deadline=None,details=False):
+    """Derive and independently prove exact CFG region. No install/execute.
+
+    With details=True report why no plan was prepared. Default preserves
+    the original plan-or-None API.
     """
+    def finish(plan,status,reason):
+        return Preparation(plan,status,reason) if details else plan
+    if deadline is not None and monotonic()>=deadline:return finish(None,UNSUPPORTED,'selection time budget exceeded')
     region=next((r for r in extract_regions(program) if r.flattened.key==head),None)
-    if region is None:return None
+    if region is None:return finish(None,UNSUPPORTED,'not an eligible region head')
     guard=derive_no_fault_guard(program.registers,region)
-    if guard.impossible:return None
-    proposal=propose_region(program.registers,region,timeout_ms=timeout_ms)
-    if not proposal.extraction.passed or proposal.verification.status!=PROVEN_EQUIVALENT or proposal.candidate is None:return None
+    if guard.impossible:return finish(None,UNSUPPORTED,'unconditionally undefined flag read')
+    proposal=propose_region(program.registers,region,timeout_ms=timeout_ms,deadline=deadline)
+    if not proposal.extraction.passed or proposal.verification.status!=PROVEN_EQUIVALENT or proposal.candidate is None:
+        return finish(None,proposal.verification.status,proposal.verification.reason)
+    if deadline is not None and monotonic()>=deadline:return finish(None,UNSUPPORTED,'selection time budget exceeded')
     candidate=proposal.candidate;last=region.original[-1].terminator.target
     if candidate.key!=head or type(candidate.terminator) is not ir.Goto or candidate.terminator.target!=last:raise ir.InvalidIR('candidate changed region control')
-    return RegionPlan(program.registers,head,tuple(b.key for b in region.original),
-                      tuple(1+len(b.effects) for b in region.original),last,guard,candidate)
+    plan=RegionPlan(program.registers,head,tuple(b.key for b in region.original),
+                    tuple(1+len(b.effects) for b in region.original),last,guard,candidate)
+    return finish(plan,PROVEN_EQUIVALENT,'verified region')
 
 def _state_valid(registers,values,flags):
     if type(values) is not tuple or len(values)!=len(registers) or type(flags) is not tuple or len(flags)!=len(ir.FLAGS):return False

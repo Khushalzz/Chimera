@@ -1,6 +1,7 @@
 """Lower validated typed guest IR to portable C; no instruction decoding."""
 from .ir import schema as ir
 from .elf import PF_R,PF_W
+from .memory import MAX_MEMORY,VIRTUAL_ARENA_LO,VIRTUAL_ARENA_SIZE,PAGE_SIZE
 def u64(value):return f'UINT64_C(0x{value & ((1<<64)-1):016x})'
 def label(key):return f'L_{key.pc:x}'+''.join(f'_r{r:x}' for r in key.context)
 def memory_lines(p,freestanding=False):
@@ -56,6 +57,104 @@ def memory_lines(p,freestanding=False):
         lines=[('  return chimera_write(fd,p,count);' if 'ssize_t n=write(' in line else line) for line in lines]
     return lines
 
+def runtime_memory_lines(p):
+    """Opt-in virtual Linux backing; resolution is separate from stack effects."""
+    total=sum(s.memsz for s in p.segments)+(p.stack.size if p.stack else 0)
+    if total>MAX_MEMORY:raise ir.InvalidIR('guest memory limit exceeded')
+    # Keep source generation bounded; large zero-filled guest mappings use BSS.
+    if sum(len(s.data) for s in p.segments)>4*1024*1024:raise ir.InvalidIR('guest image payload exceeds 4 MiB emitter limit')
+    lo=p.stack.base if p.stack else 0;hi=p.stack.top if p.stack else 0
+    lines=[]
+    for i,s in enumerate(p.segments):
+        if not s.flags&(PF_R|PF_W):continue
+        lines.append(f'static unsigned char guest_seg_{i}[{s.memsz}] = {{')
+        for j in range(0,len(s.data),24):lines.append('  '+','.join(f'0x{b:02x}' for b in s.data[j:j+24])+',')
+        if not s.data:lines.append('  0,')
+        lines.append('};')
+    lines.extend([f'#define STACK_LO {u64(lo)}',f'#define STACK_HI {u64(hi)}',
+                  f'#define ARENA_LO {u64(VIRTUAL_ARENA_LO)}',f'#define ARENA_SIZE {u64(VIRTUAL_ARENA_SIZE)}',
+                  f'#define PAGE_BYTES {u64(PAGE_SIZE)}',f'#define MAX_MAPPED {u64(MAX_MEMORY)}',
+                  '#define USER_LIMIT UINT64_C(0x800000000000)',
+                  f'static unsigned char stack_bytes[{p.stack.size if p.stack else 1}],stack_defined[{p.stack.size if p.stack else 1}];',
+                  f'static unsigned char virtual_arena[{VIRTUAL_ARENA_SIZE}];',
+                  f'static uint64_t arena_ends[{VIRTUAL_ARENA_SIZE//PAGE_SIZE}],arena_used=0, mapped_total={u64(total)};',
+                  'static unsigned arena_count=0;',
+                  'static uint64_t guest_fs=0,guest_tid_address=0,guest_output_count=0;',
+                  'enum guest_fault { G_OK, G_RANGE, G_PERMISSION, G_UNMAPPED };',
+                  'static unsigned char *guest_resolve(uint64_t addr,uint64_t count,unsigned permission,enum guest_fault *fault) {',
+                  '  *fault=G_RANGE; if (!count || count-1>UINT64_MAX-addr) return NULL;',
+                  '  *fault=G_OK;',
+                  '  if (addr>=STACK_LO && addr<STACK_HI && count<=STACK_HI-addr) return stack_bytes+(size_t)(addr-STACK_LO);'])
+    # The schema guarantees non-overlapping static ranges and reserved arena.
+    for i,s in enumerate(p.segments):
+        base,length=u64(s.vaddr),u64(s.memsz)
+        lines.append(f'  if (addr>={base} && addr-{base}<{length} && count<={length}-(addr-{base})) {{')
+        if s.flags&(PF_R|PF_W):
+            lines.append(f'    if (!({s.flags}u&permission)) {{ *fault=G_PERMISSION;return NULL; }}')
+            lines.append(f'    return guest_seg_{i}+(size_t)(addr-{base});')
+        else:lines.append('    *fault=G_PERMISSION;return NULL;')
+        lines.append('  }')
+    lines.extend([
+      '  if (addr>=ARENA_LO && addr-ARENA_LO<arena_used) {',
+      '    uint64_t off=addr-ARENA_LO;',
+      '    for(unsigned i=0;i<arena_count;i++) if(off<arena_ends[i]){',
+      '      if(count<=arena_ends[i]-off) return virtual_arena+(size_t)off;',
+      '      break;',
+      '    }',
+      '  }',
+      '  *fault=G_UNMAPPED;return NULL;',
+      '}',
+      'static unsigned char *guest_ptr(uint64_t addr,uint64_t count,unsigned permission,uint64_t pc) {',
+      '  enum guest_fault fault;unsigned char *p=guest_resolve(addr,count,permission,&fault);',
+      '  if (!p) {',
+      '    if(fault==G_RANGE) fprintf(stderr,"CHIMERA: guest memory fault at PC 0x%llx: invalid range %llu+%llu\\n",(unsigned long long)pc,(unsigned long long)addr,(unsigned long long)count);',
+      '    else if(fault==G_PERMISSION) fprintf(stderr,"CHIMERA: guest memory fault at PC 0x%llx: permission denied at 0x%llx\\n",(unsigned long long)pc,(unsigned long long)addr);',
+      '    else fprintf(stderr,"CHIMERA: guest memory fault at PC 0x%llx: unmapped or cross-region access 0x%llx+%llu\\n",(unsigned long long)pc,(unsigned long long)addr,(unsigned long long)count);',
+      '    _exit(125);',
+      '  }',
+      '  if(addr>=STACK_LO && addr<STACK_HI && count<=STACK_HI-addr) {',
+      '    size_t off=(size_t)(addr-STACK_LO);',
+      '    if(permission==4u) for(size_t i=0;i<(size_t)count;i++) if(!stack_defined[off+i]) { fputs("CHIMERA: undefined synthetic stack read\\n",stderr);_exit(125); }',
+      '    if(permission==2u) for(size_t i=0;i<(size_t)count;i++) stack_defined[off+i]=1;',
+      '  } return p;',
+      '}',
+      'static uint64_t guest_load(uint64_t addr,unsigned width,uint64_t pc){unsigned char *p=guest_ptr(addr,width,4u,pc);uint64_t v=0;for(unsigned i=0;i<width;i++)v|=(uint64_t)p[i]<<(8*i);return v;}',
+      'static void guest_store(uint64_t addr,unsigned width,uint64_t value,uint64_t pc){unsigned char *p=guest_ptr(addr,width,2u,pc);for(unsigned i=0;i<width;i++)p[i]=(unsigned char)(value>>(8*i));}',
+      'static void guest_stack_fault(void){fputs("CHIMERA: synthetic stack bounds fault\\n",stderr);_exit(125);}',
+      'static void guest_push64(uint64_t *rsp,uint64_t v,uint64_t pc){if(STACK_HI-STACK_LO<8 || *rsp<STACK_LO+8 || *rsp>STACK_HI)guest_stack_fault();uint64_t next=*rsp-8;guest_store(next,8,v,pc);*rsp=next;}',
+      'static uint64_t guest_peek64(uint64_t rsp,uint64_t pc){if(STACK_HI-STACK_LO<8 || rsp<STACK_LO || rsp>STACK_HI-8)guest_stack_fault();return guest_load(rsp,8,pc);}',
+      'static uint64_t guest_pop64(uint64_t *rsp,uint64_t pc){uint64_t v=guest_peek64(*rsp,pc);*rsp+=8;return v;}',
+      'static uint64_t guest_write(uint64_t fd,uint64_t addr,uint64_t count,uint64_t pc){',
+      '  if(fd!=1 && fd!=2){fputs("CHIMERA: only stdout/stderr supported by write shim\\n",stderr);_exit(125);}',
+      '  if(count>UINT64_C(4194304)-guest_output_count){fputs("CHIMERA: reference output budget exceeded\\n",stderr);_exit(125);}',
+      '  if(!count)return 0;',
+      '  unsigned char *p=guest_ptr(addr,count,4u,pc);uint64_t done=0;',
+      '  while(done<count){ssize_t n=write((int)fd,p+(size_t)done,(size_t)(count-done));if(n<0&&errno==EINTR)continue;if(n<=0){fputs("CHIMERA: host output failed\\n",stderr);_exit(125);}done+=(uint64_t)n;}',
+      '  guest_output_count+=count;return count;',
+      '}',
+      'static int valid_user(uint64_t addr,unsigned width,unsigned perm){enum guest_fault fault;return addr<USER_LIMIT && width<=USER_LIMIT-addr && guest_resolve(addr,width,perm,&fault)!=NULL;}',
+      'static uint64_t guest_arch_prctl(uint64_t command,uint64_t arg,uint64_t pc){',
+      '  if(command==UINT64_C(0x1002)){if(arg>=USER_LIMIT)return (uint64_t)-22;if(arg&&!valid_user(arg,1,4u))return (uint64_t)-14;guest_fs=arg;return 0;}',
+      '  if(command==UINT64_C(0x1003)){if(!valid_user(arg,8,2u))return (uint64_t)-14;guest_store(arg,8,guest_fs,pc);return 0;}',
+      '  return (uint64_t)-22;',
+      '}',
+      'static uint64_t guest_set_tid_address(uint64_t addr){if(addr>=USER_LIMIT || (addr&&!valid_user(addr,4,2u)))return (uint64_t)-14;guest_tid_address=addr;return 1;}',
+      'static uint64_t guest_mmap_anon(uint64_t addr,uint64_t length,uint64_t prot,uint64_t flags,uint64_t fd,uint64_t offset){',
+      '  if(addr||!length||length>ARENA_SIZE||prot!=3||flags!=UINT64_C(0x22)||fd!=UINT64_MAX||offset)return (uint64_t)-22;',
+      '  uint64_t size=(length+PAGE_BYTES-1)&~(PAGE_BYTES-1);',
+      '  if(size>ARENA_SIZE-arena_used || size>MAX_MAPPED-mapped_total)return (uint64_t)-12;',
+      '  uint64_t result=ARENA_LO+arena_used;arena_used+=size;mapped_total+=size;',
+      '  arena_ends[arena_count++]=arena_used;return result;',
+      '}',
+      'static uint64_t guest_fs_load(uint64_t disp,unsigned width,uint64_t pc){',
+      '  uint64_t addr=0;int valid=guest_fs!=0;',
+      '  if(disp&(UINT64_C(1)<<63)){uint64_t mag=UINT64_C(0)-disp;if(mag>guest_fs)valid=0;else addr=guest_fs-mag;}',
+      '  else {if(disp>UINT64_MAX-guest_fs)valid=0;else addr=guest_fs+disp;}',
+      '  if(!valid || !valid_user(addr,width,4u)){fputs("CHIMERA: invalid virtual FS read\\n",stderr);_exit(125);}',
+      '  return guest_load(addr,width,pc);',
+      '}'])
+    return lines
+
 def vector_lines(p,uses_vector_memory):
     """Portable by-value 16-byte vector helpers for explicit v128 IR only."""
     lines=['#include <limits.h>','#if CHAR_BIT != 8','#error "v128 needs 8-bit bytes"','#endif',
@@ -65,6 +164,11 @@ def vector_lines(p,uses_vector_memory):
            'static ir_v128 ir_vshuflw(ir_v128 a,unsigned imm) { ir_v128 r=a; for(unsigned i=0;i<4;i++){unsigned j=(imm>>(2*i))&3;for(unsigned k=0;k<2;k++)r.b[2*i+k]=a.b[2*j+k];} return r; }',
            'static ir_v128 ir_vshufd(ir_v128 a,unsigned imm) { ir_v128 r; for(unsigned i=0;i<4;i++){unsigned j=(imm>>(2*i))&3;for(unsigned k=0;k<4;k++)r.b[4*i+k]=a.b[4*j+k];} return r; }']
     if not uses_vector_memory:return lines
+    if p.linux_runtime:
+        return lines+[
+          'static unsigned char *ir_vptr(uint64_t addr,unsigned permission,unsigned alignment,uint64_t pc){if(addr%alignment){fprintf(stderr,"CHIMERA: guest vector alignment fault at PC 0x%llx\\n",(unsigned long long)pc);_exit(125);}return guest_ptr(addr,16,permission,pc);}',
+          'static ir_v128 ir_vload(uint64_t addr,unsigned alignment,uint64_t pc){unsigned char *p=ir_vptr(addr,4u,alignment,pc);ir_v128 r;for(unsigned i=0;i<16;i++)r.b[i]=p[i];return r;}',
+          'static void ir_vstore(uint64_t addr,ir_v128 value,unsigned alignment,uint64_t pc){unsigned char *p=ir_vptr(addr,2u,alignment,pc);for(unsigned i=0;i<16;i++)p[i]=value.b[i];}']
     # Vector diagnostics mirror the reference memory faults. Guest addresses
     # are offsets into known C arrays, never converted to host pointers.
     lines += [
@@ -125,7 +229,7 @@ static void chimera_diag(const char *text) {
 """
 def emit_c(p:ir.Program,*,freestanding=False)->str:
     ir.validate(p)
-    if p.linux_runtime:raise ir.InvalidIR('virtual Linux runtime unsupported by AOT C lowerer')
+    if p.linux_runtime and freestanding:raise ir.InvalidIR('virtual Linux runtime unsupported by freestanding AOT C lowerer')
     vector_mode=ir.has_vector_ir(p)
     if vector_mode and freestanding:raise ir.InvalidIR('v128 freestanding C lowering unsupported')
     if any(type(b.terminator) is ir.Syscall and b.terminator.service=='read' for b in p.blocks):
@@ -135,9 +239,9 @@ def emit_c(p:ir.Program,*,freestanding=False)->str:
     lines=['/* CHIMERA typed guest IR AOT output */','#include <stdint.h>','#include <stddef.h>','#include <unistd.h>','#include <errno.h>','#include <stdio.h>']
     uses_memory=any(any(type(op) in (ir.Load,ir.Store,ir.Push64,ir.Pop64) for op in b.effects) or type(b.terminator) in (ir.Call,ir.Ret,ir.Syscall,ir.DynamicCall,ir.DynamicRet) for b in p.blocks)
     uses_vector_memory=vector_mode and any(type(op) in (ir.VLoad,ir.VStore) for b in p.blocks for op in b.effects)
-    uses_memory=uses_memory or uses_vector_memory
+    uses_memory=uses_memory or uses_vector_memory or p.linux_runtime
     if freestanding:lines=_FREESTANDING_HEADER.splitlines()
-    if uses_memory:lines+=memory_lines(p,freestanding)
+    if uses_memory:lines+=runtime_memory_lines(p) if p.linux_runtime else memory_lines(p,freestanding)
     if vector_mode:lines+=vector_lines(p,uses_vector_memory)
     lines+=['static void ir_undefined(void){fputs("CHIMERA: undefined architectural state\\n",stderr);_exit(125);}',
             'static uint64_t ir_ashr(uint64_t x,uint64_t c,unsigned w){ c&=(w-1); uint64_t m=w==64?UINT64_MAX:(UINT64_C(1)<<w)-1; x&=m; if (!c) return x; uint64_t r=x>>c; if(x&(UINT64_C(1)<<(w-1))) r|=(m<<(w-c))&m; return r; }',
@@ -147,6 +251,7 @@ def emit_c(p:ir.Program,*,freestanding=False)->str:
     lines.append('__attribute__((noreturn)) void _start(void) {' if freestanding else 'int main(void) {')
     dynamic=any(type(b.terminator) in (ir.DynamicCall,ir.DynamicRet) for b in p.blocks)
     if dynamic:lines.append('  uint64_t shadow_pc[128], shadow_sp[128], depth=0, budget=0;')
+    if p.linux_runtime:lines.append('  uint64_t runtime_steps=0;')
     for name,w in widths.items():
         value,known=initial.get(name,(0,0))
         lines.append(f'  uint64_t r_{name}={u64(value)}, d_{name}={u64(known)};')
@@ -173,20 +278,22 @@ def emit_c(p:ir.Program,*,freestanding=False)->str:
         if policy in ('replace','zero_extend'):return [f'r_{name}=({value}) & {u64(ir.mask(w))}; d_{name}={u64(full)};']
         return [f'r_{name}=(r_{name}&~{u64(field)})|((({value})&{u64(ir.mask(w))})<<{lsb}); d_{name}|={u64(field)};']
     def check_reg(name,field):
-        if vector_mode:return f'if ((d_{name}&{u64(field)})!={u64(field)}) {{ fputs("CHIMERA: undefined guest register {name}\\n",stderr);_exit(125); }}'
+        if vector_mode or p.linux_runtime:return f'if ((d_{name}&{u64(field)})!={u64(field)}) {{ fputs("CHIMERA: undefined guest register {name}\\n",stderr);_exit(125); }}'
         return f'if ((d_{name}&{u64(field)})!={u64(field)}) ir_undefined();'
     def vatom(v):return f'vv_{v.id}'
     def vdefine(v,expr):return f'const ir_v128 {vatom(v)} = {expr};'
     for b in sorted(p.blocks,key=lambda b:b.key):
         lines.append(f'{label(b.key)}: {{');body=[];pc=u64(b.key.pc)
-        if dynamic:body.append('if (++budget>UINT64_C(1000000)) { fputs("CHIMERA: dynamic block budget exceeded\\n",stderr);_exit(125); }')
+        if p.linux_runtime:body.append('if (++runtime_steps>UINT64_C(1000000)) { fputs("CHIMERA: reference execution budget exceeded\\n",stderr);_exit(125); }')
+        elif dynamic:body.append('if (++budget>UINT64_C(1000000)) { fputs("CHIMERA: dynamic block budget exceeded\\n",stderr);_exit(125); }')
         for op in b.effects:
+            if p.linux_runtime:body.append('if (++runtime_steps>UINT64_C(1000000)) { fputs("CHIMERA: reference execution budget exceeded\\n",stderr);_exit(125); }')
             if type(op) is ir.ReadReg:
                 field=ir.mask(op.out.ty)<<op.lsb;body.append(check_reg(op.reg,field))
                 body.append(define(op.out,f'(r_{op.reg}>>{op.lsb}) & {u64(ir.mask(op.out.ty))}'))
             elif type(op) is ir.WriteReg:body.extend(write_reg(op.reg,atom(op.src),op.src.ty,op.policy,op.lsb))
             elif type(op) is ir.ReadFlag:
-                if vector_mode:body.append(f'if (!df_{op.name}) {{ fputs("CHIMERA: undefined architecture flag {op.name}\\n",stderr);_exit(125); }}')
+                if vector_mode or p.linux_runtime:body.append(f'if (!df_{op.name}) {{ fputs("CHIMERA: undefined architecture flag {op.name}\\n",stderr);_exit(125); }}')
                 else:body.append(f'if (!df_{op.name}) ir_undefined();')
                 body.append(define(op.out,f'f_{op.name}'))
             elif type(op) is ir.WriteFlag:
@@ -212,6 +319,7 @@ def emit_c(p:ir.Program,*,freestanding=False)->str:
             elif type(op) is ir.BoolNot:body.append(define(op.out,f'!{atom(op.src)}'))
             elif type(op) is ir.Select:body.append(define(op.out,f'{atom(op.cond)} ? {atom(op.yes)} : {atom(op.no)}'))
             elif type(op) is ir.Load:body.append(define(op.out,f'guest_load({atom(op.addr)},{op.out.ty//8},{pc})'))
+            elif type(op) is ir.FSLoad:body.append(define(op.out,f'guest_fs_load({u64(op.disp)},{op.out.ty//8},{pc})'))
             elif type(op) is ir.Store:body.append(f'guest_store({atom(op.addr)},{op.src.ty//8},{atom(op.src)},{pc});')
             elif type(op) is ir.Push64:
                 body.append(check_reg(op.stack_reg,ir.mask(64)));body.append(f'guest_push64(&r_{op.stack_reg},{atom(op.src)},{pc});')
@@ -247,17 +355,25 @@ def emit_c(p:ir.Program,*,freestanding=False)->str:
             body.append('if (depth>=128) { fputs("CHIMERA: dynamic call depth limit\\n",stderr);_exit(125); }')
             body.append(f'guest_push64(&r_{t.stack_reg},{u64(t.continuation.pc)},{pc}); shadow_pc[depth]={u64(t.continuation.pc)}; shadow_sp[depth]=r_{t.stack_reg}; ++depth; goto {label(t.target)};')
         elif type(t) is ir.DynamicRet:
+            if p.linux_runtime:body.append('if (!depth) { fputs("CHIMERA: dynamic return without call\\n",stderr);_exit(125); }')
             body.append(check_reg(t.stack_reg,ir.mask(64)))
             body.append(f'if (!depth || r_{t.stack_reg}!=shadow_sp[depth-1] || guest_peek64(r_{t.stack_reg},{pc})!=shadow_pc[depth-1]) {{ fputs("CHIMERA: dynamic return continuation mismatch\\n",stderr);_exit(125); }}')
             body.append('switch(shadow_pc[depth-1]) {')
             for dest in t.allowed:body.append(f'case {u64(dest.pc)}: --depth; r_{t.stack_reg}+=UINT64_C(8); goto {label(dest)};')
             body.append('default: fputs("CHIMERA: dynamic return site unsupported\\n",stderr);_exit(125); }')
         elif type(t) is ir.Syscall:
-            args=','.join(map(atom,t.args));body+=write_reg(t.result_reg,f'guest_write({args})',64)
+            args=','.join(map(atom,t.args))
+            if t.service=='write':expr=f'guest_write({args},{pc})' if p.linux_runtime else f'guest_write({args})'
+            elif p.linux_runtime and t.service=='arch_prctl':expr=f'guest_arch_prctl({args},{pc})'
+            elif p.linux_runtime and t.service=='set_tid_address':expr=f'guest_set_tid_address({args})'
+            elif p.linux_runtime and t.service=='mmap_anon':expr=f'guest_mmap_anon({args})'
+            else:raise ir.InvalidIR('unsupported AOT syscall service')
+            body+=write_reg(t.result_reg,expr,64)
             for name,c in t.set_regs:body+=write_reg(name,atom(c),c.ty)
             for name in t.undef_regs:body.append(f'd_{name}=0;')
             for name in t.undef_flags:body.append(f'df_{name}=0;')
             body.append(f'goto {label(t.next)};')
+        elif type(t) is ir.GuestTrap:body.append('fputs("CHIMERA: guest HLT trap\\n",stderr); _exit(125);')
         elif type(t) is ir.Exit:body.append(f'_exit((int)({atom(t.status)} & 255));')
         else:raise ir.InvalidIR('unknown terminator')
         lines.extend('  '+s for s in body);lines.append('}')

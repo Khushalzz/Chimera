@@ -2,7 +2,7 @@
 from collections import deque
 from dataclasses import dataclass
 from capstone import Cs, CS_ARCH_X86, CS_MODE_64
-from capstone.x86_const import X86_OP_REG, X86_OP_IMM, X86_OP_MEM, X86_REG_RIP
+from capstone.x86_const import X86_OP_REG, X86_OP_IMM, X86_OP_MEM, X86_REG_RIP, X86_REG_FS
 from .elf import load_elf, PF_R, PF_W
 from .memory import STACK_TOP, STACK_SIZE
 from .ir import schema as ir
@@ -21,7 +21,7 @@ R16=('ax','bx','cx','dx','si','di','bp','sp',*(f'r{i}w' for i in range(8,16)))
 R8=('al','bl','cl','dl','sil','dil','bpl','spl',*(f'r{i}b' for i in range(8,16)))
 REGMAP={**{r:(r,64,0) for r in REGS},**{a:(r,32,0) for a,r in zip(R32,REGS)},**{a:(r,16,0) for a,r in zip(R16,REGS)},**{a:(r,8,0) for a,r in zip(R8,REGS)},**{a:(r,8,8) for a,r in zip(('ah','bh','ch','dh'),REGS[:4])}}
 XMM=tuple(f'xmm{i}' for i in range(16))
-VECTOR_FORMS={'movd':(0x66,0x6e),'punpcklbw':(0x66,0x60),'pshuflw':(0xf2,0x70),'pshufd':(0x66,0x70),'movdqu':(0xf3,(0x6f,0x7f)),'movdqa':(0x66,(0x6f,0x7f))}
+VECTOR_FORMS={'movd':(0x66,0x6e),'punpcklbw':(0x66,0x60),'pshuflw':(0xf2,0x70),'pshufd':(0x66,0x70),'movdqu':(0xf3,(0x6f,0x7f)),'movdqa':(0x66,(0x6f,0x7f)),'movups':(None,(0x10,0x11)),'movaps':(None,(0x28,0x29))}
 LOGIC_FLAGS=frozenset(ir.FLAGS)-{'AF'}
 ALL_FLAGS=frozenset(ir.FLAGS)
 class Unsupported(ValueError):pass
@@ -65,22 +65,41 @@ def label(pc, returns=()):
 
 
 def vector_encoding(ins):
-    """Exact mandatory legacy prefix plus optional non-W REX, no VEX/EVEX."""
+    """Exact required legacy prefix (or none) and optional non-W REX."""
     form=VECTOR_FORMS.get(ins.mnemonic)
     if form is None:return False
     raw=bytes(ins.bytes)
-    if not raw or raw[0]!=form[0]:return False
-    i=1
+    if not raw:return False
+    i=0
+    if form[0] is not None:
+        if raw[0]!=form[0]:return False
+        i=1
     if i<len(raw) and 0x40<=raw[i]<=0x47:i+=1
     codes=form[1] if isinstance(form[1],tuple) else (form[1],)
     if len(raw)<i+3 or raw[i]!=0x0f or raw[i+1] not in codes:return False
     mod=raw[i+2]>>6
-    if ins.mnemonic in ('movdqu','movdqa'):
+    if ins.mnemonic in ('movdqu','movdqa','movups','movaps'):
         return mod!=3
     if mod!=3:return False
     return len(raw)==i+3+(ins.mnemonic in ('pshuflw','pshufd'))
 
-def decode(image, cap, pc,*,allow_vector=False):
+def fs_load_disp(ins):
+    """Exact FS absolute disp32 load; no host FS, base, index, or wrap."""
+    if ins.mnemonic!='mov' or len(ins.operands)!=2:return None
+    dst,src=ins.operands
+    if dst.type!=X86_OP_REG or src.type!=X86_OP_MEM or dst.size!=src.size or src.size not in (1,2,4,8):return None
+    m=src.mem
+    if m.segment!=X86_REG_FS or m.base or m.index or m.scale!=1:return None
+    raw=bytes(ins.bytes)
+    if not raw or raw[0]!=0x64:return None
+    i=1
+    if i<len(raw) and raw[i]==0x66:i+=1
+    # No index/base extends for the absolute SIB form. REX.R/W allowed.
+    if i<len(raw) and raw[i] in (0x40,0x44,0x48,0x4c):i+=1
+    if len(raw)!=i+7 or raw[i]!=(0x8a if src.size==1 else 0x8b) or raw[i+1]&0xc7!=0x04 or raw[i+2]!=0x25:return None
+    return int.from_bytes(raw[i+3:i+7],'little',signed=True)
+
+def decode(image, cap, pc,*,allow_vector=False,allow_linux_runtime=False):
     try:
         raw = image.read_exec(pc, 15)
         insn = next(cap.disasm(raw, pc, count=1), None)
@@ -88,6 +107,9 @@ def decode(image, cap, pc,*,allow_vector=False):
         raise Unsupported(f'0x{pc:x}: instruction outside executable bytes') from exc
     if insn is None or insn.address != pc:
         raise Unsupported(f'0x{pc:x}: cannot decode instruction')
+    if fs_load_disp(insn) is not None:
+        if allow_linux_runtime:return insn
+        raise Unsupported(f'0x{pc:x}: virtual FS load disabled')
     if insn.mnemonic in VECTOR_FORMS:
         if allow_vector and vector_encoding(insn):return insn
         raise Unsupported(f'0x{pc:x}: unsupported or disabled vector encoding')
@@ -141,7 +163,7 @@ class Builder:
         if w==v.ty:return v
         out=self.value(w);self.ops.append(ir.Cast(out,v,'trunc'));return out
 
-def lower(ins,facts,returns=(),*,allow_read=False,allow_vector=False):
+def lower(ins,facts,returns=(),*,allow_read=False,allow_vector=False,allow_linux_runtime=False):
     """Decode one admitted instruction into typed effects and a terminator."""
     b=Builder();ops,mn=ins.operands,ins.mnemonic;nxt=(ins.address+ins.size)&MASK
     key=ir.Key(ins.address,returns)
@@ -187,7 +209,7 @@ def lower(ins,facts,returns=(),*,allow_read=False,allow_vector=False):
         if op.type!=X86_OP_IMM:err('indirect control flow unsupported')
         return op.imm&MASK
     def block(term,edges,needs=False):
-        needs=needs or any(type(op) in (ir.Load,ir.Store,ir.Push64,ir.Pop64,ir.VLoad,ir.VStore) for op in b.ops)
+        needs=needs or any(type(op) in (ir.Load,ir.FSLoad,ir.Store,ir.Push64,ir.Pop64,ir.VLoad,ir.VStore) for op in b.ops)
         return ir.Block(key,tuple(b.ops),term),edges,needs
     def condition(suffix):
         aliases={'z':'e','nz':'ne','c':'b','nae':'b','nb':'ae','nc':'ae','na':'be','nbe':'a','nge':'l','nl':'ge','ng':'le','nle':'g','pe':'p','po':'np'}
@@ -210,6 +232,12 @@ def lower(ins,facts,returns=(),*,allow_read=False,allow_vector=False):
             return inv(v) if s in ('ge','g') else v
         err('unsupported condition code')
     def go(pc,f,needs=False):return block(ir.Goto(ir.Key(pc,returns)),[(pc,returns,f)],needs)
+    fsdisp=fs_load_disp(ins)
+    if fsdisp is not None:
+        if not allow_linux_runtime:err('virtual FS load disabled')
+        dst,w,lsb=reg(ops[0])
+        out=b.value(w);b.ops.append(ir.FSLoad(out,fsdisp));b.write(dst,out,lsb)
+        return go(nxt,facts.put(dst,w=w,lsb=lsb),True)
     if mn in VECTOR_FORMS:
         if not allow_vector or not vector_encoding(ins):err('unsupported or disabled vector encoding')
         def xmm(op):
@@ -235,7 +263,7 @@ def lower(ins,facts,returns=(),*,allow_read=False,allow_vector=False):
             imm=int(ins.bytes[-1]);v=b.vector()
             b.ops.append((ir.VShuffleLo16 if mn=='pshuflw' else ir.VShuffle32)(v,src,imm))
         else:
-            check(2);alignment=16 if mn=='movdqa' else 1
+            check(2);alignment=16 if mn in ('movdqa','movaps') else 1
             if ops[0].type==X86_OP_MEM:
                 if ops[0].size!=16:err('vector move requires 16-byte memory operand')
                 v=vr(ops[1]);b.ops.append(ir.VStore(addr(ops[0]),v,alignment))
@@ -244,6 +272,10 @@ def lower(ins,facts,returns=(),*,allow_read=False,allow_vector=False):
             if ops[1].type!=X86_OP_MEM or ops[1].size!=16:err('vector move requires 16-byte memory operand')
             v=b.vector();b.ops.append(ir.VLoad(v,addr(ops[1]),alignment))
         b.vwrite(dst,v);return go(nxt,facts.with_vector(dst))
+    if mn=='hlt':
+        check(0)
+        if not allow_linux_runtime or bytes(ins.bytes)!=b'\xf4':err('unsupported or disabled guest HLT trap')
+        return block(ir.GuestTrap(),[])
     if mn=='push':
         check(1)
         if 'rsp' not in facts.defined:err('undefined guest RSP')
@@ -370,17 +402,24 @@ def lower(ins,facts,returns=(),*,allow_read=False,allow_vector=False):
         return block(ir.Branch(v,ir.Key(dest,returns),ir.Key(nxt,returns)),[(dest,returns,facts),(nxt,returns,facts)])
     if mn=='syscall':
         check(0)
-        if 'rax' not in facts.defined or facts.rax not in ((0,1,60) if allow_read else (1,60)):err('only statically resolved Linux x86-64 permitted syscalls supported' if allow_read else 'only statically resolved Linux x86-64 syscall write(1)/exit(60) supported')
+        services={1:('write',('rdi','rsi','rdx')),60:('exit',('rdi',))}
+        if allow_read:services[0]=('read',('rdi','rsi','rdx'))
+        if allow_linux_runtime:services.update({9:('mmap_anon',('rdi','rsi','rdx','r10','r8','r9')),158:('arch_prctl',('rdi','rsi')),218:('set_tid_address',('rdi',))})
+        if 'rax' not in facts.defined or facts.rax not in services:
+            err('only statically resolved Linux x86-64 permitted syscalls supported' if allow_read or allow_linux_runtime else 'only statically resolved Linux x86-64 syscall write(1)/exit(60) supported')
+        service,regs=services[facts.rax]
         if 'rdi' not in facts.defined:err('undefined syscall argument RDI')
         if facts.rax==60:return block(ir.Exit(b.read('rdi')),[])
-        if not {'rsi','rdx'}<=facts.defined:err('undefined syscall argument RSI/RDX' if allow_read else 'undefined syscall write argument RSI/RDX')
+        if not set(regs)<=facts.defined:
+            if service in ('read','write'):err('undefined syscall argument RSI/RDX' if allow_read else 'undefined syscall write argument RSI/RDX')
+            err(f'undefined syscall argument for {service}: '+','.join(r.upper() for r in regs if r not in facts.defined))
         after=facts.put('rax').put('rcx',nxt).forget('r11').with_flags(())
-        args=(b.read('rdi'),b.read('rsi'),b.read('rdx'))
-        return block(ir.Syscall('read' if facts.rax==0 else 'write',args,'rax',ir.Key(nxt,returns),(('rcx',b.const(nxt)),),('r11',),ir.FLAGS),[(nxt,returns,after)],True)
+        args=tuple(b.read(r) for r in regs)
+        return block(ir.Syscall(service,args,'rax',ir.Key(nxt,returns),(('rcx',b.const(nxt)),),('r11',),ir.FLAGS),[(nxt,returns,after)],True)
     err('instruction unsupported')
 
-def lift_x86_image(image,*,allow_read=False,linux_entry=False,allow_vector=False):
-    if linux_entry and image.machine!=62:raise Unsupported('Linux entry profile requires static x86-64 guest')
+def lift_x86_image(image,*,allow_read=False,linux_entry=False,allow_vector=False,allow_linux_runtime=False):
+    if (linux_entry or allow_linux_runtime) and image.machine!=62:raise Unsupported('Linux entry profile requires static x86-64 guest')
     initial=(('rsp',STACK_TOP,MASK),)+tuple((r,0,MASK) for r in LINUX_ENTRY_ZERO if linux_entry)
     cap=Cs(CS_ARCH_X86,CS_MODE_64);cap.detail=True
     if any(s.vaddr<STACK_TOP and STACK_LO<s.vaddr+s.memsz for s in image.segments):raise Unsupported('ELF overlaps synthetic stack')
@@ -390,12 +429,12 @@ def lift_x86_image(image,*,allow_read=False,linux_entry=False,allow_vector=False
         node=pending.popleft();queued.remove(node);pc,returns=node
         if pc not in insns:
             if len(insns)>=100000:raise Unsupported('instruction limit exceeded')
-            ins=decode(image,cap,pc,allow_vector=allow_vector)
+            ins=decode(image,cap,pc,allow_vector=allow_vector,allow_linux_runtime=allow_linux_runtime)
             for a in range(pc,pc+ins.size):
                 if a in owners and owners[a]!=pc:raise Unsupported(f'0x{pc:x}: overlapping instruction decode')
                 owners[a]=pc
             insns[pc]=ins
-        body,edges,needs=lower(insns[pc],facts_at[node],returns,allow_read=allow_read,allow_vector=allow_vector);bodies[node]=body;has_memory|=needs
+        body,edges,needs=lower(insns[pc],facts_at[node],returns,allow_read=allow_read,allow_vector=allow_vector,allow_linux_runtime=allow_linux_runtime);bodies[node]=body;has_memory|=needs
         for dest,context,f in edges:
             k=(dest,context);old=facts_at.get(k);new=f if old is None else old.join(f)
             if old is None and len(facts_at)>=MAX_CONTEXTS:raise Unsupported('static context limit exceeded')
@@ -405,7 +444,7 @@ def lift_x86_image(image,*,allow_read=False,linux_entry=False,allow_vector=False
     # Preserve prior emitter's 4 MiB active-memory limit exactly.
     if has_memory and sum(s.memsz for s in image.segments if s.flags&(PF_R|PF_W))+STACK_SIZE>4*1024*1024:raise Unsupported('guest image exceeds 4 MiB emitter limit')
     vectors=tuple(ir.VRegDecl(r) for r in XMM) if any(type(op) in ir.VECTOR_EFFECTS for body in bodies.values() for op in body.effects) else ()
-    program=ir.Program(tuple(ir.RegDecl(r) for r in REGS),initial,tuple((f,None) for f in ir.FLAGS),image.segments,ir.Stack(STACK_LO,STACK_SIZE) if has_memory else None,ir.Key(image.entry),tuple(bodies[k] for k in sorted(bodies)),vectors)
+    program=ir.Program(tuple(ir.RegDecl(r) for r in REGS),initial,tuple((f,None) for f in ir.FLAGS),image.segments,ir.Stack(STACK_LO,STACK_SIZE) if has_memory else None,ir.Key(image.entry),tuple(bodies[k] for k in sorted(bodies)),vectors,linux_runtime=allow_linux_runtime)
     ir.validate(program);return program
 
 def lift_x86_dynamic(image):
