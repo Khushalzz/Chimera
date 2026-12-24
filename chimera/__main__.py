@@ -64,13 +64,14 @@ def verify_target(path: Path, target: str) -> None:
             raise ValueError("Target entry point is outside executable segments")
 
 
-def translate(source: Path, output: Path, target: str, *, opt_verify: bool = False) -> None:
+def translate(source: Path, output: Path, target: str, *, opt_verify: bool = False, freestanding: bool = False, dynamic_calls: bool = False) -> None:
     if source.resolve() == output.resolve() or (output.exists() and source.samefile(output)):
         raise ValueError("Input and output must be different files")
     if output.exists():
         raise ValueError("Output exists; choose a new output path")
     image = load_supported_elf(source)
-    c_source = emit_c(image,opt_verify=opt_verify)
+    if freestanding and target!="aarch64": raise ValueError("freestanding output bridge requires AArch64 target")
+    c_source = emit_c(image,opt_verify=opt_verify,freestanding=freestanding,dynamic_calls=dynamic_calls)
     compiler = compiler_for(target)
     if not output.parent.is_dir():
         raise ValueError(f"Output directory does not exist: {output.parent}")
@@ -81,7 +82,9 @@ def translate(source: Path, output: Path, target: str, *, opt_verify: bool = Fal
         env = os.environ.copy()
         env.setdefault("ZIG_LOCAL_CACHE_DIR", str(work / "zig-local"))
         env.setdefault("ZIG_GLOBAL_CACHE_DIR", str(work / "zig-global"))
-        cmd = compiler + ["-std=c11", "-O2", "-static", str(cfile), "-o", str(elf)]
+        cmd = compiler + ["-std=c11", "-O2", "-static"]
+        if freestanding: cmd += ["-ffreestanding", "-fno-builtin", "-fno-pie", "-no-pie", "-nostdlib", "-fno-stack-protector", "-fno-asynchronous-unwind-tables", "-fno-unwind-tables", "-Wl,-e,_start", "-Wl,--build-id=none", "-s"]
+        cmd += [str(cfile), "-o", str(elf)]
         proc = subprocess.run(cmd, check=False, capture_output=True, text=True, env=env, timeout=180)
         if proc.returncode:
             raise RuntimeError(f"C compilation failed ({proc.returncode}):\n{proc.stderr.strip()}")
@@ -108,9 +111,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--target", required=True, choices=MACHINES)
     parser.add_argument("--output", "-o", required=True, type=Path)
     parser.add_argument("--opt-verify",action="store_true",help="Enable independently proven local rewrites only")
+    parser.add_argument("--freestanding",action="store_true",help="Opt-in AArch64 libc-free output bridge")
+    parser.add_argument("--dynamic-calls",action="store_true",help="Opt-in checked bounded runtime return-site dispatch")
     args = parser.parse_args(argv)
     try:
-        translate(args.input, args.output, args.target,opt_verify=args.opt_verify)
+        translate(args.input, args.output, args.target,opt_verify=args.opt_verify,freestanding=args.freestanding,dynamic_calls=args.dynamic_calls)
     except (OSError, ValueError, RuntimeError, Unsupported, subprocess.TimeoutExpired) as exc:
         print(f"chimera: {exc}", file=sys.stderr)
         return 1

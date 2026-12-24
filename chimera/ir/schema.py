@@ -120,6 +120,15 @@ class LinkRet:
     expected:int
     link_reg:str
 @dataclass(frozen=True,slots=True)
+class DynamicCall:
+    target:Key
+    continuation:Key
+    stack_reg:str
+@dataclass(frozen=True,slots=True)
+class DynamicRet:
+    allowed:tuple[Key,...]
+    stack_reg:str
+@dataclass(frozen=True,slots=True)
 class Syscall:
     service:Literal['write']
     args:tuple[Atom,...]
@@ -131,7 +140,7 @@ class Syscall:
 @dataclass(frozen=True,slots=True)
 class Exit:
     status:Atom
-Term=Goto|Branch|Call|Ret|LinkCall|LinkRet|Syscall|Exit
+Term=Goto|Branch|Call|Ret|LinkCall|LinkRet|DynamicCall|DynamicRet|Syscall|Exit
 @dataclass(frozen=True,slots=True)
 class Block:
     key:Key
@@ -186,6 +195,8 @@ def validate(p:Program)->None:
     for b in p.blocks:
         need(type(b) is Block and key_ok(b.key) and b.key not in keys,'invalid/duplicate block key');keys.add(b.key)
     need(key_ok(p.entry) and p.entry in keys and p.entry.context==(),'invalid entry')
+    dynamic=any(type(b.terminator) in (DynamicCall,DynamicRet) for b in p.blocks)
+    if dynamic:need(all(b.key.context==() and type(b.terminator) not in (Call,Ret,LinkCall,LinkRet) for b in p.blocks),"mixed dynamic and static call policies")
     for b in p.blocks:
         vals={}
         def atom(a,ty=None):
@@ -233,6 +244,11 @@ def validate(p:Program)->None:
         elif type(t) is Ret:stack_reg(t.stack_reg);need(bool(ctx) and t.expected==ctx[-1] and t.target.pc==t.expected,'invalid return continuation');edge(t.target,ctx[:-1])
         elif type(t) is LinkCall:need(regs.get(t.link_reg)==64 and uint(t.return_pc) and len(ctx)<MAX_CONTEXT,'invalid link call');edge(t.target,ctx+(t.return_pc,))
         elif type(t) is LinkRet:need(regs.get(t.link_reg)==64 and bool(ctx) and t.expected==ctx[-1] and t.target.pc==t.expected,'invalid link return');edge(t.target,ctx[:-1])
+        elif type(t) is DynamicCall:
+            stack_reg(t.stack_reg);edge(t.target,());edge(t.continuation,())
+        elif type(t) is DynamicRet:
+            stack_reg(t.stack_reg);need(type(t.allowed) is tuple and 1<=len(t.allowed)<=MAX_BLOCKS and len(set(t.allowed))==len(t.allowed),'invalid dynamic return sites')
+            for target in t.allowed:edge(target,())
         elif type(t) is Syscall:
             need(t.service=='write' and type(t.args) is tuple and len(t.args)==3 and regs.get(t.result_reg)==64,'unsupported syscall')
             for a in t.args:atom(a,64)

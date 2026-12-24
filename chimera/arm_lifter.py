@@ -101,6 +101,21 @@ def lower(word,pc,ctx,facts):
         if rd==31 and not sets and (rn!=31 or w!=64 or imm%16):fail('only 16-byte-aligned immediate SP updates supported')
         a,av=read(rn,w,'sp');v=b.binary(op,a,b.const(imm,w),w,sets)
         f=write(rd,v,calc(op,av,imm),'zero' if sets else 'sp');return go(f.flags(True) if sets else f)
+    # ADR/ADRP signed PC-relative byte/page offset.
+    if word&0x1f000000==0x10000000:
+        offset=sext((((word>>5)&0x7ffff)<<2)|((word>>29)&3),21)
+        v=(((pc&~0xfff)+(offset<<12)) if word&(1<<31) else pc+offset)&MASK
+        return go(write(rd,b.const(v,64),v))
+    if word&0x7f800000==0x12800000:
+        hw=(word>>21)&3
+        if w==32 and hw>1:fail('invalid MOVN shift')
+        v=(~(((word>>5)&0xffff)<<(16*hw)))&ir.mask(w)
+        return go(write(rd,b.const(v,w),v))
+    if word&0x7e000000==0x34000000:
+        dest=(pc+sext((word>>5)&0x7ffff,19)*4)&MASK
+        a,_=read(rd,w);z=b.value('bool');v=b.value(w);b.ops.append(ir.Alu(v,'sub',a,b.const(0,w),(('zero',z),)))
+        if word&(1<<24):z=b.invert(z)
+        return block(ir.Branch(z,ir.Key(dest,ctx),ir.Key(nxt,ctx)),[(dest,ctx,facts),(nxt,ctx,facts)])
     if word&0x1fe0fc00==0x0a000000:
         opc=(word>>29)&3
         if opc==3:fail('ANDS/flag-setting logical unsupported')

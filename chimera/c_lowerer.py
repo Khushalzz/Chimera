@@ -3,7 +3,7 @@ from .ir import schema as ir
 from .elf import PF_R,PF_W
 def u64(value):return f'UINT64_C(0x{value & ((1<<64)-1):016x})'
 def label(key):return f'L_{key.pc:x}'+''.join(f'_r{r:x}' for r in key.context)
-def memory_lines(p):
+def memory_lines(p,freestanding=False):
     STACK_LO=p.stack.base if p.stack else 0
     STACK_TOP=p.stack.top if p.stack else 0
     STACK_SIZE=p.stack.size if p.stack else 1
@@ -50,19 +50,54 @@ def memory_lines(p):
               '  unsigned char *p=guest_ptr(addr,count,4u,0);',
               '  ssize_t n=write((int)fd,p,(size_t)count);',
               '  return n<0 ? (uint64_t)(-(int64_t)errno) : (uint64_t)n;', '}']
+    if freestanding:
+        lines=[line.replace('static unsigned char *guest_ptr','static inline __attribute__((always_inline)) unsigned char *guest_ptr').replace('static uint64_t guest_write','static inline __attribute__((always_inline)) uint64_t guest_write') for line in lines]
+        lines=[line for line in lines if 'return n<0 ?' not in line]
+        lines=[('  return chimera_write(fd,p,count);' if 'ssize_t n=write(' in line else line) for line in lines]
     return lines
 
-def emit_c(p:ir.Program)->str:
+_FREESTANDING_HEADER = r"""
+#include <stdint.h>
+#include <stddef.h>
+#if !defined(__aarch64__)
+#error Freestanding bridge requires AArch64 output
+#endif
+static inline __attribute__((always_inline,noreturn)) void chimera_exit(uint64_t status) {
+  register uint64_t x0 __asm__("x0")=status;
+  register uint64_t x8 __asm__("x8")=93;
+  __asm__ volatile("svc #0" : : "r"(x0),"r"(x8) : "memory","cc");
+  __builtin_unreachable();
+}
+static inline __attribute__((always_inline)) uint64_t chimera_write(uint64_t fd, const void *ptr, uint64_t count) {
+  register uint64_t x0 __asm__("x0")=fd;
+  register uint64_t x1 __asm__("x1")=(uint64_t)(uintptr_t)ptr;
+  register uint64_t x2 __asm__("x2")=count;
+  register uint64_t x8 __asm__("x8")=64;
+  __asm__ volatile("svc #0" : "+r"(x0) : "r"(x1),"r"(x2),"r"(x8) : "memory","cc");
+  return x0;
+}
+static void chimera_diag(const char *text) {
+  size_t n=0; while (text[n]) n++;
+  (void)chimera_write(2,text,n);
+}
+#define _exit(status) chimera_exit((uint64_t)(status))
+#define fputs(text,stream) chimera_diag(text)
+#define fprintf(stream,format,...) chimera_diag(format)
+"""
+def emit_c(p:ir.Program,*,freestanding=False)->str:
     ir.validate(p)
     lines=['/* CHIMERA typed guest IR AOT output */','#include <stdint.h>','#include <stddef.h>','#include <unistd.h>','#include <errno.h>','#include <stdio.h>']
-    uses_memory=any(any(type(op) in (ir.Load,ir.Store,ir.Push64,ir.Pop64) for op in b.effects) or type(b.terminator) in (ir.Call,ir.Ret,ir.Syscall) for b in p.blocks)
-    if uses_memory:lines+=memory_lines(p)
+    uses_memory=any(any(type(op) in (ir.Load,ir.Store,ir.Push64,ir.Pop64) for op in b.effects) or type(b.terminator) in (ir.Call,ir.Ret,ir.Syscall,ir.DynamicCall,ir.DynamicRet) for b in p.blocks)
+    if freestanding:lines=_FREESTANDING_HEADER.splitlines()
+    if uses_memory:lines+=memory_lines(p,freestanding)
     lines+=['static void ir_undefined(void){fputs("CHIMERA: undefined architectural state\\n",stderr);_exit(125);}',
             'static uint64_t ir_ashr(uint64_t x,uint64_t c,unsigned w){ c&=(w-1); uint64_t m=w==64?UINT64_MAX:(UINT64_C(1)<<w)-1; x&=m; if (!c) return x; uint64_t r=x>>c; if(x&(UINT64_C(1)<<(w-1))) r|=(m<<(w-c))&m; return r; }',
             'static unsigned parity8(uint64_t x){ x &= 255; x^=x>>4; x^=x>>2; x^=x>>1; return (unsigned)(!(x&1)); }']
     widths={r.name:r.width for r in p.registers}
     initial={r:(v,d) for r,v,d in p.initial_regs};init_flags=dict(p.initial_flags)
-    lines.append('int main(void) {')
+    lines.append('__attribute__((noreturn)) void _start(void) {' if freestanding else 'int main(void) {')
+    dynamic=any(type(b.terminator) in (ir.DynamicCall,ir.DynamicRet) for b in p.blocks)
+    if dynamic:lines.append('  uint64_t shadow_pc[128], shadow_sp[128], depth=0, budget=0;')
     for name,w in widths.items():
         value,known=initial.get(name,(0,0))
         lines.append(f'  uint64_t r_{name}={u64(value)}, d_{name}={u64(known)};')
@@ -79,6 +114,7 @@ def emit_c(p:ir.Program)->str:
     def check_reg(name,field):return f'if ((d_{name}&{u64(field)})!={u64(field)}) ir_undefined();'
     for b in sorted(p.blocks,key=lambda b:b.key):
         lines.append(f'{label(b.key)}: {{');body=[];pc=u64(b.key.pc)
+        if dynamic:body.append('if (++budget>UINT64_C(1000000)) { fputs("CHIMERA: dynamic block budget exceeded\\n",stderr);_exit(125); }')
         for op in b.effects:
             if type(op) is ir.ReadReg:
                 field=ir.mask(op.out.ty)<<op.lsb;body.append(check_reg(op.reg,field))
@@ -126,6 +162,16 @@ def emit_c(p:ir.Program)->str:
         elif type(t) is ir.LinkCall:body+=write_reg(t.link_reg,u64(t.return_pc),64);body.append(f'goto {label(t.target)};')
         elif type(t) is ir.LinkRet:
             body.append(check_reg(t.link_reg,ir.mask(64)));body.append(f'if (r_{t.link_reg}!={u64(t.expected)}) {{ fputs("CHIMERA: return continuation mismatch\\n",stderr); _exit(125); }} goto {label(t.target)};')
+        elif type(t) is ir.DynamicCall:
+            body.append(check_reg(t.stack_reg,ir.mask(64)))
+            body.append('if (depth>=128) { fputs("CHIMERA: dynamic call depth limit\\n",stderr);_exit(125); }')
+            body.append(f'guest_push64(&r_{t.stack_reg},{u64(t.continuation.pc)},{pc}); shadow_pc[depth]={u64(t.continuation.pc)}; shadow_sp[depth]=r_{t.stack_reg}; ++depth; goto {label(t.target)};')
+        elif type(t) is ir.DynamicRet:
+            body.append(check_reg(t.stack_reg,ir.mask(64)))
+            body.append(f'if (!depth || r_{t.stack_reg}!=shadow_sp[depth-1] || guest_peek64(r_{t.stack_reg},{pc})!=shadow_pc[depth-1]) {{ fputs("CHIMERA: dynamic return continuation mismatch\\n",stderr);_exit(125); }}')
+            body.append('switch(shadow_pc[depth-1]) {')
+            for dest in t.allowed:body.append(f'case {u64(dest.pc)}: --depth; r_{t.stack_reg}+=UINT64_C(8); goto {label(dest)};')
+            body.append('default: fputs("CHIMERA: dynamic return site unsupported\\n",stderr);_exit(125); }')
         elif type(t) is ir.Syscall:
             args=','.join(map(atom,t.args));body+=write_reg(t.result_reg,f'guest_write({args})',64)
             for name,c in t.set_regs:body+=write_reg(name,atom(c),c.ty)

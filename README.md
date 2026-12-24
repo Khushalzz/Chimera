@@ -74,6 +74,10 @@ The [typed guest IR contract](docs/ir-contract-v1.md) separates instruction admi
 
 Install the pinned optional Z3 dependency using `requirements-verify.txt`. The opt-in `--opt-verify` mode uses proven local dead-flag elimination and constant folding; unsupported or non-equivalent rewrites remain unchanged. See [measured benchmark](docs/verified-optimization.md).
 
+## Freestanding C and round-trip verification
+ 
+`--dynamic-calls` enables a bounded checked direct-call and runtime return-site mode for the admitted x86-64 subset (128 live calls; one million block transitions; original static default unchanged). Real GCC `-O1/-O2` CRC32, sort, bit-manipulation and recursive Fibonacci fixtures pass. `--freestanding` is an opt-in AArch64 output bridge with no libc startup; it is used for a genuine x86 → generated ARM → native x86 round-trip. See [Wave 2 validation and measurements](docs/wave2-audit.md).
+
 ## Research roadmap
 
 Arancini ([ASPLOS 2026](https://github.com/binary-translation/arancini-exploration)) already combines static and dynamic cross-ISA translation. [ElevatorII](https://arxiv.org/abs/2611.19577) demonstrates fully static x86-64 to AArch64 recompilation with a substantial code-size tradeoff. [QEMU TCG](https://www.qemu.org/docs/master/devel/tcg.html), [Remill](https://github.com/lifting-bits/remill), FEX and Box64 are additional foundations and comparators. Cross-ISA translation itself is not a new invention.

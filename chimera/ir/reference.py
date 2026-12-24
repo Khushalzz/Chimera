@@ -36,7 +36,7 @@ def evaluate(p:Program,*,max_steps:int=1000000,output_limit:int=4*1024*1024)->Ev
     segs=list(p.segments);stack_defined=None
     if p.stack is not None:
         segs.append(Segment(p.stack.base,b'',p.stack.size,PF_R|PF_W));stack_defined=bytearray(p.stack.size)
-    mem=GuestMemory(segs);blocks={b.key:b for b in p.blocks};out=bytearray();err=bytearray();steps=0;key=p.entry;temps={}
+    mem=GuestMemory(segs);blocks={b.key:b for b in p.blocks};out=bytearray();err=bytearray();steps=0;key=p.entry;temps={};shadow=[]
     def read_reg(name,lsb,w):
         val,known=regs[name];field=mask(w)<<lsb
         if known&field!=field:raise IRFault(f'undefined guest register {name}')
@@ -113,6 +113,14 @@ def evaluate(p:Program,*,max_steps:int=1000000,output_limit:int=4*1024*1024)->Ev
             elif type(t) is LinkRet:
                 if read_reg(t.link_reg,0,64)!=t.expected:raise IRFault('return continuation mismatch')
                 key=t.target
+            elif type(t) is DynamicCall:
+                if len(shadow)>=128:raise IRFault('dynamic call depth limit')
+                push(t.stack_reg,t.continuation.pc);shadow.append((t.continuation,read_reg(t.stack_reg,0,64)));key=t.target
+            elif type(t) is DynamicRet:
+                if not shadow:raise IRFault('dynamic return without call')
+                target,sp=shadow[-1]
+                if target not in t.allowed or read_reg(t.stack_reg,0,64)!=sp or peek(t.stack_reg)!=target.pc:raise IRFault('dynamic return continuation mismatch')
+                advance(t.stack_reg);shadow.pop();key=target
             elif type(t) is Exit:return EvalResult(atom(t.status)&255,bytes(out),bytes(err),steps)
             elif type(t) is Syscall:
                 fd,addr,count=map(atom,t.args)

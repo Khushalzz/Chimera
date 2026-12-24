@@ -14,22 +14,39 @@ MAX_CONTEXTS = 100000
 MASK = (1 << 64) - 1
 REGS = ('rax','rbx','rcx','rdx','rsi','rdi','rbp','rsp', *(f'r{i}' for i in range(8,16)))
 R32 = ('eax','ebx','ecx','edx','esi','edi','ebp','esp', *(f'r{i}d' for i in range(8,16)))
-REGMAP = {**{r:(r,64) for r in REGS}, **{r:(a,32) for r,a in zip(R32,REGS)}}
-
-class Unsupported(ValueError):
-    pass
-
+R16=('ax','bx','cx','dx','si','di','bp','sp',*(f'r{i}w' for i in range(8,16)))
+R8=('al','bl','cl','dl','sil','dil','bpl','spl',*(f'r{i}b' for i in range(8,16)))
+REGMAP={**{r:(r,64,0) for r in REGS},**{a:(r,32,0) for a,r in zip(R32,REGS)},**{a:(r,16,0) for a,r in zip(R16,REGS)},**{a:(r,8,0) for a,r in zip(R8,REGS)},**{a:(r,8,8) for a,r in zip(('ah','bh','ch','dh'),REGS[:4])}}
+LOGIC_FLAGS=frozenset(ir.FLAGS)-{'AF'}
+ALL_FLAGS=frozenset(ir.FLAGS)
+class Unsupported(ValueError):pass
 @dataclass(frozen=True)
 class Facts:
-    defined: frozenset[str] = frozenset()
-    zf: bool = False
-    rax: int | None = None
-    def join(self, other):
-        return Facts(self.defined & other.defined, self.zf and other.zf,
-                     self.rax if self.rax == other.rax else None)
-    def put(self, dst, constant=None, zf=None):
-        return Facts(self.defined | {dst}, self.zf if zf is None else zf,
-                     constant if dst == 'rax' else self.rax)
+    defined:frozenset[str]=frozenset()
+    flags:frozenset[str]=frozenset()
+    rax:int|None=None
+    partial:tuple[tuple[str,int],...]=()
+    def known(self,r):return MASK if r in self.defined else dict(self.partial).get(r,0)
+    def has(self,r,w=64,lsb=0):
+        m=ir.mask(w)<<lsb;return (self.known(r)&m)==m
+    def with_flags(self,flags):return Facts(self.defined,frozenset(flags),self.rax,self.partial)
+    def join(self,other):
+        masks={r:self.known(r)&other.known(r) for r in REGS}
+        full=frozenset(r for r,m in masks.items() if m==MASK);partial=tuple((r,m) for r,m in masks.items() if 0<m<MASK)
+        return Facts(full,self.flags&other.flags,self.rax if 'rax' in full and self.rax==other.rax else None,partial)
+    def put(self,dst,constant=None,*,w=64,lsb=0):
+        old=self.known(dst);field=ir.mask(w)<<lsb;new=MASK if w>=32 else old|field
+        full=(self.defined|{dst}) if new==MASK else (self.defined-{dst})
+        parts=dict(self.partial);parts.pop(dst,None)
+        if 0<new<MASK:parts[dst]=new
+        rax=self.rax
+        if dst=='rax':
+            if constant is None:rax=None
+            elif w>=32:rax=constant&ir.mask(w)
+            elif rax is not None:rax=(rax&~field)|((constant&ir.mask(w))<<lsb)
+            else:rax=None
+        return Facts(full,self.flags,rax,tuple((r,parts[r]) for r in REGS if r in parts))
+    def forget(self,dst):return Facts(self.defined-{dst},self.flags,None if dst=='rax' else self.rax,tuple((r,m) for r,m in self.partial if r!=dst))
 
 
 def u64(value):
@@ -48,7 +65,10 @@ def decode(image, cap, pc):
         raise Unsupported(f'0x{pc:x}: instruction outside executable bytes') from exc
     if insn is None or insn.address != pc:
         raise Unsupported(f'0x{pc:x}: cannot decode instruction')
-    if any(insn.prefix):
+    prefixes=[x for x in insn.prefix if x]
+    # Exact Intel multi-byte no-op padding: 66 90 or 0F 1F /0 with only 66/CS prefixes.
+    nop_padding=(insn.mnemonic=='nop' and all(x in (0x66,0x2e) for x in prefixes) and (bytes(insn.bytes)==b'\x66\x90' or (tuple(insn.opcode[:2])==(0x0f,0x1f) and ((insn.modrm>>3)&7)==0)))
+    if prefixes and not nop_padding and (prefixes!=[0x66] or not (insn.mnemonic in ('mov','lea','movzx','movsx','add','sub','and','or','xor','cmp','test','not','neg','imul','shl','sal','shr','sar') or insn.mnemonic.startswith('cmov'))):
         raise Unsupported(f'0x{pc:x}: legacy instruction prefix unsupported')
     return insn
 
@@ -58,10 +78,17 @@ class Builder:
     def value(self,w):
         v=ir.Value(self.counter,w);self.counter+=1;return v
     def const(self,v,w=64):return ir.Const(v&ir.mask(w),w)
-    def read(self,r,w=64):
-        out=self.value(w);self.ops.append(ir.ReadReg(out,r));return out
-    def write(self,r,v):
-        self.ops.append(ir.WriteReg(r,v,'replace' if v.ty==64 else 'zero_extend'))
+    def read(self,r,w=64,lsb=0):
+        out=self.value(w);self.ops.append(ir.ReadReg(out,r,lsb));return out
+    def write(self,r,v,lsb=0):
+        self.ops.append(ir.WriteReg(r,v,'replace' if v.ty==64 else 'zero_extend' if v.ty==32 else 'merge',lsb))
+    def cast(self,v,w,kind):
+        if v.ty==w:return v
+        out=self.value(w);self.ops.append(ir.Cast(out,v,kind));return out
+    def select(self,cond,yes,no):
+        v=self.value(yes.ty);self.ops.append(ir.Select(v,cond,yes,no));return v
+    def boolnot(self,v):
+        out=self.value('bool');self.ops.append(ir.BoolNot(out,v));return out
     def binary(self,m,a,b,w,flags=False):
         out=self.value(w);effects=()
         if flags:
@@ -89,21 +116,24 @@ def lower(ins,facts,returns=()):
         if len(ops)!=n:err(f'expected {n} operands')
     def reg(op):
         if op.type!=X86_OP_REG:err('expected register')
-        name=ins.reg_name(op.reg)
-        if name not in REGMAP:err(f'unsupported register {name}')
-        canonical,width=REGMAP[name]
-        if op.size*8!=width:err('register width mismatch')
-        return canonical,width
+        info=REGMAP.get(ins.reg_name(op.reg))
+        if info is None or op.size*8!=info[1]:err('unsupported register or width')
+        return info
     def read(op,w):
         if op.type==X86_OP_IMM:
-            val=op.imm&ir.mask(w);return b.const(val,w),val
-        if op.type!=X86_OP_REG:err('memory operands unsupported')
-        r,rw=reg(op)
+            size,off=ins.imm_size,ins.imm_offset
+            if size not in (1,2,4,8) or size*8>w or not 0<=off<=ins.size-size:err('unsupported immediate encoding')
+            val=int.from_bytes(ins.bytes[off:off+size],'little',signed=True)&ir.mask(w)
+            return b.const(val,w),val
+        if op.type==X86_OP_MEM:
+            if op.size*8!=w:err('memory width mismatch')
+            address=addr(op);v=b.value(w);b.ops.append(ir.Load(v,address));return v,None
+        r,rw,lsb=reg(op)
         if rw!=w:err('mixed register widths')
-        if r not in facts.defined:err(f'read of unmodeled or undefined guest register {r}')
+        if not facts.has(r,w,lsb):err(f'read of unmodeled or undefined guest register {r}')
         val=facts.rax if r=='rax' else None
-        if val is not None:val&=ir.mask(w)
-        return b.read(r,w),val
+        if val is not None:val=(val>>lsb)&ir.mask(w)
+        return b.read(r,w,lsb),val
     def addr(op):
         if op.type!=X86_OP_MEM:err('expected memory operand')
         m=op.mem
@@ -122,7 +152,29 @@ def lower(ins,facts,returns=()):
     def target(op):
         if op.type!=X86_OP_IMM:err('indirect control flow unsupported')
         return op.imm&MASK
-    def block(term,edges,needs=False):return ir.Block(key,tuple(b.ops),term),edges,needs
+    def block(term,edges,needs=False):
+        needs=needs or any(type(op) in (ir.Load,ir.Store,ir.Push64,ir.Pop64) for op in b.ops)
+        return ir.Block(key,tuple(b.ops),term),edges,needs
+    def condition(suffix):
+        aliases={'z':'e','nz':'ne','c':'b','nae':'b','nb':'ae','nc':'ae','na':'be','nbe':'a','nge':'l','nl':'ge','ng':'le','nle':'g','pe':'p','po':'np'}
+        s=aliases.get(suffix,suffix)
+        def flag(name):
+            if name not in facts.flags:err(f'condition reads undefined/unmodeled {name}')
+            v=b.value('bool');b.ops.append(ir.ReadFlag(v,name));return v
+        def inv(v):return b.boolnot(v)
+        def bor(a,c):return b.select(a,ir.Const(True,'bool'),c)
+        def bxor(a,c):return b.select(a,inv(c),c)
+        if s in ('e','ne'):v=flag('ZF');return inv(v) if s=='ne' else v
+        if s in ('b','ae'):v=flag('CF');return inv(v) if s=='ae' else v
+        if s in ('be','a'):v=bor(flag('CF'),flag('ZF'));return inv(v) if s=='a' else v
+        if s in ('s','ns'):v=flag('SF');return inv(v) if s=='ns' else v
+        if s in ('o','no'):v=flag('OF');return inv(v) if s=='no' else v
+        if s in ('p','np'):v=flag('PF');return inv(v) if s=='np' else v
+        if s in ('l','ge','le','g'):
+            v=bxor(flag('SF'),flag('OF'))
+            if s in ('le','g'):v=bor(v,flag('ZF'))
+            return inv(v) if s in ('ge','g') else v
+        err('unsupported condition code')
     def go(pc,f,needs=False):return block(ir.Goto(ir.Key(pc,returns)),[(pc,returns,f)],needs)
     if mn=='push':
         check(1)
@@ -132,45 +184,90 @@ def lower(ins,facts,returns=()):
             size=ins.imm_size
             if size not in (1,4):err('unsupported push immediate')
             value=b.const(int.from_bytes(ins.bytes[ins.imm_offset:ins.imm_offset+size],'little',signed=True))
-        else:value,_=read(op,64)
+        else:
+            if op.type!=X86_OP_REG:err('unsupported push operand')
+            value,_=read(op,64)
         b.ops.append(ir.Push64('rsp',value));return go(nxt,facts,True)
     if mn=='pop':
         check(1)
         if 'rsp' not in facts.defined:err('undefined guest RSP')
-        dst,w=reg(ops[0])
-        if w!=64:err('only 64-bit pop supported')
+        dst,w,lsb=reg(ops[0])
+        if w!=64 or lsb:err('only 64-bit pop supported')
         out=b.value(64);b.ops.append(ir.Pop64(out,'rsp'));b.write(dst,out);return go(nxt,facts.put(dst),True)
     if mn in ('mov','movabs'):
         check(2)
         if ops[0].type==X86_OP_MEM:
             w=ops[0].size*8
-            if w not in (8,16,32,64):err('unsupported store width')
-            value,_=read(ops[1],w);b.ops.append(ir.Store(addr(ops[0]),value));return go(nxt,facts,True)
-        dst,w=reg(ops[0])
-        if ops[1].type==X86_OP_MEM:
-            if ops[1].size*8!=w:err('memory load width mismatch')
-            address=addr(ops[1]);out=b.value(w);b.ops.append(ir.Load(out,address));b.write(dst,out)
-            return go(nxt,facts.put(dst),True)
-        value,const=read(ops[1],w);b.write(dst,value);return go(nxt,facts.put(dst,const))
+            if w not in (8,16,32,64) or ops[1].type==X86_OP_MEM:err('unsupported store')
+            v,_=read(ops[1],w);b.ops.append(ir.Store(addr(ops[0]),v));return go(nxt,facts,True)
+        dst,w,lsb=reg(ops[0]);v,k=read(ops[1],w);b.write(dst,v,lsb)
+        return go(nxt,facts.put(dst,k,w=w,lsb=lsb))
+    if mn in ('movzx','movsx','movsxd'):
+        check(2);dst,w,lsb=reg(ops[0]);sw=ops[1].size*8
+        if sw not in (8,16,32) or sw>=w or ops[1].type not in (X86_OP_REG,X86_OP_MEM):err('unsupported extension')
+        if mn=='movsxd' and (sw,w)!=(32,64):err('unsupported movsxd width')
+        if mn=='movzx' and sw==32:err('unsupported movzx width')
+        a,k=read(ops[1],sw);kind='zext' if mn=='movzx' else 'sext'
+        if k is not None and kind=='sext' and k&(1<<(sw-1)):k-=1<<sw
+        b.write(dst,b.cast(a,w,kind),lsb);return go(nxt,facts.put(dst,k,w=w,lsb=lsb))
     if mn=='lea':
-        check(2);dst,w=reg(ops[0])
-        value=b.trunc(addr(ops[1]),w);m=ops[1].mem
-        const=(nxt+m.disp)&ir.mask(w) if m.base==X86_REG_RIP and not m.index else None
-        b.write(dst,value);return go(nxt,facts.put(dst,const))
+        check(2);dst,w,lsb=reg(ops[0]);v=b.trunc(addr(ops[1]),w);m=ops[1].mem
+        k=(nxt+m.disp)&ir.mask(w) if m.base==X86_REG_RIP and not m.index else None
+        b.write(dst,v,lsb);return go(nxt,facts.put(dst,k,w=w,lsb=lsb))
     if mn in ('xor','add','sub','cmp','test','and','or'):
-        check(2);dst,w=reg(ops[0])
-        if mn=='xor' and ops[1].type==X86_OP_REG and ops[0].reg==ops[1].reg:
-            value=b.binary('xor',b.const(0,w),b.const(0,w),w,True);b.write(dst,value)
-            return go(nxt,facts.put(dst,0,True))
-        a,av=read(ops[0],w);c,cv=read(ops[1],w)
+        check(2);w=ops[0].size*8
+        if w not in (8,16,32,64):err('unsupported integer width')
+        fs=ALL_FLAGS if mn in ('add','sub','cmp') else LOGIC_FLAGS
         if mn in ('cmp','test'):
-            b.binary('sub' if mn=='cmp' else 'and',a,c,w,True)
-            return go(nxt,Facts(facts.defined,True,facts.rax))
-        val=None
-        if av is not None and cv is not None:
-            val={'xor':lambda:av^cv,'add':lambda:av+cv,'sub':lambda:av-cv,'and':lambda:av&cv,'or':lambda:av|cv}[mn]()&ir.mask(w)
-        b.write(dst,b.binary(mn,a,c,w,True));return go(nxt,facts.put(dst,val,True))
-    if mn=='nop':check(0);return go(nxt,facts)
+            a,_=read(ops[0],w);c,_=read(ops[1],w);b.binary('sub' if mn=='cmp' else 'and',a,c,w,True)
+            return go(nxt,facts.with_flags(fs))
+        dst,w,lsb=reg(ops[0])
+        if mn=='xor' and ops[1].type==X86_OP_REG and ops[0].reg==ops[1].reg:
+            v=b.binary(mn,b.const(0,w),b.const(0,w),w,True);b.write(dst,v,lsb)
+            return go(nxt,facts.put(dst,0,w=w,lsb=lsb).with_flags(fs))
+        a,av=read(ops[0],w);c,cv=read(ops[1],w);v=None
+        if av is not None and cv is not None:v={'xor':lambda:av^cv,'add':lambda:av+cv,'sub':lambda:av-cv,'and':lambda:av&cv,'or':lambda:av|cv}[mn]()&ir.mask(w)
+        b.write(dst,b.binary(mn,a,c,w,True),lsb);return go(nxt,facts.put(dst,v,w=w,lsb=lsb).with_flags(fs))
+    if mn in ('not','neg'):
+        check(1);dst,w,lsb=reg(ops[0]);a,k=read(ops[0],w)
+        v=b.binary('xor',a,b.const(ir.mask(w),w),w) if mn=='not' else b.binary('sub',b.const(0,w),a,w,True)
+        k=None if k is None else (~k if mn=='not' else -k)&ir.mask(w)
+        b.write(dst,v,lsb);f=facts.put(dst,k,w=w,lsb=lsb)
+        return go(nxt,f if mn=='not' else f.with_flags(ALL_FLAGS))
+    if mn=='imul':
+        if len(ops) not in (2,3):err('one-operand double-width IMUL unsupported')
+        dst,w,lsb=reg(ops[0]);a,av=read(ops[0] if len(ops)==2 else ops[1],w);c,cv=read(ops[-1],w)
+        v=b.binary('mul',a,c,w);b.write(dst,v,lsb);k=None if av is None or cv is None else (av*cv)&ir.mask(w)
+        for flag in ir.FLAGS:b.ops.append(ir.WriteFlag(flag,None))
+        return go(nxt,facts.put(dst,k,w=w,lsb=lsb).with_flags(()))
+    if mn in ('shl','sal','shr','sar'):
+        check(2);dst,w,lsb=reg(ops[0]);a,k=read(ops[0],w)
+        if w not in (32,64) or ops[1].type!=X86_OP_IMM:err('only 32/64-bit immediate shifts supported')
+        count=ops[1].imm&(w-1)
+        if count==0:b.write(dst,a,lsb);return go(nxt,facts.put(dst,k,w=w,lsb=lsb))
+        op={'shl':'shl','sal':'shl','shr':'lshr','sar':'ashr'}[mn]
+        v=b.binary(op,a,b.const(count,w),w);b.binary('or',v,b.const(0,w),w,True)
+        for flag in ('CF','OF','AF'):b.ops.append(ir.WriteFlag(flag,None))
+        if k is not None:
+            if op=='ashr' and k&(1<<(w-1)):k-=1<<w
+            k=((k<<count) if op=='shl' else (k>>count))&ir.mask(w)
+        b.write(dst,v,lsb);return go(nxt,facts.put(dst,k,w=w,lsb=lsb).with_flags(('ZF','SF','PF')))
+    if mn.startswith('set'):
+        check(1);cond=condition(mn[3:]);v=b.select(cond,b.const(1,8),b.const(0,8))
+        if ops[0].type==X86_OP_MEM:
+            if ops[0].size!=1:err('SETcc byte destination required')
+            b.ops.append(ir.Store(addr(ops[0]),v));return go(nxt,facts,True)
+        dst,w,lsb=reg(ops[0])
+        if w!=8:err('SETcc byte destination required')
+        b.write(dst,v,lsb);return go(nxt,facts.put(dst,w=w,lsb=lsb))
+    if mn.startswith('cmov'):
+        check(2);dst,w,lsb=reg(ops[0])
+        if w not in (16,32,64):err('unsupported CMOV width')
+        src,sc=read(ops[1],w);old,oc=read(ops[0],w);cond=condition(mn[4:])
+        b.write(dst,b.select(cond,src,old),lsb);return go(nxt,facts.put(dst,sc if sc==oc else None,w=w,lsb=lsb))
+    if mn=='nop':
+        if len(ops)!=0 and not (tuple(ins.opcode[:2])==(0x0f,0x1f) and ((ins.modrm>>3)&7)==0):err('unsupported NOP encoding')
+        return go(nxt,facts)
     if mn=='call':
         check(1);dest=target(ops[0])
         if bytes(ins.bytes[:1])!=b'\xe8' or ins.size!=5:err('only near rel32 call supported')
@@ -186,12 +283,8 @@ def lower(ins,facts,returns=()):
         dest,context=returns[-1],returns[:-1]
         return block(ir.Ret(ir.Key(dest,context),dest,'rsp'),[(dest,context,facts)],True)
     if mn=='jmp':check(1);return go(target(ops[0]),facts)
-    if mn in ('je','jz','jne','jnz'):
-        check(1)
-        if not facts.zf:err('branch reads undefined/unmodeled ZF')
-        dest=target(ops[0]);v=b.value('bool');b.ops.append(ir.ReadFlag(v,'ZF'))
-        if mn in ('jne','jnz'):
-            inv=b.value('bool');b.ops.append(ir.BoolNot(inv,v));v=inv
+    if mn.startswith('j') and mn!='jmp':
+        check(1);dest=target(ops[0]);v=condition(mn[1:])
         return block(ir.Branch(v,ir.Key(dest,returns),ir.Key(nxt,returns)),[(dest,returns,facts),(nxt,returns,facts)])
     if mn=='syscall':
         check(0)
@@ -199,7 +292,7 @@ def lower(ins,facts,returns=()):
         if 'rdi' not in facts.defined:err('undefined syscall argument RDI')
         if facts.rax==60:return block(ir.Exit(b.read('rdi')),[])
         if not {'rsi','rdx'}<=facts.defined:err('undefined syscall write argument RSI/RDX')
-        after=Facts((facts.defined|{'rax','rcx'})-{'r11'},False,None)
+        after=facts.put('rax').put('rcx',nxt).forget('r11').with_flags(())
         args=(b.read('rdi'),b.read('rsi'),b.read('rdx'))
         return block(ir.Syscall('write',args,'rax',ir.Key(nxt,returns),(('rcx',b.const(nxt)),),('r11',),ir.FLAGS),[(nxt,returns,after)],True)
     err('instruction unsupported')
@@ -229,3 +322,62 @@ def lift_x86_image(image):
     if has_memory and sum(s.memsz for s in image.segments if s.flags&(PF_R|PF_W))+STACK_SIZE>4*1024*1024:raise Unsupported('guest image exceeds 4 MiB emitter limit')
     program=ir.Program(tuple(ir.RegDecl(r) for r in REGS),(('rsp',STACK_TOP,MASK),),tuple((f,None) for f in ir.FLAGS),image.segments,ir.Stack(STACK_LO,STACK_SIZE) if has_memory else None,ir.Key(image.entry),tuple(bodies[k] for k in sorted(bodies)))
     ir.validate(program);return program
+
+def lift_x86_dynamic(image):
+    """Opt-in bounded context-insensitive direct-call graph with checked runtime returns.
+
+    Discover and analyze code by function owner, propagate only actual reachable
+    callee return facts to discovered continuation sites, never speculative
+    call fallthrough. Ambiguous shared/tail-call ownership fails closed.
+    """
+    cap=Cs(CS_ARCH_X86,CS_MODE_64);cap.detail=True
+    if any(s.vaddr<STACK_TOP and STACK_LO<s.vaddr+s.memsz for s in image.segments):raise Unsupported('ELF overlaps synthetic stack')
+    root=image.entry;entry=(root,root);facts_at={entry:Facts(frozenset({'rsp'}))}
+    pending=deque([entry]);queued={entry};insns={};byteowners={};owners={root:root};bodies={}
+    callers={};ret_nodes={};has_memory=False
+    def enqueue(key):
+        if key not in queued:queued.add(key);pending.append(key)
+    def flow(owner,pc,f):
+        old_owner=owners.get(pc)
+        if old_owner is not None and old_owner!=owner:raise Unsupported('ambiguous dynamic function ownership')
+        owners[pc]=owner;k=(owner,pc);old=facts_at.get(k);new=f if old is None else old.join(f)
+        if old is None and len(facts_at)>=MAX_CONTEXTS:raise Unsupported('dynamic block limit exceeded')
+        if old!=new:facts_at[k]=new;enqueue(k)
+    while pending:
+        node=pending.popleft();queued.remove(node);owner,pc=node;facts=facts_at[node]
+        if pc not in insns:
+            if len(insns)>=100000:raise Unsupported('instruction limit exceeded')
+            ins=decode(image,cap,pc)
+            for a in range(pc,pc+ins.size):
+                if a in byteowners and byteowners[a]!=pc:raise Unsupported('overlapping instruction decode')
+                byteowners[a]=pc
+            insns[pc]=ins
+        ins=insns[pc];nxt=(pc+ins.size)&MASK;key=ir.Key(pc)
+        if ins.mnemonic=='call':
+            if len(ins.operands)!=1 or ins.operands[0].type!=X86_OP_IMM or bytes(ins.bytes[:1])!=b'\xe8' or ins.size!=5:raise Unsupported('only near rel32 dynamic call supported')
+            if 'rsp' not in facts.defined:raise Unsupported('undefined guest RSP')
+            dest=ins.operands[0].imm&MASK
+            if dest==root:raise Unsupported('call to process entry unsupported')
+            sites=callers.setdefault(dest,set());site=(owner,nxt)
+            if site not in sites:
+                sites.add(site)
+                for n in ret_nodes.get(dest,()):enqueue(n)
+            bodies[node]=ir.Block(key,(),ir.DynamicCall(ir.Key(dest),ir.Key(nxt),'rsp'));has_memory=True
+            flow(dest,dest,facts);continue
+        if ins.mnemonic=='ret':
+            if ins.operands or bytes(ins.bytes)!=b'\xc3':raise Unsupported('only plain near return supported')
+            if owner==root:raise Unsupported('return without approved continuation')
+            if 'rsp' not in facts.defined:raise Unsupported('undefined guest RSP')
+            sites=callers.get(owner,set())
+            if not sites:raise Unsupported('dynamic return without discovered caller')
+            ret_nodes.setdefault(owner,set()).add(node)
+            bodies[node]=ir.Block(key,(),ir.DynamicRet(tuple(ir.Key(a) for _,a in sorted(sites)),'rsp'));has_memory=True
+            for caller,cont in sites:flow(caller,cont,facts)
+            continue
+        body,edges,needs=lower(ins,facts,());bodies[node]=body;has_memory|=needs
+        for dest,ctx,f in edges:
+            if ctx:raise Unsupported('unexpected dynamic static context')
+            flow(owner,dest,f)
+    if has_memory and sum(s.memsz for s in image.segments if s.flags&(PF_R|PF_W))+STACK_SIZE>4*1024*1024:raise Unsupported('guest image exceeds 4 MiB emitter limit')
+    p=ir.Program(tuple(ir.RegDecl(r) for r in REGS),(('rsp',STACK_TOP,MASK),),tuple((f,None) for f in ir.FLAGS),image.segments,ir.Stack(STACK_LO,STACK_SIZE) if has_memory else None,ir.Key(root),tuple(bodies[k] for k in sorted(bodies)))
+    ir.validate(p);return p
