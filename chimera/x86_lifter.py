@@ -4,7 +4,7 @@ from dataclasses import dataclass,replace
 from capstone import Cs, CS_ARCH_X86, CS_MODE_64
 from capstone.x86_const import X86_OP_REG, X86_OP_IMM, X86_OP_MEM, X86_REG_RIP, X86_REG_FS
 from .elf import load_elf, PF_R, PF_W
-from .memory import STACK_TOP, STACK_SIZE
+from .memory import STACK_TOP, STACK_SIZE, VIRTUAL_ARENA_LO, VIRTUAL_ARENA_SIZE
 from .ir import schema as ir
 
 STACK_LO = STACK_TOP - STACK_SIZE
@@ -38,6 +38,9 @@ class Facts:
     flag_values:tuple[tuple[str,bool],...]=()
     stack_values:tuple[tuple[int,int],...]=()
     stack_aliases:tuple[tuple[str,int],...]=()
+    mmap_results:frozenset[str]=frozenset()
+    def mmap_result(self,name):
+        return self.track_constants and name in self.defined and name in self.mmap_results
     def stack_alias(self,name):
         if not self.track_constants or name not in self.defined:return None
         return 0 if name=='rsp' else dict(self.stack_aliases).get(name)
@@ -66,14 +69,14 @@ class Facts:
         if r not in self.defined:return None
         if r=='rax':return self.rax
         return dict(self.constants).get(r) if self.track_constants and r!='rsp' else None
-    def with_vector(self,name):return Facts(self.defined,self.flags,self.rax,self.partial,self.vectors|{name},self.constants,self.track_constants,self.flag_values,self.stack_values,self.stack_aliases)
+    def with_vector(self,name):return Facts(self.defined,self.flags,self.rax,self.partial,self.vectors|{name},self.constants,self.track_constants,self.flag_values,self.stack_values,self.stack_aliases,self.mmap_results)
     def known(self,r):return MASK if r in self.defined else dict(self.partial).get(r,0)
     def has(self,r,w=64,lsb=0):
         m=ir.mask(w)<<lsb;return (self.known(r)&m)==m
     def with_flags(self,flags,values=()):
         known=frozenset(flags);values=dict(values)
         tracked=tuple((name,values[name]) for name in ir.FLAGS if self.track_constants and name in known and type(values.get(name)) is bool)
-        return Facts(self.defined,known,self.rax,self.partial,self.vectors,self.constants,self.track_constants,tracked,self.stack_values,self.stack_aliases)
+        return Facts(self.defined,known,self.rax,self.partial,self.vectors,self.constants,self.track_constants,tracked,self.stack_values,self.stack_aliases,self.mmap_results)
     def join(self,other):
         masks={r:self.known(r)&other.known(r) for r in REGS}
         full=frozenset(r for r,m in masks.items() if m==MASK);partial=tuple((r,m) for r,m in masks.items() if 0<m<MASK)
@@ -83,8 +86,8 @@ class Facts:
         values=tuple((name,self.flag_value(name)) for name in ir.FLAGS if track and name in flags and self.flag_value(name) is not None and self.flag_value(name)==other.flag_value(name))
         slots=tuple((offset,value) for offset,value in self.stack_values if track and (offset,value) in other.stack_values)
         aliases=tuple((name,offset) for name,offset in self.stack_aliases if track and name in full and (name,offset) in other.stack_aliases)
-        return Facts(full,flags,self.rax if 'rax' in full and self.rax==other.rax else None,partial,self.vectors&other.vectors,constants,track,values,slots,aliases)
-    def put(self,dst,constant=None,*,w=64,lsb=0,stack_delta=None,stack_alias=None):
+        return Facts(full,flags,self.rax if 'rax' in full and self.rax==other.rax else None,partial,self.vectors&other.vectors,constants,track,values,slots,aliases,(self.mmap_results&other.mmap_results&full) if track else frozenset())
+    def put(self,dst,constant=None,*,w=64,lsb=0,stack_delta=None,stack_alias=None,mmap_result=False):
         old=self.known(dst);field=ir.mask(w)<<lsb;new=MASK if w>=32 else old|field
         full=(self.defined|{dst}) if new==MASK else (self.defined-{dst})
         parts=dict(self.partial);parts.pop(dst,None)
@@ -100,10 +103,21 @@ class Facts:
         aliases=dict(self.stack_aliases);aliases.pop(dst,None)
         if self.track_constants and dst!='rsp' and w==64 and lsb==0 and type(stack_alias) is int and -STACK_SIZE<=stack_alias<=STACK_SIZE:
             aliases[dst]=stack_alias
-        result=Facts(full,self.flags,rax,tuple((r,parts[r]) for r in REGS if r in parts),self.vectors,tuple((r,constants[r]) for r in REGS if r in constants),self.track_constants,self.flag_values,self.stack_values,tuple((r,aliases[r]) for r in REGS if r in aliases))
+        mapped=self.mmap_results-{dst}
+        if self.track_constants and dst!='rsp' and w==64 and lsb==0 and mmap_result:mapped=mapped|{dst}
+        result=Facts(full,self.flags,rax,tuple((r,parts[r]) for r in REGS if r in parts),self.vectors,tuple((r,constants[r]) for r in REGS if r in constants),self.track_constants,self.flag_values,self.stack_values,tuple((r,aliases[r]) for r in REGS if r in aliases),mapped)
         return result.shift_stack(stack_delta if w==64 and lsb==0 else None) if dst=='rsp' else result
     def forget(self,dst):
-        return Facts(self.defined-{dst},self.flags,None if dst=='rax' else self.rax,tuple((r,m) for r,m in self.partial if r!=dst),self.vectors,tuple((r,v) for r,v in self.constants if r!=dst),self.track_constants,self.flag_values,() if dst=='rsp' else self.stack_values,() if dst=='rsp' else tuple((r,a) for r,a in self.stack_aliases if r!=dst))
+        return Facts(self.defined-{dst},self.flags,None if dst=='rax' else self.rax,tuple((r,m) for r,m in self.partial if r!=dst),self.vectors,tuple((r,v) for r,v in self.constants if r!=dst),self.track_constants,self.flag_values,() if dst=='rsp' else self.stack_values,() if dst=='rsp' else tuple((r,a) for r,a in self.stack_aliases if r!=dst),self.mmap_results-{dst})
+
+
+def mmap_store_disjoint(width):
+    # The explicit virtual mmap ABI returns an arena byte address or one of
+    # exactly two unsigned errno values.  Use a conservative inclusive range
+    # for success; check every possible complete nonwrapping store interval.
+    if width not in (1,2,4,8):return False
+    ranges=((VIRTUAL_ARENA_LO,VIRTUAL_ARENA_LO+VIRTUAL_ARENA_SIZE-1),(MASK-21,MASK-21),(MASK-11,MASK-11))
+    return all(0<=lo<=hi<=MASK-width+1 and (hi+width<=STACK_LO or lo>=STACK_TOP) for lo,hi in ranges)
 
 
 def u64(value):
@@ -282,6 +296,8 @@ def lower(ins,facts,returns=(),*,allow_read=False,allow_vector=False,allow_linux
         rel=relative_address(op)
         if rel is not None:return facts.store_relative(rel,width)
         if disjoint_stack(absolute_address(op),width):return facts
+        m=op.mem
+        if m.base and not m.segment and not m.index and not m.disp and facts.mmap_result(ins.reg_name(m.base)) and mmap_store_disjoint(width):return facts
         return facts.clear_stack()
     def target(op,indirect_kind=None):
         if op.type==X86_OP_IMM:return op.imm&MASK
@@ -407,7 +423,8 @@ def lower(ins,facts,returns=(),*,allow_read=False,allow_vector=False,allow_linux
             v,_=read(ops[1],w);b.ops.append(ir.Store(addr(ops[0]),v));return go(nxt,after_store(ops[0],w//8),True)
         dst,w,lsb=reg(ops[0]);v,k=read(ops[1],w);b.write(dst,v,lsb)
         alias=facts.stack_alias(ins.reg_name(ops[1].reg)) if w==64 and ops[1].type==X86_OP_REG else None
-        return go(nxt,facts.put(dst,k,w=w,lsb=lsb,stack_alias=alias))
+        mapped=w==64 and ops[1].type==X86_OP_REG and facts.mmap_result(ins.reg_name(ops[1].reg))
+        return go(nxt,facts.put(dst,k,w=w,lsb=lsb,stack_alias=alias,mmap_result=mapped))
     if mn in ('movzx','movsx','movsxd'):
         check(2);dst,w,lsb=reg(ops[0]);sw=ops[1].size*8
         if sw not in (8,16,32) or sw>=w or ops[1].type not in (X86_OP_REG,X86_OP_MEM):err('unsupported extension')
@@ -544,7 +561,7 @@ def lower(ins,facts,returns=(),*,allow_read=False,allow_vector=False,allow_linux
         if not set(regs)<=facts.defined:
             if service in ('read','write'):err('undefined syscall argument RSI/RDX' if allow_read else 'undefined syscall write argument RSI/RDX')
             err(f'undefined syscall argument for {service}: '+','.join(r.upper() for r in regs if r not in facts.defined))
-        after=facts.put('rax').put('rcx',nxt).forget('r11').with_flags(())
+        after=facts.put('rax',mmap_result=allow_linux_runtime and service=='mmap_anon').put('rcx',nxt).forget('r11').with_flags(())
         # Services with a potential guest-memory write may alias saved stack
         # values. mmap_anon is confined to the schema-disjoint virtual arena;
         # write/writev/open_denied/ioctl_nontty/set_tid_address never write guest memory.
