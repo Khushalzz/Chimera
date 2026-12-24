@@ -1,9 +1,12 @@
 """Owned game: native x86-64 source build, binary-only AOT to AArch64."""
+import hashlib
 import inspect
+import json
 import os
 import platform
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -164,6 +167,50 @@ class VirtuMeraTests(unittest.TestCase):
                 translated = run([qemu, dest])
                 self.assertEqual((translated.stdout, translated.stderr, translated.returncode),
                                  (expected.stdout, expected.stderr, expected.returncode))
+
+
+    def test_build_bundle(self):
+        if "guest_argv" not in inspect.signature(translate).parameters:
+            self.skipTest("guest_argv process-entry integration required")
+        if not all(shutil.which(x) for x in ("qemu-aarch64", "qemu-riscv64")):
+            self.skipTest("both foreign execution oracles required")
+        for target in ("x86_64", "aarch64", "riscv64"):
+            try:
+                compiler_for(target)
+            except RuntimeError:
+                self.skipTest(f"{target} cross compiler required")
+        bundle = self.work / "bundle"
+        builder = GAME.parents[1] / "scripts" / "build_virtumera.py"
+        result = run([sys.executable, builder, "--out", bundle, "--moves", "RDL"])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        expected, game_status = expected_game("RDL")
+        self.assertEqual(result.stdout, expected)
+        manifest_file = bundle / "manifest.json"
+        before = manifest_file.read_bytes()
+        manifest = json.loads(before)
+        self.assertTrue(manifest["exact_parity"])
+        self.assertEqual(manifest["moves"], "RDL")
+        self.assertEqual(bytes.fromhex(manifest["guest_argv_hex"][1]), b"RDL")
+        self.assertEqual(set(manifest["translations"]),
+                         {"x86_64", "aarch64", "riscv64"})
+        for record in [manifest["source"], *manifest["translations"].values()]:
+            self.assertEqual(record["exit_status"], game_status)
+            self.assertEqual((bundle / record["stdout"]).read_bytes(), expected)
+            self.assertEqual((bundle / record["stderr"]).read_bytes(), b"")
+            path = bundle / record["elf"]
+            self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), record["sha256"])
+            verify_target(path, record["architecture"])
+        second = run([sys.executable, builder, "--out", bundle, "--moves", "RRRDDRD"])
+        self.assertNotEqual(second.returncode, 0)
+        self.assertEqual(manifest_file.read_bytes(), before)
+
+    def test_build_bundle_rejects_invalid_moves(self):
+        builder = GAME.parents[1] / "scripts" / "build_virtumera.py"
+        for invalid in ("X", "RRDRDDRDD"):
+            bundle = self.work / "invalid"
+            result = run([sys.executable, builder, "--out", bundle, "--moves", invalid])
+            self.assertEqual(result.returncode, 2)
+            self.assertFalse(bundle.exists())
 
 
 if __name__ == "__main__":
