@@ -66,7 +66,7 @@ def make_plan(path: Path, backend: str, *, sysroot: Path|None=None, guest_args: 
             'interpreter':None,'admitted':False,'reason':None,'command':None,'compiler':None,
             'sysroot':None,'executes_guest':False}
     try:
-        if backend not in ('native','aot','qemu'): raise ValueError('choose explicit backend native, aot, or qemu')
+        if backend not in ('native','aot','qemu','dbt'): raise ValueError('choose explicit backend native, aot, qemu, or dbt')
         if platform.system()!='Linux' or host not in ARCH.values(): raise ValueError('requires Linux on x86_64, aarch64 or riscv64')
         src=Path(path).resolve(strict=True)
         if not src.is_file(): raise ValueError('input must be a regular file')
@@ -93,6 +93,16 @@ def make_plan(path: Path, backend: str, *, sysroot: Path|None=None, guest_args: 
                 if elf_metadata(interp)['guest_arch']!=guest: raise ValueError('guest interpreter architecture mismatch')
             report['command']=[*command,str(src),*guest_args]
             reason='installed QEMU-user selected; dependencies and compatibility not verified'
+        elif backend=='dbt':
+            if guest_args:raise ValueError('DBT bootstrap does not implement guest argv')
+            if guest not in ('x86_64','aarch64'):raise ValueError('DBT bootstrap guest unsupported')
+            from .lift import lift_image
+            from .dbt import admit,backend_status
+            p=lift_image(load_supported_elf(src));admit(p)
+            available,detail=backend_status()
+            if not available:raise RuntimeError(detail)
+            report['blocks']=len(p.blocks);report['jit_host']=detail;report['command']=['<in-process-dbt>']
+            reason='typed direct-control scalar subset admitted; optional LLVM runtime available; guest not executed'
         else:
             if guest_args: raise ValueError('AOT bootstrap does not implement guest argv')
             if guest not in ('x86_64','aarch64'): raise ValueError('AOT bootstrap input must be x86_64 or aarch64')
@@ -118,6 +128,13 @@ def execute(path:Path,backend:str,*,trust_input=False,sysroot=None,guest_args=()
     if not math.isfinite(timeout) or timeout<=0: raise ValueError('timeout must be positive and finite')
     plan=make_plan(path,backend,sysroot=sysroot,guest_args=guest_args)
     if not plan['admitted']: raise ValueError(plan['reason'])
+    if backend=='dbt':
+        from .lift import lift_image
+        from .dbt import execute as run_dbt
+        result=run_dbt(lift_image(load_supported_elf(Path(plan['input']))),timeout=timeout)
+        sys.stdout.buffer.write(result.stdout);sys.stdout.buffer.flush()
+        sys.stderr.buffer.write(result.stderr);sys.stderr.buffer.flush()
+        return result.status
     if backend=='aot':
         with tempfile.TemporaryDirectory(prefix='chimera-run-') as td:
             binary=Path(td)/'translated.elf'
@@ -133,7 +150,7 @@ def main(argv=None)->int:
     sub=parser.add_subparsers(dest='action',required=True)
     for action in ('plan','run'):
         p=sub.add_parser(action);p.add_argument('input',type=Path)
-        p.add_argument('--backend',required=True,choices=('native','aot','qemu'));p.add_argument('--sysroot',type=Path)
+        p.add_argument('--backend',required=True,choices=('native','aot','qemu','dbt'));p.add_argument('--sysroot',type=Path)
         if action=='run':
             p.add_argument('--trust-input',action='store_true',help='I trust this program and dependencies; not sandboxed')
             p.add_argument('--timeout',type=float,default=30.0)
