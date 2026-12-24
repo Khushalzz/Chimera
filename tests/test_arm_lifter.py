@@ -47,6 +47,63 @@ class ArmTests(unittest.TestCase):
             self.assertEqual(ir_eval(p).status,42)
         with self.assertRaises(ValueError):lower(0x54000062,BASE,(),Facts())
         with self.assertRaises(ValueError):lower(0x54000064,BASE,(),Facts(frozenset(),True))
+    def test_byte_offset_upper_half_and_base_untouched(self):
+        # Unsigned imm12 offsets 2048 and 4095 are positive, including high bit.
+        # Data mapping is exactly 4096 bytes; a sign-extended address would fault.
+        words=[
+            0xd2a00a01,0xd2a00a02,              # x1=x2=0x500000
+            0x52801000,0x39200020,              # movz w0,#128; strb w0,[x1,#2048]
+            0xeb02003f,None,                    # cmp x1,x2; b.ne fail
+            0x52801fe0,0x393ffc20,              # movz w0,#255; strb w0,[x1,#4095]
+            0xeb02003f,None,                    # second store must also preserve x1
+            0x92800003,0x39600023,              # movn x3,#0; ldrb w3,[x1,#2048]
+            0xf102007f,None,                    # compare all 64 bits to 128
+            0x92800000,0x397ffc20,              # movn x0,#0; ldrb w0,[x1,#4095]
+            0xf103fc1f,None,                    # compare all 64 bits to 255
+            0xd2800540,EXIT,SVC,
+            0xd2800c60,EXIT,SVC,                # fail: status99
+        ]
+        fail_index=21
+        for index,word in enumerate(words):
+            if word is None:words[index]=0x54000001|((fail_index-index)<<5)
+        payload=raw(*words)
+        guest=ElfImage(BASE,(Segment(BASE,payload,len(payload),PF_R|PF_X),
+                            Segment(0x500000,b'',4096,PF_R|PF_W)),183)
+        r=ir_eval(lift_arm_image(guest))
+        self.assertEqual((r.status,r.stdout,r.stderr),(42,b'',b''))
+        self.assertIsNone(r.fault)
+    def test_unsigned_hs_lo_equality_and_max(self):
+        # B.HS uses C=1 even at equality; B.LO requires C=0. Check both
+        # taken and untaken cases including maximum unsigned 32/64-bit values.
+        for init,cmp,cond,expected in (
+            (0x52800040,0x7100081f,2,42),      # w0=2, HS true
+            (0x52800040,0x7100081f,3,99),      # equality LO false
+            (0x52800020,0x7100081f,2,99),      # below HS false
+            (0x12800000,0x7100081f,2,42),      # W0=UINT32_MAX HS true
+            (0x12800000,0x7100081f,3,99),      # W0=UINT32_MAX LO false
+            (0x92800000,0xf100081f,2,42),      # X0=UINT64_MAX HS true
+            (0x92800000,0xf100081f,3,99),      # X0=UINT64_MAX LO false
+        ):
+            with self.subTest(init=hex(init),cond=cond):
+                branch=0x54000060|cond
+                p=lift_arm_image(image(init,cmp,branch,0x52800c60,0x14000002,0x52800540,EXIT,SVC))
+                self.assertEqual(ir_eval(p).status,expected)
+    def test_adds_carry_not_inverted(self):
+        # ADDS w0,w0,#1 returns unsigned addition carry directly; CMP/SUBS
+        # by contrast set C=NOT borrow (covered by the separate SUBS test).
+        block,*_=lower(0x31000400,BASE,(),Facts(frozenset({'x0'})))
+        alu=next(op for op in block.effects if type(op) is ir.Alu)
+        cf=next(op for op in block.effects if type(op) is ir.WriteFlag and op.name=='CF')
+        self.assertEqual(cf.src,dict(alu.flags)['carry'])
+        self.assertFalse(any(type(op) is ir.BoolNot for op in block.effects))
+        for init,cond,expected in (
+            (0x12800000,2,42),(0x12800000,3,99), # max32 +1 sets C
+            (0x52800000,2,99),(0x52800000,3,42), # 0+1 clears C
+        ):
+            with self.subTest(init=hex(init),cond=cond):
+                p=lift_arm_image(image(init,0x31000400,0x54000060|cond,
+                    0x52800c60,0x14000002,0x52800540,EXIT,SVC))
+                self.assertEqual(ir_eval(p).status,expected)
     def test_other_byte_address_modes_rejected(self):
         for word in (0x39800020,0x38001c20,0x38626820): # signed load, preindex, register offset
             with self.subTest(word=hex(word)),self.assertRaises(ValueError):
