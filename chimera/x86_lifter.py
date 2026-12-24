@@ -272,6 +272,10 @@ def lower(ins,facts,returns=(),*,allow_read=False,allow_vector=False,allow_linux
             if ops[1].type!=X86_OP_MEM or ops[1].size!=16:err('vector move requires 16-byte memory operand')
             v=b.vector();b.ops.append(ir.VLoad(v,addr(ops[1]),alignment))
         b.vwrite(dst,v);return go(nxt,facts.with_vector(dst))
+    if mn=='hlt':
+        check(0)
+        if not allow_linux_runtime or bytes(ins.bytes)!=b'\xf4':err('unsupported or disabled guest HLT trap')
+        return block(ir.GuestTrap(),[])
     if mn=='push':
         check(1)
         if 'rsp' not in facts.defined:err('undefined guest RSP')
