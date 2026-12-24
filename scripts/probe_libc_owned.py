@@ -2,6 +2,7 @@
 """Probe the repo-owned static musl argv/stdio fixture; never lift/execute external input."""
 import hashlib
 import importlib.util
+import inspect
 import json
 import os
 import platform
@@ -20,12 +21,24 @@ TRACE_LINE = re.compile(r"(?m)^\s*(\d+)\s+([A-Za-z_][A-Za-z0-9_]*)\(")
 TRACE_UNKNOWN = re.compile(r"(?m)^\s*(\d+)\s+Unknown syscall\s+(\d+)\b")
 
 
+def parse_trace_records(raw):
+    """Extract QEMU's observed syscall lines; do not infer native behavior."""
+    trace = raw.decode("utf-8", errors="replace")
+    events = []
+    for regex, unknown in ((TRACE_LINE, False), (TRACE_UNKNOWN, True)):
+        for match in regex.finditer(trace):
+            end = trace.find("\n", match.start())
+            line = trace[match.start():len(trace) if end < 0 else end].lstrip("\n")
+            name = ("unknown:" if unknown else "") + match.group(2)
+            events.append((match.start(), {
+                "pid": int(match.group(1)), "name": name, "qemu_line": line,
+            }))
+    return [event for _, event in sorted(events)]
+
+
 def parse_trace(raw):
     """Extract QEMU's reported syscall names in observed order, not kernel traces."""
-    trace = raw.decode("utf-8", errors="replace")
-    events = [(m.start(), m.group(2)) for m in TRACE_LINE.finditer(trace)]
-    events += [(m.start(), "unknown:" + m.group(2)) for m in TRACE_UNKNOWN.finditer(trace)]
-    return [name for _, name in sorted(events)]
+    return [event["name"] for event in parse_trace_records(raw)]
 
 
 def run(command, *, env=None):
@@ -65,10 +78,18 @@ def lift_profiles(binary):
                  "first_reason": str(exc)}]
     argv = (os.fsencode(binary), *(a.encode("ascii") for a in ARGS))
     outcomes = []
-    for vector in (False, True):
-        record = {"profile": "linux_entry+vector" if vector else "linux_entry"}
+    profiles = [
+        ("linux_entry", {"allow_vector": False}),
+        ("linux_entry+vector", {"allow_vector": True}),
+    ]
+    parameters = inspect.signature(lift_x86_process).parameters
+    if "allow_linux_runtime" in parameters:
+        profiles.append(("linux_entry+vector+runtime",
+                         {"allow_vector": True, "allow_linux_runtime": True}))
+    for name, options in profiles:
+        record = {"profile": name, "options": options}
         try:
-            lift_x86_process(image, argv, allow_vector=vector)
+            lift_x86_process(image, argv, **options)
         except Unsupported as exc:
             record.update(status="unsupported", first_reason=str(exc))
         except ValueError as exc:
@@ -117,7 +138,8 @@ def probe(report):
             try:
                 plain = run([qemu, binary, *ARGS])
                 trace = run([qemu, "-strace", binary, *ARGS])
-                names = parse_trace(trace.stderr)
+                records = parse_trace_records(trace.stderr)
+                names = [event["name"] for event in records]
                 report["qemu"] = {
                     "status": "observed" if names else "no_trace_events",
                     "plain": observed(plain),
@@ -125,9 +147,11 @@ def probe(report):
                     "strace_stdout_hex": trace.stdout.hex(),
                     "strace_stderr_hex": trace.stderr.hex(),
                     "syscalls_in_order": names,
+                    "syscall_records": records,
                     "syscall_names": sorted(set(names)),
                     "caveat": "QEMU user-mode trace, not native kernel observation; "
-                              "trace stderr includes guest stderr.",
+                              "trace stderr includes guest stderr; syscall observations "
+                              "do not establish static reachability or native OS behavior.",
                 }
             except (OSError, subprocess.SubprocessError) as exc:
                 report["qemu"] = {"status": "oracle_error", "reason": str(exc)}
