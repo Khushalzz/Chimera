@@ -36,7 +36,8 @@ class VirtualStdioIR(unittest.TestCase):
         p=model('poll_stdio',(0x1000,3,0),(data,),show=(0x1000,24))
         self.assertEqual((evaluate(p).status,evaluate(p).stdout),(0,poll_records(revents=0)))
         with self.assertRaises(s.InvalidIR):s.validate(replace(p,linux_runtime=False))
-        with self.assertRaises(ValueError):admit(p,allow_linux_runtime=True)
+        with self.assertRaises(ValueError):admit(p)
+        admit(p,allow_linux_runtime=True)
         with self.assertRaises(s.InvalidIR):emit_c(p)
         for args,raw,status,flags in (
             ((0x1000,2,0),poll_records(),234,PF_R|PF_W),
