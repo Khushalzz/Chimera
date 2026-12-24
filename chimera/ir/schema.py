@@ -187,7 +187,7 @@ class DynamicRet:
     stack_reg:str
 @dataclass(frozen=True,slots=True)
 class Syscall:
-    service:Literal['write','read','arch_prctl','set_tid_address','mmap_anon']
+    service:Literal['write','read','arch_prctl','set_tid_address','mmap_anon','poll_stdio','open_denied','ioctl_nontty','writev_stdio']
     args:tuple[Atom,...]
     result_reg:str
     next:Key
@@ -357,7 +357,7 @@ def validate(p:Program)->None:
             for target in t.allowed:edge(target,())
         elif type(t) is Syscall:
             services={'write':3,'read':3}
-            if p.linux_runtime:services.update(arch_prctl=2,set_tid_address=1,mmap_anon=6)
+            if p.linux_runtime:services.update(arch_prctl=2,set_tid_address=1,mmap_anon=6,poll_stdio=3,open_denied=3,ioctl_nontty=3,writev_stdio=3)
             need(type(t.service) is str and t.service in services and type(t.args) is tuple and len(t.args)==services[t.service] and regs.get(t.result_reg)==64,'unsupported syscall')
             for a in t.args:atom(a,64)
             edge(t.next,ctx);seen={t.result_reg}
