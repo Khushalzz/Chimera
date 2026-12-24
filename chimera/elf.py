@@ -5,7 +5,7 @@ from pathlib import Path
 import struct
 
 PF_X, PF_W, PF_R = 1, 2, 4
-PT_LOAD, PT_DYNAMIC, PT_INTERP, PT_TLS = 1, 2, 3, 7
+PT_LOAD, PT_DYNAMIC, PT_INTERP, PT_PHDR, PT_TLS = 1, 2, 3, 6, 7
 MAX_FILE = 16 * 1024 * 1024
 MAX_MEMORY = 64 * 1024 * 1024
 MAX_PHDR = 256
@@ -25,6 +25,8 @@ class ElfImage:
     entry: int
     segments: tuple[Segment, ...]
     machine: int = 62
+    phdr: tuple[int,int,int] | None = None
+    phdr_issue: str | None = None
 
     def read_exec(self, addr: int, max_bytes: int) -> bytes:
         """Read at most max_bytes from one file-backed executable segment."""
@@ -37,8 +39,25 @@ class ElfImage:
         raise ValueError(f'address 0x{addr:x} is not file-backed executable memory')
 
 
-def load_elf(path: str | Path, *, machine: int = 62) -> ElfImage:
-    """Read a little-endian x86-64 ET_EXEC ELF; no loader, relocations or execution."""
+@dataclass(frozen=True)
+class TLSMetadata:
+    vaddr: int
+    file_offset: int
+    filesz: int
+    memsz: int
+    align: int
+    image: bytes
+
+@dataclass(frozen=True)
+class StaticELFMetadata:
+    entry: int
+    machine: int
+    phdr: tuple[int,int,int] | None
+    phdr_issue: str | None
+    tls: TLSMetadata | None
+
+
+def _parse_elf(path: str | Path, *, machine: int, inspect_tls: bool):
     if machine not in (62,183): raise ValueError('unsupported static ELF architecture')
     with Path(path).open('rb') as f:
         raw = f.read(MAX_FILE + 1)
@@ -67,10 +86,21 @@ def load_elf(path: str | Path, *, machine: int = 62) -> ElfImage:
         raise ValueError('section table declared without offset')
     segments: list[Segment] = []
     memory = 0
+    loads=[]; phdr_records=[]; tls_record=None
+    table_size=phnum*phentsize
     for n in range(phnum):
         kind, flags, off, addr, _phys, filesz, memsz, align = _PHDR.unpack_from(raw, phoff + n * phentsize)
-        if kind in (PT_DYNAMIC, PT_INTERP, PT_TLS):
+        if kind in (PT_DYNAMIC, PT_INTERP) or (kind==PT_TLS and not inspect_tls):
             raise ValueError('dynamic linking and TLS are unsupported')
+        if kind==PT_PHDR:
+            phdr_records.append((flags,off,addr,filesz,memsz))
+        if kind==PT_TLS:
+            if tls_record is not None:raise ValueError('duplicate PT_TLS')
+            if not 0<memsz<=MAX_MEMORY or filesz>memsz or off>len(raw) or filesz>len(raw)-off or memsz>U64_LIMIT-addr:
+                raise ValueError('invalid PT_TLS extent')
+            if align>MAX_MEMORY or (align>1 and ((align&(align-1)) or off%align!=addr%align)):
+                raise ValueError('invalid PT_TLS alignment')
+            tls_record=(addr,off,filesz,memsz,max(1,align))
         if kind != PT_LOAD:
             continue
         if (flags & PF_W) and (flags & PF_X):
@@ -87,15 +117,51 @@ def load_elf(path: str | Path, *, machine: int = 62) -> ElfImage:
         if memory > MAX_MEMORY:
             raise ValueError('ELF exceeds memory size limit')
         segments.append(Segment(addr, raw[off:off + filesz], memsz, flags))
+        loads.append((flags,off,addr,filesz,memsz))
     segments.sort(key=lambda seg: seg.vaddr)
     for a, b in zip(segments, segments[1:]):
         if a.vaddr + a.memsz > b.vaddr:
             raise ValueError('overlapping loadable segments')
-    image = ElfImage(entry, tuple(segments), actual_machine)
+    # Derive the actual guest VA from a unique readable file-backed PT_LOAD.
+    # Require the whole table in one mapping, not just its first byte.
+    candidates=[addr+phoff-off for flags,off,addr,filesz,_ in loads
+                if flags&PF_R and off<=phoff and phoff+table_size<=off+filesz]
+    phdr=None; issue=None
+    if len(candidates)!=1:
+        issue='missing readable file-backed program header table' if not candidates else 'ambiguous program header table mapping'
+    elif not 0<candidates[0] or candidates[0]+table_size>U64_LIMIT:
+        issue='invalid program header virtual address'
+    elif phdr_records:
+        flags,off,va,sized,mem=phdr_records[0]
+        if len(phdr_records)!=1 or not(flags&PF_R) or (off,va,sized,mem)!=(phoff,candidates[0],table_size,table_size):
+            issue='inconsistent PT_PHDR descriptor'
+    if issue is None:phdr=(candidates[0],phentsize,phnum)
+    tls=None
+    if tls_record is not None:
+        addr,off,filesz,memsz,align=tls_record
+        # PT_TLS is a template, not a new mapping. If there are initialized
+        # bytes they must belong to a unique readable load segment with the
+        # same file/guest offset relation. Zero-file-size TLS has no template.
+        if filesz:
+            backed=[1 for flags,lo,va,sz,_ in loads if flags&PF_R and lo<=off and off+filesz<=lo+sz and addr==va+off-lo]
+            if len(backed)!=1:raise ValueError('PT_TLS template is not uniquely readable/file-backed')
+        tls=TLSMetadata(addr,off,filesz,memsz,align,raw[off:off+filesz])
+    image = ElfImage(entry, tuple(segments), actual_machine, phdr, issue)
     if machine==183:
         if entry%4 or len(image.read_exec(entry,4))!=4: raise ValueError("invalid aligned AArch64 entry")
     else: image.read_exec(entry, 1)
-    return image
+    return image,tls
+
+
+def load_elf(path: str | Path, *, machine: int = 62) -> ElfImage:
+    """Strict admission: PT_TLS remains unsupported, metadata never maps bytes."""
+    return _parse_elf(path,machine=machine,inspect_tls=False)[0]
+
+
+def inspect_static_elf(path: str | Path, *, machine: int = 62) -> StaticELFMetadata:
+    """Opt-in metadata-only static ELF inspection; cannot provide an ElfImage."""
+    image,tls=_parse_elf(path,machine=machine,inspect_tls=True)
+    return StaticELFMetadata(image.entry,image.machine,image.phdr,image.phdr_issue,tls)
 
 
 def load_arm_elf(path):return load_elf(path,machine=183)

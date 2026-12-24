@@ -1,0 +1,1206 @@
+{
+  "results": [
+    {
+      "architecture": "x86_64",
+      "build_seconds": 0.005684,
+      "dbt": {
+        "block_visits": 28,
+        "compiled_blocks": 8,
+        "fault": null,
+        "hot_pcs": [
+          {
+            "guest_pc": "0x401007",
+            "static_contexts": 1,
+            "static_effects_across_contexts": {
+              "Alu": 1,
+              "ReadReg": 1,
+              "WriteFlag": 6,
+              "WriteReg": 1
+            },
+            "static_terminators_across_contexts": {
+              "Goto": 1
+            },
+            "visits": 6
+          },
+          {
+            "guest_pc": "0x40100a",
+            "static_contexts": 1,
+            "static_effects_across_contexts": {
+              "Alu": 1,
+              "ReadReg": 1,
+              "WriteFlag": 6,
+              "WriteReg": 1
+            },
+            "static_terminators_across_contexts": {
+              "Goto": 1
+            },
+            "visits": 6
+          },
+          {
+            "guest_pc": "0x40100d",
+            "static_contexts": 1,
+            "static_effects_across_contexts": {
+              "Alu": 1,
+              "ReadReg": 1,
+              "WriteFlag": 6
+            },
+            "static_terminators_across_contexts": {
+              "Goto": 1
+            },
+            "visits": 6
+          },
+          {
+            "guest_pc": "0x401010",
+            "static_contexts": 1,
+            "static_effects_across_contexts": {
+              "BoolNot": 1,
+              "ReadFlag": 1
+            },
+            "static_terminators_across_contexts": {
+              "Branch": 1
+            },
+            "visits": 6
+          },
+          {
+            "guest_pc": "0x401000",
+            "static_contexts": 1,
+            "static_effects_across_contexts": {
+              "WriteReg": 1
+            },
+            "static_terminators_across_contexts": {
+              "Goto": 1
+            },
+            "visits": 1
+          },
+          {
+            "guest_pc": "0x401005",
+            "static_contexts": 1,
+            "static_effects_across_contexts": {
+              "Alu": 1,
+              "WriteFlag": 6,
+              "WriteReg": 1
+            },
+            "static_terminators_across_contexts": {
+              "Goto": 1
+            },
+            "visits": 1
+          },
+          {
+            "guest_pc": "0x401012",
+            "static_contexts": 1,
+            "static_effects_across_contexts": {
+              "WriteReg": 1
+            },
+            "static_terminators_across_contexts": {
+              "Goto": 1
+            },
+            "visits": 1
+          },
+          {
+            "guest_pc": "0x401017",
+            "static_contexts": 1,
+            "static_effects_across_contexts": {
+              "ReadReg": 1
+            },
+            "static_terminators_across_contexts": {
+              "Exit": 1
+            },
+            "visits": 1
+          }
+        ],
+        "memory_reads": 0,
+        "memory_writes": 0,
+        "status": 42,
+        "stderr": {
+          "length": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "stdout": {
+          "length": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "steps": 207,
+        "visited_unique_pcs": 8
+      },
+      "elf_sha256": "4905596d0265f4430438acfe087fad1925c1c514baab7cc6d38888e551a4d260",
+      "exact_parity": true,
+      "fixture": "x86-loop",
+      "jit_seconds": 0.057652,
+      "lift_seconds": 0.001253,
+      "original": {
+        "method": "native-original",
+        "status": 42,
+        "stderr": {
+          "length": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "stdout": {
+          "length": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      },
+      "original_seconds": 0.000661,
+      "phase": "comparison",
+      "reason": "exact reference, DBT and original byte/status parity",
+      "reference": {
+        "status": 42,
+        "stderr": {
+          "length": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "stdout": {
+          "length": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      },
+      "reference_seconds": 0.000241,
+      "static": {
+        "alu_ops": {
+          "add": 1,
+          "sub": 2,
+          "xor": 1
+        },
+        "blocks": 8,
+        "context_blocks": 0,
+        "effects": {
+          "Alu": 4,
+          "BoolNot": 1,
+          "ReadFlag": 1,
+          "ReadReg": 4,
+          "WriteFlag": 24,
+          "WriteReg": 5
+        },
+        "max_context_depth": 0,
+        "memory_width_bytes": {},
+        "segment_bytes": 201,
+        "stack_bytes": 0,
+        "terminators": {
+          "Branch": 1,
+          "Exit": 1,
+          "Goto": 6
+        },
+        "unique_guest_pcs": 8
+      },
+      "verdict": "verified"
+    },
+    {
+      "architecture": "x86_64",
+      "build_seconds": 0.023659,
+      "dbt": {
+        "block_visits": 393,
+        "compiled_blocks": 15,
+        "fault": null,
+        "hot_pcs": [
+          {
+            "guest_pc": "0x401020",
+            "static_contexts": 1,
+            "static_effects_across_contexts": {
+              "ReadReg": 1,
+              "WriteReg": 1
+            },
+            "static_terminators_across_contexts": {
+              "Goto": 1
+            },
+            "visits": 64
+          },
+          {
+            "guest_pc": "0x401023",
+            "static_contexts": 1,
+            "static_effects_across_contexts": {
+              "Alu": 2,
+              "ReadReg": 1,
+              "WriteFlag": 9,
+              "WriteReg": 1
+            },
+            "static_terminators_across_contexts": {
+              "Goto": 1
+            },
+            "visits": 64
+          },
+          {
+            "guest_pc": "0x401026",
+            "static_contexts": 1,
+            "static_effects_across_contexts": {
+              "Alu": 1,
+              "ReadReg": 1,
+              "WriteFlag": 6,
+              "WriteReg": 1
+            },
+            "static_terminators_across_contexts": {
+              "Goto": 1
+            },
+            "visits": 64
+          },
+          {
+            "guest_pc": "0x401029",
+            "static_contexts": 1,
+            "static_effects_across_contexts": {
+              "Alu": 1,
+              "ReadReg": 2,
+              "WriteFlag": 6,
+              "WriteReg": 1
+            },
+            "static_terminators_across_contexts": {
+              "Goto": 1
+            },
+            "visits": 64
+          },
+          {
+            "guest_pc": "0x40102c",
+            "static_contexts": 1,
+            "static_effects_across_contexts": {
+              "Alu": 1,
+              "ReadReg": 1,
+              "WriteFlag": 6,
+              "WriteReg": 1
+            },
+            "static_terminators_across_contexts": {
+              "Goto": 1
+            },
+            "visits": 64
+          },
+          {
+            "guest_pc": "0x40102f",
+            "static_contexts": 1,
+            "static_effects_across_contexts": {
+              "BoolNot": 1,
+              "ReadFlag": 1
+            },
+            "static_terminators_across_contexts": {
+              "Branch": 1
+            },
+            "visits": 64
+          },
+          {
+            "guest_pc": "0x401000",
+            "static_contexts": 1,
+            "static_effects_across_contexts": {
+              "Alu": 1,
+              "Load": 1,
+              "WriteReg": 1
+            },
+            "static_terminators_across_contexts": {
+              "Goto": 1
+            },
+            "visits": 1
+          },
+          {
+            "guest_pc": "0x401007",
+            "static_contexts": 1,
+            "static_effects_across_contexts": {
+              "WriteReg": 1
+            },
+            "static_terminators_across_contexts": {
+              "Goto": 1
+            },
+            "visits": 1
+          },
+          {
+            "guest_pc": "0x40100c",
+            "static_contexts": 1,
+            "static_effects_across_contexts": {
+              "Alu": 1,
+              "WriteFlag": 6,
+              "WriteReg": 1
+            },
+            "static_terminators_across_contexts": {
+              "Goto": 1
+            },
+            "visits": 1
+          },
+          {
+            "guest_pc": "0x40100e",
+            "static_contexts": 1,
+            "static_effects_across_contexts": {},
+            "static_terminators_across_contexts": {
+              "Goto": 1
+            },
+            "visits": 1
+          }
+        ],
+        "memory_reads": 2,
+        "memory_writes": 1,
+        "status": 32,
+        "stderr": {
+          "length": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "stdout": {
+          "length": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "steps": 3293,
+        "visited_unique_pcs": 15
+      },
+      "elf_sha256": "e8bc767883d82cc69366511b448ae23d63a6c5ea8269acc4d84af4f6ac18fd90",
+      "exact_parity": true,
+      "fixture": "x86-bitcount",
+      "jit_seconds": 0.048121,
+      "lift_seconds": 0.002087,
+      "original": {
+        "method": "native-original",
+        "status": 32,
+        "stderr": {
+          "length": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "stdout": {
+          "length": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      },
+      "original_seconds": 0.000718,
+      "phase": "comparison",
+      "reason": "exact reference, DBT and original byte/status parity",
+      "reference": {
+        "status": 32,
+        "stderr": {
+          "length": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "stdout": {
+          "length": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      },
+      "reference_seconds": 0.002149,
+      "static": {
+        "alu_ops": {
+          "add": 4,
+          "and": 1,
+          "lshr": 1,
+          "or": 1,
+          "sub": 1,
+          "xor": 1
+        },
+        "blocks": 15,
+        "context_blocks": 0,
+        "effects": {
+          "Alu": 9,
+          "BoolNot": 1,
+          "Load": 2,
+          "ReadFlag": 1,
+          "ReadReg": 8,
+          "Store": 1,
+          "WriteFlag": 33,
+          "WriteReg": 10
+        },
+        "max_context_depth": 0,
+        "memory_width_bytes": {
+          "8": 3
+        },
+        "segment_bytes": 474,
+        "stack_bytes": 65536,
+        "terminators": {
+          "Branch": 1,
+          "Exit": 1,
+          "Goto": 13
+        },
+        "unique_guest_pcs": 15
+      },
+      "verdict": "verified"
+    },
+    {
+      "architecture": "x86_64",
+      "build_seconds": 0.006104,
+      "dbt": {
+        "block_visits": 10,
+        "compiled_blocks": 10,
+        "fault": null,
+        "hot_pcs": [
+          {
+            "guest_pc": "0x401000",
+            "static_contexts": 1,
+            "static_effects_across_contexts": {
+              "Alu": 1,
+              "WriteFlag": 6,
+              "WriteReg": 1
+            },
+            "static_terminators_across_contexts": {
+              "Goto": 1
+            },
+            "visits": 1
+          },
+          {
+            "guest_pc": "0x401002",
+            "static_contexts": 1,
+            "static_effects_across_contexts": {
+              "WriteReg": 1
+            },
+            "static_terminators_across_contexts": {
+              "Goto": 1
+            },
+            "visits": 1
+          },
+          {
+            "guest_pc": "0x401007",
+            "static_contexts": 1,
+            "static_effects_across_contexts": {},
+            "static_terminators_across_contexts": {
+              "Call": 1
+            },
+            "visits": 1
+          },
+          {
+            "guest_pc": "0x40100c",
+            "static_contexts": 1,
+            "static_effects_across_contexts": {
+              "WriteReg": 1
+            },
+            "static_terminators_across_contexts": {
+              "Goto": 1
+            },
+            "visits": 1
+          },
+          {
+            "guest_pc": "0x401011",
+            "static_contexts": 1,
+            "static_effects_across_contexts": {
+              "ReadReg": 1
+            },
+            "static_terminators_across_contexts": {
+              "Exit": 1
+            },
+            "visits": 1
+          },
+          {
+            "guest_pc": "0x401013",
+            "static_contexts": 1,
+            "static_effects_across_contexts": {
+              "Push64": 1,
+              "ReadReg": 1
+            },
+            "static_terminators_across_contexts": {
+              "Goto": 1
+            },
+            "visits": 1
+          },
+          {
+            "guest_pc": "0x401014",
+            "static_contexts": 1,
+            "static_effects_across_contexts": {
+              "WriteReg": 1
+            },
+            "static_terminators_across_contexts": {
+              "Goto": 1
+            },
+            "visits": 1
+          },
+          {
+            "guest_pc": "0x401019",
+            "static_contexts": 1,
+            "static_effects_across_contexts": {
+              "Alu": 1,
+              "ReadReg": 2,
+              "WriteFlag": 6,
+              "WriteReg": 1
+            },
+            "static_terminators_across_contexts": {
+              "Goto": 1
+            },
+            "visits": 1
+          },
+          {
+            "guest_pc": "0x40101b",
+            "static_contexts": 1,
+            "static_effects_across_contexts": {
+              "Pop64": 1,
+              "WriteReg": 1
+            },
+            "static_terminators_across_contexts": {
+              "Goto": 1
+            },
+            "visits": 1
+          },
+          {
+            "guest_pc": "0x40101c",
+            "static_contexts": 1,
+            "static_effects_across_contexts": {},
+            "static_terminators_across_contexts": {
+              "Ret": 1
+            },
+            "visits": 1
+          }
+        ],
+        "memory_reads": 2,
+        "memory_writes": 2,
+        "status": 42,
+        "stderr": {
+          "length": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "stdout": {
+          "length": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "steps": 36,
+        "visited_unique_pcs": 10
+      },
+      "elf_sha256": "49558d293cba080b77249c7da376121e6a7ced6075122a4306a934b5cdb46a79",
+      "exact_parity": true,
+      "fixture": "x86-call",
+      "jit_seconds": 0.02849,
+      "lift_seconds": 0.001043,
+      "original": {
+        "method": "native-original",
+        "status": 42,
+        "stderr": {
+          "length": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "stdout": {
+          "length": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      },
+      "original_seconds": 0.000585,
+      "phase": "comparison",
+      "reason": "exact reference, DBT and original byte/status parity",
+      "reference": {
+        "status": 42,
+        "stderr": {
+          "length": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "stdout": {
+          "length": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      },
+      "reference_seconds": 0.000197,
+      "static": {
+        "alu_ops": {
+          "add": 1,
+          "xor": 1
+        },
+        "blocks": 10,
+        "context_blocks": 5,
+        "effects": {
+          "Alu": 2,
+          "Pop64": 1,
+          "Push64": 1,
+          "ReadReg": 4,
+          "WriteFlag": 12,
+          "WriteReg": 6
+        },
+        "max_context_depth": 1,
+        "memory_width_bytes": {},
+        "segment_bytes": 205,
+        "stack_bytes": 65536,
+        "terminators": {
+          "Call": 1,
+          "Exit": 1,
+          "Goto": 7,
+          "Ret": 1
+        },
+        "unique_guest_pcs": 10
+      },
+      "verdict": "verified"
+    },
+    {
+      "architecture": "aarch64",
+      "build_seconds": 0.047677,
+      "dbt": {
+        "block_visits": 22,
+        "compiled_blocks": 10,
+        "fault": null,
+        "hot_pcs": [
+          {
+            "guest_pc": "0x400008",
+            "static_contexts": 1,
+            "static_effects_across_contexts": {
+              "Alu": 1,
+              "ReadReg": 2,
+              "WriteReg": 1
+            },
+            "static_terminators_across_contexts": {
+              "Goto": 1
+            },
+            "visits": 5
+          },
+          {
+            "guest_pc": "0x40000c",
+            "static_contexts": 1,
+            "static_effects_across_contexts": {
+              "Alu": 1,
+              "BoolNot": 1,
+              "ReadReg": 1,
+              "WriteFlag": 4,
+              "WriteReg": 1
+            },
+            "static_terminators_across_contexts": {
+              "Goto": 1
+            },
+            "visits": 5
+          },
+          {
+            "guest_pc": "0x400010",
+            "static_contexts": 1,
+            "static_effects_across_contexts": {
+              "BoolNot": 1,
+              "ReadFlag": 1
+            },
+            "static_terminators_across_contexts": {
+              "Branch": 1
+            },
+            "visits": 5
+          },
+          {
+            "guest_pc": "0x400000",
+            "static_contexts": 1,
+            "static_effects_across_contexts": {
+              "WriteReg": 1
+            },
+            "static_terminators_across_contexts": {
+              "Goto": 1
+            },
+            "visits": 1
+          },
+          {
+            "guest_pc": "0x400004",
+            "static_contexts": 1,
+            "static_effects_across_contexts": {
+              "WriteReg": 1
+            },
+            "static_terminators_across_contexts": {
+              "Goto": 1
+            },
+            "visits": 1
+          },
+          {
+            "guest_pc": "0x400014",
+            "static_contexts": 1,
+            "static_effects_across_contexts": {
+              "Alu": 1,
+              "BoolNot": 1,
+              "ReadReg": 1,
+              "WriteFlag": 4
+            },
+            "static_terminators_across_contexts": {
+              "Goto": 1
+            },
+            "visits": 1
+          },
+          {
+            "guest_pc": "0x400018",
+            "static_contexts": 1,
+            "static_effects_across_contexts": {
+              "ReadFlag": 1
+            },
+            "static_terminators_across_contexts": {
+              "Branch": 1
+            },
+            "visits": 1
+          },
+          {
+            "guest_pc": "0x400024",
+            "static_contexts": 1,
+            "static_effects_across_contexts": {
+              "Alu": 1,
+              "ReadReg": 1,
+              "WriteFlag": 4,
+              "WriteReg": 1
+            },
+            "static_terminators_across_contexts": {
+              "Goto": 1
+            },
+            "visits": 1
+          },
+          {
+            "guest_pc": "0x400028",
+            "static_contexts": 1,
+            "static_effects_across_contexts": {
+              "WriteReg": 1
+            },
+            "static_terminators_across_contexts": {
+              "Goto": 1
+            },
+            "visits": 1
+          },
+          {
+            "guest_pc": "0x40002c",
+            "static_contexts": 1,
+            "static_effects_across_contexts": {
+              "ReadReg": 1
+            },
+            "static_terminators_across_contexts": {
+              "Exit": 1
+            },
+            "visits": 1
+          }
+        ],
+        "memory_reads": 0,
+        "memory_writes": 0,
+        "status": 15,
+        "stderr": {
+          "length": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "stdout": {
+          "length": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "steps": 111,
+        "visited_unique_pcs": 10
+      },
+      "elf_sha256": "3ba2a190e13633ad89413e8697a113dc2283280b62149ede7bd0699f2e416ae7",
+      "exact_parity": true,
+      "fixture": "arm-loop",
+      "jit_seconds": 0.029208,
+      "lift_seconds": 0.000749,
+      "original": {
+        "method": "qemu-user-original",
+        "status": 15,
+        "stderr": {
+          "length": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "stdout": {
+          "length": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      },
+      "original_seconds": 0.004773,
+      "phase": "comparison",
+      "reason": "exact reference, DBT and original byte/status parity",
+      "reference": {
+        "status": 15,
+        "stderr": {
+          "length": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "stdout": {
+          "length": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      },
+      "reference_seconds": 0.000197,
+      "static": {
+        "alu_ops": {
+          "add": 2,
+          "sub": 2
+        },
+        "blocks": 12,
+        "context_blocks": 0,
+        "effects": {
+          "Alu": 4,
+          "BoolNot": 3,
+          "ReadFlag": 2,
+          "ReadReg": 6,
+          "WriteFlag": 12,
+          "WriteReg": 7
+        },
+        "max_context_depth": 0,
+        "memory_width_bytes": {},
+        "segment_bytes": 48,
+        "stack_bytes": 0,
+        "terminators": {
+          "Branch": 2,
+          "Exit": 1,
+          "Goto": 9
+        },
+        "unique_guest_pcs": 12
+      },
+      "verdict": "verified"
+    },
+    {
+      "architecture": "aarch64",
+      "build_seconds": 0.042818,
+      "dbt": {
+        "block_visits": 6,
+        "compiled_blocks": 6,
+        "fault": null,
+        "hot_pcs": [
+          {
+            "guest_pc": "0x400000",
+            "static_contexts": 1,
+            "static_effects_across_contexts": {
+              "WriteReg": 1
+            },
+            "static_terminators_across_contexts": {
+              "Goto": 1
+            },
+            "visits": 1
+          },
+          {
+            "guest_pc": "0x400004",
+            "static_contexts": 1,
+            "static_effects_across_contexts": {
+              "WriteReg": 1
+            },
+            "static_terminators_across_contexts": {
+              "Goto": 1
+            },
+            "visits": 1
+          },
+          {
+            "guest_pc": "0x400008",
+            "static_contexts": 1,
+            "static_effects_across_contexts": {
+              "Alu": 1,
+              "ReadReg": 2,
+              "Store": 1
+            },
+            "static_terminators_across_contexts": {
+              "Goto": 1
+            },
+            "visits": 1
+          },
+          {
+            "guest_pc": "0x40000c",
+            "static_contexts": 1,
+            "static_effects_across_contexts": {
+              "Alu": 1,
+              "Load": 1,
+              "ReadReg": 1,
+              "WriteReg": 1
+            },
+            "static_terminators_across_contexts": {
+              "Goto": 1
+            },
+            "visits": 1
+          },
+          {
+            "guest_pc": "0x400010",
+            "static_contexts": 1,
+            "static_effects_across_contexts": {
+              "WriteReg": 1
+            },
+            "static_terminators_across_contexts": {
+              "Goto": 1
+            },
+            "visits": 1
+          },
+          {
+            "guest_pc": "0x400014",
+            "static_contexts": 1,
+            "static_effects_across_contexts": {
+              "ReadReg": 1
+            },
+            "static_terminators_across_contexts": {
+              "Exit": 1
+            },
+            "visits": 1
+          }
+        ],
+        "memory_reads": 1,
+        "memory_writes": 1,
+        "status": 42,
+        "stderr": {
+          "length": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "stdout": {
+          "length": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "steps": 18,
+        "visited_unique_pcs": 6
+      },
+      "elf_sha256": "f23f92e671feb704a4d47d746c28767f9d12fc91b13a3871aa420fca9756c70a",
+      "exact_parity": true,
+      "fixture": "arm-memory",
+      "jit_seconds": 0.018042,
+      "lift_seconds": 0.000636,
+      "original": {
+        "method": "qemu-user-original",
+        "status": 42,
+        "stderr": {
+          "length": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "stdout": {
+          "length": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      },
+      "original_seconds": 0.004707,
+      "phase": "comparison",
+      "reason": "exact reference, DBT and original byte/status parity",
+      "reference": {
+        "status": 42,
+        "stderr": {
+          "length": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "stdout": {
+          "length": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      },
+      "reference_seconds": 0.000146,
+      "static": {
+        "alu_ops": {
+          "add": 2
+        },
+        "blocks": 6,
+        "context_blocks": 0,
+        "effects": {
+          "Alu": 2,
+          "Load": 1,
+          "ReadReg": 4,
+          "Store": 1,
+          "WriteReg": 4
+        },
+        "max_context_depth": 0,
+        "memory_width_bytes": {
+          "4": 1,
+          "8": 1
+        },
+        "segment_bytes": 40,
+        "stack_bytes": 65536,
+        "terminators": {
+          "Exit": 1,
+          "Goto": 5
+        },
+        "unique_guest_pcs": 6
+      },
+      "verdict": "verified"
+    },
+    {
+      "architecture": "x86_64",
+      "build_seconds": 0.035343,
+      "dbt": {
+        "block_visits": 7431,
+        "compiled_blocks": 170,
+        "fault": null,
+        "hot_pcs": [
+          {
+            "guest_pc": "0x40106c",
+            "static_contexts": 2,
+            "static_effects_across_contexts": {
+              "Alu": 2,
+              "ReadReg": 2,
+              "WriteFlag": 12,
+              "WriteReg": 2
+            },
+            "static_terminators_across_contexts": {
+              "Goto": 2
+            },
+            "visits": 432
+          },
+          {
+            "guest_pc": "0x40106f",
+            "static_contexts": 2,
+            "static_effects_across_contexts": {
+              "Alu": 2,
+              "ReadReg": 2,
+              "WriteFlag": 12
+            },
+            "static_terminators_across_contexts": {
+              "Goto": 2
+            },
+            "visits": 432
+          },
+          {
+            "guest_pc": "0x401072",
+            "static_contexts": 2,
+            "static_effects_across_contexts": {
+              "ReadFlag": 2
+            },
+            "static_terminators_across_contexts": {
+              "Branch": 2
+            },
+            "visits": 432
+          },
+          {
+            "guest_pc": "0x401074",
+            "static_contexts": 2,
+            "static_effects_across_contexts": {
+              "ReadReg": 2,
+              "WriteReg": 2
+            },
+            "static_terminators_across_contexts": {
+              "Goto": 2
+            },
+            "visits": 432
+          },
+          {
+            "guest_pc": "0x401076",
+            "static_contexts": 2,
+            "static_effects_across_contexts": {
+              "Alu": 2,
+              "Cast": 2,
+              "Load": 2,
+              "ReadReg": 2,
+              "WriteReg": 2
+            },
+            "static_terminators_across_contexts": {
+              "Goto": 2
+            },
+            "visits": 432
+          },
+          {
+            "guest_pc": "0x40107d",
+            "static_contexts": 2,
+            "static_effects_across_contexts": {
+              "Alu": 2,
+              "ReadReg": 4,
+              "WriteFlag": 12
+            },
+            "static_terminators_across_contexts": {
+              "Goto": 2
+            },
+            "visits": 432
+          },
+          {
+            "guest_pc": "0x40107f",
+            "static_contexts": 2,
+            "static_effects_across_contexts": {
+              "ReadFlag": 2
+            },
+            "static_terminators_across_contexts": {
+              "Branch": 2
+            },
+            "visits": 432
+          },
+          {
+            "guest_pc": "0x401081",
+            "static_contexts": 2,
+            "static_effects_across_contexts": {
+              "ReadReg": 2,
+              "WriteReg": 2
+            },
+            "static_terminators_across_contexts": {
+              "Goto": 2
+            },
+            "visits": 432
+          },
+          {
+            "guest_pc": "0x401083",
+            "static_contexts": 2,
+            "static_effects_across_contexts": {
+              "Alu": 2,
+              "ReadReg": 4,
+              "Store": 2
+            },
+            "static_terminators_across_contexts": {
+              "Goto": 2
+            },
+            "visits": 432
+          },
+          {
+            "guest_pc": "0x40108a",
+            "static_contexts": 2,
+            "static_effects_across_contexts": {
+              "Alu": 2,
+              "Cast": 2,
+              "ReadReg": 2,
+              "WriteReg": 2
+            },
+            "static_terminators_across_contexts": {
+              "Goto": 2
+            },
+            "visits": 432
+          }
+        ],
+        "memory_reads": 473,
+        "memory_writes": 541,
+        "status": 0,
+        "stderr": {
+          "length": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "stdout": {
+          "length": 749,
+          "sha256": "179df404015261e638f4ec9ca68ed08b0eb3b43cc80cd4ff71cbb4e46e802a2e"
+        },
+        "steps": 35966,
+        "visited_unique_pcs": 121
+      },
+      "elf_sha256": "24d3bdc370362083634f6231eef22212b0f28d38592a1e7f02f7e377cd9784f6",
+      "exact_parity": true,
+      "fixture": "virtumera",
+      "jit_seconds": 0.687229,
+      "lift_seconds": 0.016541,
+      "original": {
+        "method": "native-original",
+        "status": 0,
+        "stderr": {
+          "length": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "stdout": {
+          "length": 749,
+          "sha256": "179df404015261e638f4ec9ca68ed08b0eb3b43cc80cd4ff71cbb4e46e802a2e"
+        }
+      },
+      "original_seconds": 0.000744,
+      "phase": "comparison",
+      "reason": "exact reference, DBT and original byte/status parity",
+      "reference": {
+        "status": 0,
+        "stderr": {
+          "length": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "stdout": {
+          "length": 749,
+          "sha256": "179df404015261e638f4ec9ca68ed08b0eb3b43cc80cd4ff71cbb4e46e802a2e"
+        }
+      },
+      "reference_seconds": 0.02406,
+      "static": {
+        "alu_ops": {
+          "add": 37,
+          "and": 3,
+          "sub": 18,
+          "xor": 8
+        },
+        "blocks": 188,
+        "context_blocks": 178,
+        "effects": {
+          "Alu": 66,
+          "BoolNot": 3,
+          "Cast": 14,
+          "Load": 4,
+          "Pop64": 4,
+          "Push64": 4,
+          "ReadFlag": 18,
+          "ReadReg": 116,
+          "Select": 1,
+          "Store": 11,
+          "WriteFlag": 246,
+          "WriteReg": 105
+        },
+        "max_context_depth": 4,
+        "memory_width_bytes": {
+          "1": 15
+        },
+        "segment_bytes": 1250,
+        "stack_bytes": 65536,
+        "terminators": {
+          "Branch": 17,
+          "Call": 8,
+          "Exit": 1,
+          "Goto": 150,
+          "Ret": 8,
+          "Syscall": 4
+        },
+        "unique_guest_pcs": 133
+      },
+      "verdict": "verified"
+    },
+    {
+      "architecture": "x86_64",
+      "build_seconds": 0.006612,
+      "dbt": null,
+      "elf_sha256": "69f975bf6fb39e66bb20219a2032649055a5d38fbd8315db53372b4652183192",
+      "exact_parity": null,
+      "fixture": "x86-reject",
+      "jit_seconds": null,
+      "lift_seconds": 0.000431,
+      "original": null,
+      "original_seconds": null,
+      "phase": "lift",
+      "reason": "0x401000 cpuid : instruction unsupported",
+      "reference": null,
+      "reference_seconds": null,
+      "static": null,
+      "verdict": "expected_rejection"
+    }
+  ],
+  "schema_version": 1,
+  "scope": "fixed repository-owned fixtures",
+  "timing_note": "seconds; jit_seconds includes lazy compilation and dispatch, not execution-only"
+}
