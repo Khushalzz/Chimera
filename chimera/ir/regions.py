@@ -7,6 +7,7 @@ are not equivalent, so this module does not install flattened blocks.
 """
 from dataclasses import dataclass,replace
 from collections import deque
+from time import monotonic
 from . import schema as ir
 from ..verify.smt import check_contract,verify_equivalent,VerificationResult,PROVEN_EQUIVALENT,UNSUPPORTED,COUNTEREXAMPLE
 from ..verify.fuzzer import evaluate_block,_cases,fuzz_equivalent,TESTED_NO_COUNTEREXAMPLE
@@ -140,12 +141,13 @@ def evaluate_sequence(registers,region,input_regs,input_flags):
         r=out.registers;f=out.flags
     return out
 
-def check_extraction(registers,region,*,cases=10000,seed=0):
+def check_extraction(registers,region,*,cases=10000,seed=0,deadline=None):
     """Concrete evidence for alpha-renaming/extraction, NOT an SMT proof."""
     if type(cases) is not int or not 1<=cases<=10000:raise ValueError('cases must be 1..10000')
     if flatten(registers,region.original)!=region.flattened:raise ir.InvalidIR('flattened block differs from canonical extraction')
     widths={r.name:r.width for r in registers}
     for n,(r,f) in enumerate(_cases(widths,cases,seed),1):
+        if deadline is not None and monotonic()>=deadline:return RegionCheck(False,n-1,reason='extraction time budget exceeded')
         original=evaluate_sequence(registers,region,r,f)
         flat=evaluate_block(registers,region.flattened,r,f)
         if original!=flat:return RegionCheck(False,n,r,f,'state or first fault mismatch')
@@ -182,17 +184,24 @@ def forward_written_registers(registers,block):
     check_contract(registers,block,out,None,None)
     return out
 
-def propose_region(registers,region,*,timeout_ms=5000):
+def propose_region(registers,region,*,timeout_ms=5000,deadline=None):
     """Standalone candidate, never installed. Separate extraction and proof."""
     from ..superopt import LocalRuleProvider,cost
-    extraction=check_extraction(registers,region)
-    if not extraction.passed:return RegionProposal(extraction,None,VerificationResult(COUNTEREXAMPLE,extraction.reason,extraction.input_regs,extraction.input_flags))
+    extraction=check_extraction(registers,region,deadline=deadline)
+    if not extraction.passed:
+        status=UNSUPPORTED if extraction.reason=='extraction time budget exceeded' else COUNTEREXAMPLE
+        return RegionProposal(extraction,None,VerificationResult(status,extraction.reason,extraction.input_regs,extraction.input_flags))
     before=region.flattened
     forwarded=forward_written_registers(registers,before)
     proposal=LocalRuleProvider().propose(forwarded)
     after=forwarded if proposal is None else proposal.block
     if after==before or cost(after)>=cost(before):
         return RegionProposal(extraction,None,VerificationResult(UNSUPPORTED,'no structural improvement'))
-    fuzz=fuzz_equivalent(registers,before,after,cases=10000,seed=0)
+    fuzz=fuzz_equivalent(registers,before,after,cases=10000,seed=0,deadline=deadline)
+    if deadline is not None:
+        remaining=int((deadline-monotonic())*1000)
+        if remaining<1:return RegionProposal(extraction,None,VerificationResult(UNSUPPORTED,'region proof time budget exceeded'))
+        timeout_ms=min(timeout_ms,remaining)
     verdict=verify_equivalent(registers,before,after,timeout_ms=timeout_ms) if fuzz.status==TESTED_NO_COUNTEREXAMPLE else fuzz
+    if deadline is not None and monotonic()>=deadline:return RegionProposal(extraction,None,VerificationResult(UNSUPPORTED,'region proof time budget exceeded'))
     return RegionProposal(extraction,after if verdict.status==PROVEN_EQUIVALENT else None,verdict)
