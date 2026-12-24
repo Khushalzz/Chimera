@@ -37,12 +37,17 @@ class Facts:
     track_constants:bool=False
     flag_values:tuple[tuple[str,bool],...]=()
     stack_values:tuple[tuple[int,int],...]=()
+    stack_aliases:tuple[tuple[str,int],...]=()
+    def stack_alias(self,name):
+        if not self.track_constants or name not in self.defined:return None
+        return 0 if name=='rsp' else dict(self.stack_aliases).get(name)
     # Relative to current RSP, not an assumed absolute entry address.
     # Retain only exact qwords, bound to active nonnegative offsets.
     def clear_stack(self):return replace(self,stack_values=())
     def shift_stack(self,delta):
-        if not self.track_constants or delta is None or abs(delta)>STACK_SIZE:return self.clear_stack()
-        return replace(self,stack_values=tuple((offset-delta,value) for offset,value in self.stack_values if 0<=offset-delta<=STACK_SIZE-8))
+        if not self.track_constants or delta is None or abs(delta)>STACK_SIZE:return replace(self,stack_values=(),stack_aliases=())
+        return replace(self,stack_values=tuple((offset-delta,value) for offset,value in self.stack_values if 0<=offset-delta<=STACK_SIZE-8),
+                       stack_aliases=tuple((name,offset-delta) for name,offset in self.stack_aliases if -STACK_SIZE<=offset-delta<=STACK_SIZE))
     def push_value(self,value):
         state=self.shift_stack(-8)
         if not self.track_constants or value is None:return state
@@ -61,14 +66,14 @@ class Facts:
         if r not in self.defined:return None
         if r=='rax':return self.rax
         return dict(self.constants).get(r) if self.track_constants and r!='rsp' else None
-    def with_vector(self,name):return Facts(self.defined,self.flags,self.rax,self.partial,self.vectors|{name},self.constants,self.track_constants,self.flag_values,self.stack_values)
+    def with_vector(self,name):return Facts(self.defined,self.flags,self.rax,self.partial,self.vectors|{name},self.constants,self.track_constants,self.flag_values,self.stack_values,self.stack_aliases)
     def known(self,r):return MASK if r in self.defined else dict(self.partial).get(r,0)
     def has(self,r,w=64,lsb=0):
         m=ir.mask(w)<<lsb;return (self.known(r)&m)==m
     def with_flags(self,flags,values=()):
         known=frozenset(flags);values=dict(values)
         tracked=tuple((name,values[name]) for name in ir.FLAGS if self.track_constants and name in known and type(values.get(name)) is bool)
-        return Facts(self.defined,known,self.rax,self.partial,self.vectors,self.constants,self.track_constants,tracked,self.stack_values)
+        return Facts(self.defined,known,self.rax,self.partial,self.vectors,self.constants,self.track_constants,tracked,self.stack_values,self.stack_aliases)
     def join(self,other):
         masks={r:self.known(r)&other.known(r) for r in REGS}
         full=frozenset(r for r,m in masks.items() if m==MASK);partial=tuple((r,m) for r,m in masks.items() if 0<m<MASK)
@@ -77,8 +82,9 @@ class Facts:
         flags=self.flags&other.flags
         values=tuple((name,self.flag_value(name)) for name in ir.FLAGS if track and name in flags and self.flag_value(name) is not None and self.flag_value(name)==other.flag_value(name))
         slots=tuple((offset,value) for offset,value in self.stack_values if track and (offset,value) in other.stack_values)
-        return Facts(full,flags,self.rax if 'rax' in full and self.rax==other.rax else None,partial,self.vectors&other.vectors,constants,track,values,slots)
-    def put(self,dst,constant=None,*,w=64,lsb=0,stack_delta=None):
+        aliases=tuple((name,offset) for name,offset in self.stack_aliases if track and name in full and (name,offset) in other.stack_aliases)
+        return Facts(full,flags,self.rax if 'rax' in full and self.rax==other.rax else None,partial,self.vectors&other.vectors,constants,track,values,slots,aliases)
+    def put(self,dst,constant=None,*,w=64,lsb=0,stack_delta=None,stack_alias=None):
         old=self.known(dst);field=ir.mask(w)<<lsb;new=MASK if w>=32 else old|field
         full=(self.defined|{dst}) if new==MASK else (self.defined-{dst})
         parts=dict(self.partial);parts.pop(dst,None)
@@ -91,10 +97,13 @@ class Facts:
         rax=value if dst=='rax' else self.rax
         constants=dict(self.constants);constants.pop(dst,None)
         if self.track_constants and dst not in ('rax','rsp') and dst in full and value is not None:constants[dst]=value
-        result=Facts(full,self.flags,rax,tuple((r,parts[r]) for r in REGS if r in parts),self.vectors,tuple((r,constants[r]) for r in REGS if r in constants),self.track_constants,self.flag_values,self.stack_values)
+        aliases=dict(self.stack_aliases);aliases.pop(dst,None)
+        if self.track_constants and dst!='rsp' and w==64 and lsb==0 and type(stack_alias) is int and -STACK_SIZE<=stack_alias<=STACK_SIZE:
+            aliases[dst]=stack_alias
+        result=Facts(full,self.flags,rax,tuple((r,parts[r]) for r in REGS if r in parts),self.vectors,tuple((r,constants[r]) for r in REGS if r in constants),self.track_constants,self.flag_values,self.stack_values,tuple((r,aliases[r]) for r in REGS if r in aliases))
         return result.shift_stack(stack_delta if w==64 and lsb==0 else None) if dst=='rsp' else result
     def forget(self,dst):
-        return Facts(self.defined-{dst},self.flags,None if dst=='rax' else self.rax,tuple((r,m) for r,m in self.partial if r!=dst),self.vectors,tuple((r,v) for r,v in self.constants if r!=dst),self.track_constants,self.flag_values,() if dst=='rsp' else self.stack_values)
+        return Facts(self.defined-{dst},self.flags,None if dst=='rax' else self.rax,tuple((r,m) for r,m in self.partial if r!=dst),self.vectors,tuple((r,v) for r,v in self.constants if r!=dst),self.track_constants,self.flag_values,() if dst=='rsp' else self.stack_values,() if dst=='rsp' else tuple((r,a) for r,a in self.stack_aliases if r!=dst))
 
 
 def u64(value):
@@ -250,9 +259,16 @@ def lower(ins,facts,returns=(),*,allow_read=False,allow_vector=False,allow_linux
     def relative_address(op):
         if op.type!=X86_OP_MEM:return None
         m=op.mem
-        if not m.base or ins.reg_name(m.base)!='rsp' or m.segment:return None
+        if not m.base or m.segment:return None
+        name=ins.reg_name(m.base);base=facts.stack_alias(name)
+        if base is None:return None
+        # Existing exact RSP-relative indexed form may keep a bounded known
+        # index. Derived aliases deliberately require no index at all.
+        if name!='rsp' and m.index:return None
         index=facts.value(ins.reg_name(m.index)) if m.index else 0
-        return signed64(m.disp+index*m.scale) if index is not None else None
+        if index is None:return None
+        offset=base+m.disp+signed64(index)*m.scale
+        return offset if -STACK_SIZE<=offset<=STACK_SIZE else None
     def absolute_address(op):
         if op.type!=X86_OP_MEM:return None
         m=op.mem
@@ -390,7 +406,8 @@ def lower(ins,facts,returns=(),*,allow_read=False,allow_vector=False,allow_linux
             if w not in (8,16,32,64) or ops[1].type==X86_OP_MEM:err('unsupported store')
             v,_=read(ops[1],w);b.ops.append(ir.Store(addr(ops[0]),v));return go(nxt,after_store(ops[0],w//8),True)
         dst,w,lsb=reg(ops[0]);v,k=read(ops[1],w);b.write(dst,v,lsb)
-        return go(nxt,facts.put(dst,k,w=w,lsb=lsb))
+        alias=facts.stack_alias(ins.reg_name(ops[1].reg)) if w==64 and ops[1].type==X86_OP_REG else None
+        return go(nxt,facts.put(dst,k,w=w,lsb=lsb,stack_alias=alias))
     if mn in ('movzx','movsx','movsxd'):
         check(2);dst,w,lsb=reg(ops[0]);sw=ops[1].size*8
         if sw not in (8,16,32) or sw>=w or ops[1].type not in (X86_OP_REG,X86_OP_MEM):err('unsupported extension')
@@ -406,8 +423,9 @@ def lower(ins,facts,returns=(),*,allow_read=False,allow_vector=False,allow_linux
             base=nxt if m.base==X86_REG_RIP else facts.value(ins.reg_name(m.base)) if m.base else 0
             index=facts.value(ins.reg_name(m.index)) if m.index else 0
             if base is not None and index is not None:k=(base+index*m.scale+m.disp)&ir.mask(w)
-        delta=relative_address(ops[1]) if dst=='rsp' and w==64 else None
-        b.write(dst,v,lsb);return go(nxt,facts.put(dst,k,w=w,lsb=lsb,stack_delta=delta))
+        delta=relative_address(ops[1]) if dst=='rsp' and w==64 and m.base and ins.reg_name(m.base)=='rsp' else None
+        alias=relative_address(ops[1]) if dst!='rsp' and w==64 and not m.index else None
+        b.write(dst,v,lsb);return go(nxt,facts.put(dst,k,w=w,lsb=lsb,stack_delta=delta,stack_alias=alias))
     if mn in ('xor','add','sub','cmp','test','and','or'):
         check(2);w=ops[0].size*8
         if w not in (8,16,32,64):err('unsupported integer width')
