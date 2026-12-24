@@ -88,6 +88,37 @@ class VirtuMeraTests(unittest.TestCase):
         self.assertEqual((p.stdout, p.stderr, p.returncode),
                          (expected_replay(), b"", 0))
 
+    def test_owned_arm_guest_to_x86_native(self):
+        # Independent AArch64 assembly game, not same-C cross-compilation.
+        qemu = shutil.which("qemu-aarch64")
+        if not qemu:
+            self.skipTest("qemu-aarch64 original ARM execution oracle required")
+        try:
+            cc = compiler_for("aarch64")
+        except RuntimeError:
+            self.skipTest("AArch64 assembler/linker required")
+        src = self.work / "virtumera-arm-original"
+        result = run([*cc, "-nostdlib", "-static", "-no-pie",
+                      f'-Wl,-T,{GAME/"virtumera_arm.ld"},--build-id=none,-s,-e,_start',
+                      GAME/"virtumera_arm.S", "-o", src])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        verify_target(src, "aarch64")
+        original = run([qemu, src])
+        self.assertEqual((original.stdout, original.stderr, original.returncode),
+                         (expected_replay(), b"", 0))
+        from chimera.elf import load_arm_elf
+        from chimera.arm_lifter import lift_arm_image
+        from chimera.ir.reference import ir_eval
+        oracle = ir_eval(lift_arm_image(load_arm_elf(src)))
+        self.assertEqual((oracle.stdout, oracle.stderr, oracle.status),
+                         (expected_replay(), b"", 0))
+        dest = self.work / "virtumera-arm-to-x86"
+        translate(src, dest, "x86_64")
+        verify_target(dest, "x86_64")
+        native = run([dest])  # no QEMU in translation or translated execution
+        self.assertEqual((native.stdout, native.stderr, native.returncode),
+                         (original.stdout, original.stderr, original.returncode))
+
     def test_aot_aarch64_exact_parity(self):
         qemu = shutil.which("qemu-aarch64")
         if not qemu:
