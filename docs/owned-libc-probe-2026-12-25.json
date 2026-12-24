@@ -1,0 +1,122 @@
+{
+  "schema": 1,
+  "status": "completed",
+  "fixture": "tests/fixtures/argv_stdio.c",
+  "argv": [
+    "hello world",
+    "--literal"
+  ],
+  "expected": {
+    "stdout_hex": "617267633d337c68656c6c6f20776f726c647c2d2d6c69746572616c0a",
+    "stderr_hex": "66697874757265207374646572720a",
+    "exit_status": 37
+  },
+  "scope": "Owned original native reference; optional QEMU observation; CHIMERA static admission only, never translated execution.",
+  "fixture_sha256": "e42bf7742fce18cc6aaa8198a26767451b72bba67f2800608acaa8f847d7136a",
+  "zig_version": "0.17.1",
+  "compiler_flags": [
+    "cc",
+    "-target",
+    "x86_64-linux-musl",
+    "-static",
+    "-fno-pie",
+    "-no-pie",
+    "-O2",
+    "-s"
+  ],
+  "owned_elf_sha256": "bd05af282a2e6efa76b4430d41f40ab0368d812d367b5a7e8933b0c487fa5152",
+  "owned_elf_size_bytes": 20248,
+  "native": {
+    "stdout_hex": "617267633d337c68656c6c6f20776f726c647c2d2d6c69746572616c0a",
+    "stderr_hex": "66697874757265207374646572720a",
+    "exit_status": 37,
+    "exact_fixture_parity": true
+  },
+  "qemu": {
+    "status": "observed",
+    "plain": {
+      "stdout_hex": "617267633d337c68656c6c6f20776f726c647c2d2d6c69746572616c0a",
+      "stderr_hex": "66697874757265207374646572720a",
+      "exit_status": 37,
+      "exact_fixture_parity": true
+    },
+    "strace_exit_status": 37,
+    "strace_stdout_hex": "617267633d337c68656c6c6f20776f726c647c2d2d6c69746572616c0a",
+    "strace_stderr_hex": "3231393520617263685f707263746c28343039382c31363830353036342c302c383338383630382c302c3833383836303829203d20300a32313935207365745f7469645f616464726573732830783130303663373829203d20323139350a3231393520696f63746c28312c54494f434757494e535a2c30783030303037666166633135666232613829203d202d31206572726e6f3d32352028496e617070726f70726961746520696f63746c20666f7220646576696365290a323139352077726974657628312c30783766616663313566623234302c30783229203d2032390a323139352077726974657628322c30783766616663313566643331302c3078322966697874757265207374646572720a203d2031350a3231393520657869745f67726f7570283337290a",
+    "syscalls_in_order": [
+      "arch_prctl",
+      "set_tid_address",
+      "ioctl",
+      "writev",
+      "writev",
+      "exit_group"
+    ],
+    "syscall_records": [
+      {
+        "pid": 2195,
+        "name": "arch_prctl",
+        "qemu_line": "2195 arch_prctl(4098,16805064,0,8388608,0,8388608) = 0"
+      },
+      {
+        "pid": 2195,
+        "name": "set_tid_address",
+        "qemu_line": "2195 set_tid_address(0x1006c78) = 2195"
+      },
+      {
+        "pid": 2195,
+        "name": "ioctl",
+        "qemu_line": "2195 ioctl(1,TIOCGWINSZ,0x00007fafc15fb2a8) = -1 errno=25 (Inappropriate ioctl for device)"
+      },
+      {
+        "pid": 2195,
+        "name": "writev",
+        "qemu_line": "2195 writev(1,0x7fafc15fb240,0x2) = 29"
+      },
+      {
+        "pid": 2195,
+        "name": "writev",
+        "qemu_line": "2195 writev(2,0x7fafc15fd310,0x2)fixture stderr"
+      },
+      {
+        "pid": 2195,
+        "name": "exit_group",
+        "qemu_line": "2195 exit_group(37)"
+      }
+    ],
+    "syscall_names": [
+      "arch_prctl",
+      "exit_group",
+      "ioctl",
+      "set_tid_address",
+      "writev"
+    ],
+    "caveat": "QEMU user-mode trace, not native kernel observation; trace stderr includes guest stderr; syscall observations do not establish static reachability or native OS behavior."
+  },
+  "chimera_static_admission": [
+    {
+      "profile": "linux_entry",
+      "options": {
+        "allow_vector": false
+      },
+      "status": "unsupported",
+      "first_reason": "0x10057c1: unsupported or disabled vector encoding"
+    },
+    {
+      "profile": "linux_entry+vector",
+      "options": {
+        "allow_vector": true
+      },
+      "status": "unsupported",
+      "first_reason": "0x1002d24 syscall : only statically resolved Linux x86-64 syscall write(1)/exit(60) supported"
+    },
+    {
+      "profile": "linux_entry+vector+runtime",
+      "options": {
+        "allow_vector": true,
+        "allow_linux_runtime": true
+      },
+      "status": "unsupported",
+      "first_reason": "0x10029f9 syscall : only statically resolved Linux x86-64 permitted syscalls supported"
+    }
+  ]
+}

@@ -231,7 +231,8 @@ class SharedEngine:
         if engine is not None:engine.close()
         self.symbols.clear();self.backend=None
 
-def _compile(block,state,indices,shared=None):
+def _compile(block,state,indices,shared=None,*,emit_object=False):
+    if type(emit_object) is not bool or (emit_object and shared is not None):raise ValueError('object emission requires an isolated compiler')
     llvm,ir,tm,triple=_backend() if shared is None else shared.backend
     symbol='chimera_block' if shared is None else f'chimera_block_{indices[block.key]}'
     i64=ir.IntType(64);i32=ir.IntType(32);i1=ir.IntType(1)
@@ -406,6 +407,7 @@ def _compile(block,state,indices,shared=None):
     elif type(t) in (s.Ret,s.LinkRet):b.ret(const(RET,i32))
     else:raise DBTUnsupported('unsupported native terminator')
     module=llvm.parse_assembly(str(mod));module.verify()
+    if emit_object:return tm.emit_object(module),triple
     callback_types=(LOAD_CB,STORE_CB,VLOAD_CB,VSTORE_CB) if state.vector_mode else (LOAD_CB,STORE_CB)
     if state.runtime_mode:callback_types+=(FSLOAD_CB,)
     sig=ctypes.CFUNCTYPE(ctypes.c_uint32,ctypes.POINTER(ctypes.c_uint64),*callback_types)

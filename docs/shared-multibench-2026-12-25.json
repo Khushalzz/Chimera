@@ -1,0 +1,160 @@
+{
+  "pairs_per_fixture": 10,
+  "timing_note": "DBT execute wall-clock nanoseconds: state setup/validation, lazy compile, dispatch, teardown; excludes build, lift, reference/native execution and comparison. Not execution-only.",
+  "scope": "fixed owned fixtures; serial fresh-run alternating pairs",
+  "full_report_sha256": "638b796e9c552aa8fac80f8d916340679e9c65a5c28286c6937208d5287adc6a",
+  "results": [
+    {
+      "fixture": "x86-loop",
+      "elf_sha256": "4905596d0265f4430438acfe087fad1925c1c514baab7cc6d38888e551a4d260",
+      "verified": true,
+      "verdict": "verified",
+      "median_ns": {
+        "legacy": 38919783.5,
+        "shared": 28474086.0
+      },
+      "legacy_over_shared_median_ratio": 1.366849264274892,
+      "raw_ns": {
+        "legacy": [
+          110851342,
+          41117808,
+          30609062,
+          39486737,
+          38882604,
+          31447852,
+          34354494,
+          36261028,
+          42496878,
+          38956963
+        ],
+        "shared": [
+          26136691,
+          27803064,
+          22883971,
+          29145108,
+          37072709,
+          23904521,
+          25045938,
+          32452638,
+          39770821,
+          33384551
+        ]
+      },
+      "reference_steps": 207
+    },
+    {
+      "fixture": "x86-bitcount",
+      "elf_sha256": "e8bc767883d82cc69366511b448ae23d63a6c5ea8269acc4d84af4f6ac18fd90",
+      "verified": true,
+      "verdict": "verified",
+      "median_ns": {
+        "legacy": 74099963.5,
+        "shared": 51787029.0
+      },
+      "legacy_over_shared_median_ratio": 1.4308595208271169,
+      "raw_ns": {
+        "legacy": [
+          55439932,
+          90288476,
+          88693493,
+          60027459,
+          57316292,
+          63752838,
+          76157686,
+          82335339,
+          72042241,
+          100003376
+        ],
+        "shared": [
+          37272684,
+          99516816,
+          63409350,
+          48195431,
+          55606578,
+          39382232,
+          55626297,
+          50765812,
+          52808246,
+          49838276
+        ]
+      },
+      "reference_steps": 3293
+    },
+    {
+      "fixture": "x86-call",
+      "elf_sha256": "49558d293cba080b77249c7da376121e6a7ced6075122a4306a934b5cdb46a79",
+      "verified": true,
+      "verdict": "verified",
+      "median_ns": {
+        "legacy": 55399630.5,
+        "shared": 38924988.0
+      },
+      "legacy_over_shared_median_ratio": 1.423240785584828,
+      "raw_ns": {
+        "legacy": [
+          56767551,
+          41700171,
+          63489348,
+          50758401,
+          54306738,
+          56492523,
+          71595928,
+          53918482,
+          53640392,
+          66603035
+        ],
+        "shared": [
+          34096793,
+          40248111,
+          42741318,
+          37601865,
+          48041699,
+          33471384,
+          23389178,
+          27030401,
+          55669160,
+          81152565
+        ]
+      },
+      "reference_steps": 36
+    },
+    {
+      "fixture": "virtumera",
+      "elf_sha256": "24d3bdc370362083634f6231eef22212b0f28d38592a1e7f02f7e377cd9784f6",
+      "verified": true,
+      "verdict": "verified",
+      "median_ns": {
+        "legacy": 906242391.0,
+        "shared": 655081790.5
+      },
+      "legacy_over_shared_median_ratio": 1.3834034225074372,
+      "raw_ns": {
+        "legacy": [
+          1248015189,
+          905471057,
+          1110350933,
+          1327588115,
+          799235564,
+          726627435,
+          810706714,
+          878776744,
+          1007831472,
+          907013725
+        ],
+        "shared": [
+          649797737,
+          660365844,
+          701722101,
+          629761474,
+          511482020,
+          817564472,
+          786360391,
+          508463310,
+          488970016,
+          697252518
+        ]
+      },
+      "reference_steps": 35966
+    }
+  ]
+}

@@ -1,0 +1,43 @@
+{
+  "fixture": "owned VirtuMera",
+  "scope": "isolated relocatable LLVM machine code, no execution or speed claim",
+  "results": [
+    {
+      "status": "SIZE_IMPROVEMENT_ONLY",
+      "baseline_bytes": 437,
+      "candidate_bytes": 231,
+      "baseline_sha256": "309fd13c288fe434205bc184063b0bb292025701b958e59b2852b99c00b6701b",
+      "candidate_sha256": "ce495d70f89934039193bd484ff8b57c3fe9702649e68ed0db35d34339fc6ea3",
+      "reason": "latency not measured",
+      "target": "x86_64-unknown-linux-gnu",
+      "pc": "0x40123d",
+      "context": [
+        4198442
+      ]
+    },
+    {
+      "status": "MACHINE_IDENTICAL",
+      "baseline_bytes": 81,
+      "candidate_bytes": 81,
+      "baseline_sha256": "aaaee08b1a295fef5098b47f9644071baf697b82bb84f00f9fc070f7170d63f3",
+      "candidate_sha256": "aaaee08b1a295fef5098b47f9644071baf697b82bb84f00f9fc070f7170d63f3",
+      "reason": "latency not measured",
+      "target": "x86_64-unknown-linux-gnu",
+      "pc": "0x401217",
+      "context": [
+        4198442
+      ]
+    },
+    {
+      "status": "MACHINE_DIFFERENT_SIZE_EQUAL",
+      "baseline_bytes": 241,
+      "candidate_bytes": 241,
+      "baseline_sha256": "ae0a0ff48d22cade2bbd7131a10a6536025c86a914515ecc25ca8ec364e5a471",
+      "candidate_sha256": "17122a65865110266eeacec36e110b67e9c297224953ecf2ccfdf6e9e9c6cf2d",
+      "reason": "latency not measured",
+      "target": "x86_64-unknown-linux-gnu",
+      "pc": "0x401000",
+      "context": []
+    }
+  ]
+}
