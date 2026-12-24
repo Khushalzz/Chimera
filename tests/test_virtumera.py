@@ -254,11 +254,25 @@ class VirtuMeraTests(unittest.TestCase):
         self.assertEqual(bytes.fromhex(manifest["guest_argv_hex"][1]), b"RDL")
         self.assertEqual(set(manifest["translations"]),
                          {"x86_64", "aarch64", "riscv64"})
+        self.assertEqual(manifest["source_files_sha256"], {
+            name: hashlib.sha256((GAME / name).read_bytes()).hexdigest()
+            for name in ("entry_argv.S", "virtumera.c")
+        })
+        self.assertEqual(manifest["source"]["execution"], "native")
+        for target, record in manifest["translations"].items():
+            self.assertEqual(record["architecture"], target)
+            self.assertEqual(record["execution"],
+                             "native" if target == "x86_64" else
+                             f"qemu-{target} (execution oracle)")
         for record in [manifest["source"], *manifest["translations"].values()]:
             self.assertEqual(record["exit_status"], game_status)
-            self.assertEqual((bundle / record["stdout"]).read_bytes(), expected)
-            self.assertEqual((bundle / record["stderr"]).read_bytes(), b"")
+            for stream, content in (("stdout", expected), ("stderr", b"")):
+                observed = (bundle / record[stream]).read_bytes()
+                self.assertEqual(observed, content)
+                self.assertEqual(hashlib.sha256(observed).hexdigest(),
+                                 record[stream + "_sha256"])
             path = bundle / record["elf"]
+            self.assertEqual(path.stat().st_size, record["size_bytes"])
             self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), record["sha256"])
             verify_target(path, record["architecture"])
         second = run([sys.executable, builder, "--out", bundle, "--moves", "RRRDDRD"])
