@@ -75,8 +75,22 @@ def expected_args(args):
     return expected_game(args[0])
 
 
-def run(cmd):
-    return subprocess.run([str(a) for a in cmd],
+STDIN_CASES = (
+    b"RRRDDRD\n", b"RRDRDDRD\n", b"RRDRDDRD",
+    b"RDL\n", b"", b"\n", b"RRX\n", b"RRDRDDRDD\n",
+    b"RR\x00DD\n", b"RDL\r\n", b"RRRDDRD\nRDL\n",
+)
+
+
+def expected_stdin(data):
+    line = data.split(b"\n", 1)[0]
+    if len(line) > 8 or any(c not in b"RLUD" for c in line):
+        return USAGE, 2
+    return expected_game(line.decode("ascii"))
+
+
+def run(cmd, stdin=None):
+    return subprocess.run([str(a) for a in cmd], input=stdin,
                           capture_output=True, timeout=240)
 
 
@@ -235,6 +249,37 @@ class VirtuMeraTests(unittest.TestCase):
                 self.assertIsNone(result.fault)
                 self.assertEqual((result.stdout,result.stderr,result.status),(native.stdout,native.stderr,native.returncode))
                 self.assertGreater(result.compiled_blocks,0)
+
+
+    def test_native_stdin_moves(self):
+        src = self.build("entry_stdin.S")
+        for data in STDIN_CASES:
+            with self.subTest(data=data):
+                output, status = expected_stdin(data)
+                native = run([src], stdin=data)
+                self.assertEqual((native.stdout, native.stderr, native.returncode),
+                                 (output, b"", status))
+
+    def test_dbt_stdin_moves(self):
+        from chimera.elf import load_supported_elf
+        from chimera.x86_lifter import lift_x86_image
+        from chimera.dbt import execute
+        if ("allow_read" not in inspect.signature(lift_x86_image).parameters or
+                "stdin" not in inspect.signature(execute).parameters):
+            self.skipTest("explicit bounded virtual stdin integration required")
+        src = self.build("entry_stdin.S")
+        program = lift_x86_image(load_supported_elf(src), allow_read=True)
+        for data in STDIN_CASES:
+            with self.subTest(data=data):
+                native = run([src], stdin=data)
+                output, status = expected_stdin(data)
+                self.assertEqual((native.stdout, native.stderr, native.returncode),
+                                 (output, b"", status))
+                result = execute(program, stdin=data, timeout=30)
+                self.assertIsNone(result.fault)
+                self.assertEqual((result.stdout, result.stderr, result.status),
+                                 (native.stdout, native.stderr, native.returncode))
+                self.assertGreater(result.compiled_blocks, 0)
 
 
 if __name__ == "__main__":
