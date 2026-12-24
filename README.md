@@ -70,6 +70,10 @@ The input is exact raw bytes of a known admitted pure function including its ter
 
 The [typed guest IR contract](docs/ir-contract-v1.md) separates instruction admission, reference execution and C lowering. All six arithmetic flags are represented explicitly; wider instruction/branch coverage remains a future step.
 
+## Verified local optimization
+
+Install the pinned optional Z3 dependency using `requirements-verify.txt`. The opt-in `--opt-verify` mode uses proven local dead-flag elimination and constant folding; unsupported or non-equivalent rewrites remain unchanged. See [measured benchmark](docs/verified-optimization.md).
+
 ## Research roadmap
 
 Arancini ([ASPLOS 2026](https://github.com/binary-translation/arancini-exploration)) already combines static and dynamic cross-ISA translation. [ElevatorII](https://arxiv.org/abs/2611.19577) demonstrates fully static x86-64 to AArch64 recompilation with a substantial code-size tradeoff. [QEMU TCG](https://www.qemu.org/docs/master/devel/tcg.html), [Remill](https://github.com/lifting-bits/remill), FEX and Box64 are additional foundations and comparators. Cross-ISA translation itself is not a new invention.

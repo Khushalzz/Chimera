@@ -64,13 +64,13 @@ def verify_target(path: Path, target: str) -> None:
             raise ValueError("Target entry point is outside executable segments")
 
 
-def translate(source: Path, output: Path, target: str) -> None:
+def translate(source: Path, output: Path, target: str, *, opt_verify: bool = False) -> None:
     if source.resolve() == output.resolve() or (output.exists() and source.samefile(output)):
         raise ValueError("Input and output must be different files")
     if output.exists():
         raise ValueError("Output exists; choose a new output path")
     image = load_supported_elf(source)
-    c_source = emit_c(image)
+    c_source = emit_c(image,opt_verify=opt_verify)
     compiler = compiler_for(target)
     if not output.parent.is_dir():
         raise ValueError(f"Output directory does not exist: {output.parent}")
@@ -107,9 +107,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("input", type=Path)
     parser.add_argument("--target", required=True, choices=MACHINES)
     parser.add_argument("--output", "-o", required=True, type=Path)
+    parser.add_argument("--opt-verify",action="store_true",help="Enable independently proven local rewrites only")
     args = parser.parse_args(argv)
     try:
-        translate(args.input, args.output, args.target)
+        translate(args.input, args.output, args.target,opt_verify=args.opt_verify)
     except (OSError, ValueError, RuntimeError, Unsupported, subprocess.TimeoutExpired) as exc:
         print(f"chimera: {exc}", file=sys.stderr)
         return 1
