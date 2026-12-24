@@ -13,6 +13,8 @@ MAX_CONTEXTS = 100000
 
 MASK = (1 << 64) - 1
 REGS = ('rax','rbx','rcx','rdx','rsi','rdi','rbp','rsp', *(f'r{i}' for i in range(8,16)))
+# Linux v6.12 x86-64 elf_common_init, not generic SysV entry semantics.
+LINUX_ENTRY_ZERO = ('rbx','rcx','rdx','rsi','rdi','rbp',*(f'r{i}' for i in range(8,16)))
 R32 = ('eax','ebx','ecx','edx','esi','edi','ebp','esp', *(f'r{i}d' for i in range(8,16)))
 R16=('ax','bx','cx','dx','si','di','bp','sp',*(f'r{i}w' for i in range(8,16)))
 R8=('al','bl','cl','dl','sil','dil','bpl','spl',*(f'r{i}b' for i in range(8,16)))
@@ -297,10 +299,12 @@ def lower(ins,facts,returns=()):
         return block(ir.Syscall('write',args,'rax',ir.Key(nxt,returns),(('rcx',b.const(nxt)),),('r11',),ir.FLAGS),[(nxt,returns,after)],True)
     err('instruction unsupported')
 
-def lift_x86_image(image):
+def lift_x86_image(image,*,linux_entry=False):
+    if linux_entry and image.machine!=62:raise Unsupported('Linux entry profile requires static x86-64 guest')
+    initial=(('rsp',STACK_TOP,MASK),)+tuple((r,0,MASK) for r in LINUX_ENTRY_ZERO if linux_entry)
     cap=Cs(CS_ARCH_X86,CS_MODE_64);cap.detail=True
     if any(s.vaddr<STACK_TOP and STACK_LO<s.vaddr+s.memsz for s in image.segments):raise Unsupported('ELF overlaps synthetic stack')
-    entry=(image.entry,());facts_at={entry:Facts(frozenset({'rsp'}))};pending=deque([entry]);queued={entry}
+    entry=(image.entry,());facts_at={entry:Facts(frozenset(r for r,_,_ in initial))};pending=deque([entry]);queued={entry}
     insns,owners,bodies={},{},{};has_memory=False
     while pending:
         node=pending.popleft();queued.remove(node);pc,returns=node
@@ -320,7 +324,7 @@ def lift_x86_image(image):
                 if k not in queued:pending.append(k);queued.add(k)
     # Preserve prior emitter's 4 MiB active-memory limit exactly.
     if has_memory and sum(s.memsz for s in image.segments if s.flags&(PF_R|PF_W))+STACK_SIZE>4*1024*1024:raise Unsupported('guest image exceeds 4 MiB emitter limit')
-    program=ir.Program(tuple(ir.RegDecl(r) for r in REGS),(('rsp',STACK_TOP,MASK),),tuple((f,None) for f in ir.FLAGS),image.segments,ir.Stack(STACK_LO,STACK_SIZE) if has_memory else None,ir.Key(image.entry),tuple(bodies[k] for k in sorted(bodies)))
+    program=ir.Program(tuple(ir.RegDecl(r) for r in REGS),initial,tuple((f,None) for f in ir.FLAGS),image.segments,ir.Stack(STACK_LO,STACK_SIZE) if has_memory else None,ir.Key(image.entry),tuple(bodies[k] for k in sorted(bodies)))
     ir.validate(program);return program
 
 def lift_x86_dynamic(image):
