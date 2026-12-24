@@ -49,6 +49,33 @@ def require_tools():
     return tools
 
 
+def version_probe(command):
+    # Version probing is recorded evidence, not a build/translation admission gate.
+    # Use a short timeout and record an explicit failure rather than invent a version.
+    try:
+        result = subprocess.run([str(a) for a in command], timeout=10,
+                                capture_output=True)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return {"status": "unavailable", "error": type(exc).__name__}
+    if result.returncode != 0:
+        return {"status": "unavailable", "exit_status": result.returncode}
+    lines = (result.stdout or result.stderr).decode("utf-8", errors="replace").splitlines()
+    first = next((line.strip() for line in lines if line.strip()), "")
+    return ({"status": "ok", "version": first} if first else
+            {"status": "unavailable", "error": "empty version output"})
+
+
+def compiler_version(command):
+    # Zig's compiler compatibility mode reports Clang's version; record Zig
+    # itself as well, since both inform reproducibility.
+    result = {"compiler": version_probe([*command, "--version"])}
+    if len(command) >= 4 and command[1:4] == ["-m", "ziglang", "cc"]:
+        result["zig"] = version_probe([*command[:3], "version"])
+    elif len(command) >= 2 and command[1] == "cc" and Path(command[0]).name == "zig":
+        result["zig"] = version_probe([command[0], "version"])
+    return result
+
+
 def capture(out, label, path, command, arch, emulator=None):
     result = run(command)
     stdout = out / (label + ".stdout")
@@ -119,6 +146,10 @@ def build(out, moves):
         "guest_argv_hex": [arg.hex() for arg in guest_argv],
         "source_files_sha256": {p.name: sha256(p) for p in source_files},
         "compiler_commands": compilers,
+        "tool_versions": {name: version_probe([path, "--version"])
+                          for name, path in tools.items()},
+        "compiler_versions": {target: compiler_version(command)
+                              for target, command in compilers.items()},
         "source": reference,
         "translations": artifacts,
         "exact_parity": parity,
