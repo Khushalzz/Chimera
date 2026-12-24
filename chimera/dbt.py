@@ -32,6 +32,7 @@ POLL_STDIO=0xfffffff3
 OPEN_DENIED=0xfffffff2
 IOCTL_NONTTY=0xfffffff1
 WRITEV_STDIO=0xfffffff0
+TARGETFAULT=0xffffffef
 SYSCALL_MARKERS={'read':READ,'write':WRITE,'arch_prctl':ARCH_PRCTL,'set_tid_address':SET_TID,'mmap_anon':MMAP_ANON,'poll_stdio':POLL_STDIO,'open_denied':OPEN_DENIED,'ioctl_nontty':IOCTL_NONTTY,'writev_stdio':WRITEV_STDIO}
 LOAD_CB=ctypes.CFUNCTYPE(ctypes.c_uint32,ctypes.c_uint64,ctypes.c_uint32)
 STORE_CB=ctypes.CFUNCTYPE(ctypes.c_uint32,ctypes.c_uint64,ctypes.c_uint32,ctypes.c_uint64)
@@ -71,7 +72,7 @@ def admit(p:s.Program,*,allow_vectors:bool=False,allow_linux_runtime:bool=False)
         if type(b.terminator) not in TERMS:raise DBTUnsupported(f'DBT unsupported terminator {type(b.terminator).__name__}')
         if type(b.terminator) is s.Syscall and b.terminator.service not in SYSCALL_MARKERS:raise DBTUnsupported('DBT syscall service not implemented')
         for op in b.effects:
-            if type(op) not in SCALAR and not (allow_vectors and type(op) in s.VECTOR_EFFECTS) and not (p.linux_runtime and allow_linux_runtime and type(op) is s.FSLoad):raise DBTUnsupported(f'DBT unsupported effect {type(op).__name__}')
+            if type(op) not in SCALAR and not (allow_vectors and type(op) in s.VECTOR_EFFECTS) and not (p.linux_runtime and allow_linux_runtime and type(op) in (s.FSLoad,s.CheckTarget)):raise DBTUnsupported(f'DBT unsupported effect {type(op).__name__}')
 
 class GuestState:
     """Fixed value/known-mask arrays; Python GuestMemory owns bounded byte mappings."""
@@ -359,6 +360,10 @@ def _compile(block,state,indices,shared=None,*,emit_object=False,region_symbol=F
             ok=b.call(fn.args[1],[atom(op.addr),const(op.out.ty//8,i32)])
             guard(b.icmp_unsigned('==',ok,const(1,i32)),bad_mem)
             v=get(state.mem_slot);define(op.out,v if op.out.ty==64 else b.trunc(v,ty(op.out.ty)))
+        elif type(op) is s.CheckTarget:
+            bad_target=fn.append_basic_block('checked_guest_target_mismatch')
+            ir.IRBuilder(bad_target).ret(const(TARGETFAULT,i32))
+            guard(b.icmp_unsigned('==',atom(op.src),const(op.expected)),bad_target)
         elif type(op) is s.FSLoad:
             if fsload_index is None:raise DBTUnsupported('virtual FS load without runtime mode')
             ok=b.call(fn.args[fsload_index],[const(op.disp&s.mask(64)),const(op.out.ty//8,i32)])
@@ -478,6 +483,7 @@ def execute(p:s.Program,*,max_steps:int=MAX_STEPS,output_limit:int=MAX_OUTPUT,ti
                     token=int(state.words[state.named_fault_slot]);messages=cache[i].named_faults
                     if 1<=token<=len(messages):raise DBTFault(messages[token-1])
                 raise DBTFault('undefined architectural state')
+            if action==TARGETFAULT and any(type(op) is s.CheckTarget for op in b.effects):raise DBTFault('guest indirect target mismatch')
             if action==STACKFAULT:raise DBTFault('synthetic stack bounds fault')
             if action==GUESTTRAP and type(t) is s.GuestTrap:raise DBTFault('guest HLT trap')
             if action==EXIT and type(t) is s.Exit:return finish(int(state.words[state.exit_slot]))

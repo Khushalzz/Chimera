@@ -32,28 +32,49 @@ class Facts:
     rax:int|None=None
     partial:tuple[tuple[str,int],...]=()
     vectors:frozenset[str]=frozenset()
-    def with_vector(self,name):return Facts(self.defined,self.flags,self.rax,self.partial,self.vectors|{name})
+    constants:tuple[tuple[str,int],...]=()
+    track_constants:bool=False
+    flag_values:tuple[tuple[str,bool],...]=()
+    def flag_value(self,name):
+        return dict(self.flag_values).get(name) if self.track_constants and name in self.flags else None
+    # RSP remains deliberately untracked because implicit stack operations
+    # and process-entry profiles can change it without a scalar write.
+    def value(self,r):
+        if r not in self.defined:return None
+        if r=='rax':return self.rax
+        return dict(self.constants).get(r) if self.track_constants and r!='rsp' else None
+    def with_vector(self,name):return Facts(self.defined,self.flags,self.rax,self.partial,self.vectors|{name},self.constants,self.track_constants,self.flag_values)
     def known(self,r):return MASK if r in self.defined else dict(self.partial).get(r,0)
     def has(self,r,w=64,lsb=0):
         m=ir.mask(w)<<lsb;return (self.known(r)&m)==m
-    def with_flags(self,flags):return Facts(self.defined,frozenset(flags),self.rax,self.partial,self.vectors)
+    def with_flags(self,flags,values=()):
+        known=frozenset(flags);values=dict(values)
+        tracked=tuple((name,values[name]) for name in ir.FLAGS if self.track_constants and name in known and type(values.get(name)) is bool)
+        return Facts(self.defined,known,self.rax,self.partial,self.vectors,self.constants,self.track_constants,tracked)
     def join(self,other):
         masks={r:self.known(r)&other.known(r) for r in REGS}
         full=frozenset(r for r,m in masks.items() if m==MASK);partial=tuple((r,m) for r,m in masks.items() if 0<m<MASK)
-        return Facts(full,self.flags&other.flags,self.rax if 'rax' in full and self.rax==other.rax else None,partial,self.vectors&other.vectors)
+        track=self.track_constants and other.track_constants
+        constants=tuple((r,self.value(r)) for r in REGS if track and r not in ('rax','rsp') and r in full and self.value(r) is not None and self.value(r)==other.value(r))
+        flags=self.flags&other.flags
+        values=tuple((name,self.flag_value(name)) for name in ir.FLAGS if track and name in flags and self.flag_value(name) is not None and self.flag_value(name)==other.flag_value(name))
+        return Facts(full,flags,self.rax if 'rax' in full and self.rax==other.rax else None,partial,self.vectors&other.vectors,constants,track,values)
     def put(self,dst,constant=None,*,w=64,lsb=0):
         old=self.known(dst);field=ir.mask(w)<<lsb;new=MASK if w>=32 else old|field
         full=(self.defined|{dst}) if new==MASK else (self.defined-{dst})
         parts=dict(self.partial);parts.pop(dst,None)
         if 0<new<MASK:parts[dst]=new
-        rax=self.rax
-        if dst=='rax':
-            if constant is None:rax=None
-            elif w>=32:rax=constant&ir.mask(w)
-            elif rax is not None:rax=(rax&~field)|((constant&ir.mask(w))<<lsb)
-            else:rax=None
-        return Facts(full,self.flags,rax,tuple((r,parts[r]) for r in REGS if r in parts),self.vectors)
-    def forget(self,dst):return Facts(self.defined-{dst},self.flags,None if dst=='rax' else self.rax,tuple((r,m) for r,m in self.partial if r!=dst),self.vectors)
+        old_value=self.value(dst)
+        value=None
+        if constant is not None:
+            if w>=32:value=constant&ir.mask(w)
+            elif old_value is not None:value=(old_value&~field)|((constant&ir.mask(w))<<lsb)
+        rax=value if dst=='rax' else self.rax
+        constants=dict(self.constants);constants.pop(dst,None)
+        if self.track_constants and dst not in ('rax','rsp') and dst in full and value is not None:constants[dst]=value
+        return Facts(full,self.flags,rax,tuple((r,parts[r]) for r in REGS if r in parts),self.vectors,tuple((r,constants[r]) for r in REGS if r in constants),self.track_constants,self.flag_values)
+    def forget(self,dst):
+        return Facts(self.defined-{dst},self.flags,None if dst=='rax' else self.rax,tuple((r,m) for r,m in self.partial if r!=dst),self.vectors,tuple((r,v) for r,v in self.constants if r!=dst),self.track_constants,self.flag_values)
 
 
 def u64(value):
@@ -187,7 +208,7 @@ def lower(ins,facts,returns=(),*,allow_read=False,allow_vector=False,allow_linux
         r,rw,lsb=reg(op)
         if rw!=w:err('mixed register widths')
         if not facts.has(r,w,lsb):err(f'read of unmodeled or undefined guest register {r}')
-        val=facts.rax if r=='rax' else None
+        val=facts.value(r)
         if val is not None:val=(val>>lsb)&ir.mask(w)
         return b.read(r,w,lsb),val
     def addr(op):
@@ -205,9 +226,19 @@ def lower(ins,facts,returns=(),*,allow_read=False,allow_vector=False,allow_linux
             if r not in REGS or r not in facts.defined:err('undefined or unsupported address index')
             out=b.binary('add',out,b.binary('mul',b.read(r),b.const(m.scale),64),64)
         return out
-    def target(op):
-        if op.type!=X86_OP_IMM:err('indirect control flow unsupported')
-        return op.imm&MASK
+    def target(op,indirect_kind=None):
+        if op.type==X86_OP_IMM:return op.imm&MASK
+        if not allow_linux_runtime or indirect_kind not in ('call','jmp') or op.type!=X86_OP_REG:
+            err('indirect control flow unsupported')
+        name,width,lsb=reg(op);raw=bytes(ins.bytes);i=0
+        if raw and raw[0] in (0x40,0x41,0x48,0x49):i+=1
+        extension=2 if indirect_kind=='call' else 4
+        if width!=64 or lsb or len(raw)!=i+2 or raw[i]!=0xff or raw[i+1]>>6!=3 or (raw[i+1]>>3)&7!=extension:
+            err('unsupported singleton indirect encoding')
+        dest=facts.value(name)
+        if dest is None:err('indirect target not statically singleton-proven')
+        value,_=read(op,64);b.ops.append(ir.CheckTarget(value,dest))
+        return dest
     def block(term,edges,needs=False):
         needs=needs or any(type(op) in (ir.Load,ir.FSLoad,ir.Store,ir.Push64,ir.Pop64,ir.VLoad,ir.VStore) for op in b.ops)
         return ir.Block(key,tuple(b.ops),term),edges,needs
@@ -231,6 +262,22 @@ def lower(ins,facts,returns=(),*,allow_read=False,allow_vector=False,allow_linux
             if s in ('le','g'):v=bor(v,flag('ZF'))
             return inv(v) if s in ('ge','g') else v
         err('unsupported condition code')
+    def known_condition(v):
+        # Evaluate only the exact condition SSA already emitted by condition().
+        # No branch predictor or guessed flag meaning; unknown stays unknown.
+        if not allow_linux_runtime:return None
+        values={}
+        def value(a):
+            return a.value if type(a) is ir.Const else values.get(a.id)
+        for op in b.ops:
+            if type(op) is ir.ReadFlag:values[op.out.id]=facts.flag_value(op.name)
+            elif type(op) is ir.BoolNot:
+                x=value(op.src);values[op.out.id]=None if x is None else not x
+            elif type(op) is ir.Select:
+                cond=value(op.cond);yes,no=value(op.yes),value(op.no)
+                values[op.out.id]=(yes if cond else no) if cond is not None else yes if yes==no else None
+        result=value(v)
+        return result if type(result) is bool else None
     def go(pc,f,needs=False):return block(ir.Goto(ir.Key(pc,returns)),[(pc,returns,f)],needs)
     fsdisp=fs_load_disp(ins)
     if fsdisp is not None:
@@ -313,14 +360,24 @@ def lower(ins,facts,returns=(),*,allow_read=False,allow_vector=False,allow_linux
     if mn=='lea':
         check(2);dst,w,lsb=reg(ops[0]);v=b.trunc(addr(ops[1]),w);m=ops[1].mem
         k=(nxt+m.disp)&ir.mask(w) if m.base==X86_REG_RIP and not m.index else None
+        if allow_linux_runtime:
+            base=nxt if m.base==X86_REG_RIP else facts.value(ins.reg_name(m.base)) if m.base else 0
+            index=facts.value(ins.reg_name(m.index)) if m.index else 0
+            if base is not None and index is not None:k=(base+index*m.scale+m.disp)&ir.mask(w)
         b.write(dst,v,lsb);return go(nxt,facts.put(dst,k,w=w,lsb=lsb))
     if mn in ('xor','add','sub','cmp','test','and','or'):
         check(2);w=ops[0].size*8
         if w not in (8,16,32,64):err('unsupported integer width')
         fs=ALL_FLAGS if mn in ('add','sub','cmp') else LOGIC_FLAGS
         if mn in ('cmp','test'):
-            a,_=read(ops[0],w);c,_=read(ops[1],w);b.binary('sub' if mn=='cmp' else 'and',a,c,w,True)
-            return go(nxt,facts.with_flags(fs))
+            a,av=read(ops[0],w);c,cv=read(ops[1],w);op='sub' if mn=='cmp' else 'and'
+            b.binary(op,a,c,w,True);known=()
+            if allow_linux_runtime and av is not None and cv is not None:
+                from .ir.reference import alu_flags
+                _,computed=alu_flags(op,w,av,cv)
+                aliases={'ZF':'zero','SF':'sign','PF':'parity','CF':'borrow','OF':'overflow','AF':'aux'}
+                known=tuple((flag,computed.get(name,False)) for flag,name in aliases.items() if flag in fs)
+            return go(nxt,facts.with_flags(fs,known))
         dst,w,lsb=reg(ops[0])
         if mn=='xor' and ops[1].type==X86_OP_REG and ops[0].reg==ops[1].reg:
             v=b.binary(mn,b.const(0,w),b.const(0,w),w,True);b.write(dst,v,lsb)
@@ -341,7 +398,7 @@ def lower(ins,facts,returns=(),*,allow_read=False,allow_vector=False,allow_linux
         b.write(dst,b.binary(m,a,b.const(1,w),w,True,preserve_cf=True),lsb)
         if k is not None:k=(k+(1 if mn=='inc' else -1))&ir.mask(w)
         flags=(ALL_FLAGS-{'CF'})|(facts.flags&{'CF'})
-        return go(nxt,facts.put(dst,k,w=w,lsb=lsb).with_flags(flags))
+        return go(nxt,facts.put(dst,k,w=w,lsb=lsb).with_flags(flags,(('CF',facts.flag_value('CF')),)))
     if mn in ('not','neg'):
         check(1);dst,w,lsb=reg(ops[0]);a,k=read(ops[0],w)
         v=b.binary('xor',a,b.const(ir.mask(w),w),w) if mn=='not' else b.binary('sub',b.const(0,w),a,w,True)
@@ -383,8 +440,8 @@ def lower(ins,facts,returns=(),*,allow_read=False,allow_vector=False,allow_linux
         if len(ops)!=0 and not (tuple(ins.opcode[:2])==(0x0f,0x1f) and ((ins.modrm>>3)&7)==0):err('unsupported NOP encoding')
         return go(nxt,facts)
     if mn=='call':
-        check(1);dest=target(ops[0])
-        if bytes(ins.bytes[:1])!=b'\xe8' or ins.size!=5:err('only near rel32 call supported')
+        check(1);dest=target(ops[0],'call')
+        if ops[0].type==X86_OP_IMM and (bytes(ins.bytes[:1])!=b'\xe8' or ins.size!=5):err('only near rel32 call supported')
         if 'rsp' not in facts.defined:err('undefined guest RSP')
         if len(returns)>=MAX_CALL_DEPTH:err('static call depth exceeds limit (recursive calls unsupported)')
         context=returns+(nxt,)
@@ -396,9 +453,15 @@ def lower(ins,facts,returns=(),*,allow_read=False,allow_vector=False,allow_linux
         if 'rsp' not in facts.defined:err('undefined guest RSP')
         dest,context=returns[-1],returns[:-1]
         return block(ir.Ret(ir.Key(dest,context),dest,'rsp'),[(dest,context,facts)],True)
-    if mn=='jmp':check(1);return go(target(ops[0]),facts)
+    if mn=='jmp':check(1);return go(target(ops[0],'jmp'),facts)
     if mn.startswith('j') and mn!='jmp':
         check(1);dest=target(ops[0]);v=condition(mn[1:])
+        resolved=known_condition(v)
+        if resolved is not None:
+            chosen=dest if resolved else nxt
+            actual=b.select(v,b.const(dest),b.const(nxt))
+            b.ops.append(ir.CheckTarget(actual,chosen))
+            return go(chosen,facts)
         return block(ir.Branch(v,ir.Key(dest,returns),ir.Key(nxt,returns)),[(dest,returns,facts),(nxt,returns,facts)])
     if mn=='syscall':
         check(0)
@@ -425,11 +488,12 @@ def lower(ins,facts,returns=(),*,allow_read=False,allow_vector=False,allow_linux
     err('instruction unsupported')
 
 def lift_x86_image(image,*,allow_read=False,linux_entry=False,allow_vector=False,allow_linux_runtime=False):
+    if getattr(image,'tls',None) is not None and not (linux_entry and allow_linux_runtime):raise Unsupported('TLS metadata requires explicit Linux runtime and entry profile')
     if (linux_entry or allow_linux_runtime) and image.machine!=62:raise Unsupported('Linux entry profile requires static x86-64 guest')
     initial=(('rsp',STACK_TOP,MASK),)+tuple((r,0,MASK) for r in LINUX_ENTRY_ZERO if linux_entry)
     cap=Cs(CS_ARCH_X86,CS_MODE_64);cap.detail=True
     if any(s.vaddr<STACK_TOP and STACK_LO<s.vaddr+s.memsz for s in image.segments):raise Unsupported('ELF overlaps synthetic stack')
-    entry=(image.entry,());facts_at={entry:Facts(frozenset(r for r,_,_ in initial),rax=0 if linux_entry else None)};pending=deque([entry]);queued={entry}
+    entry=(image.entry,());facts_at={entry:Facts(frozenset(r for r,_,_ in initial),rax=0 if linux_entry else None,constants=tuple((r,0) for r in LINUX_ENTRY_ZERO if r!='rax') if linux_entry and allow_linux_runtime else (),track_constants=allow_linux_runtime)};pending=deque([entry]);queued={entry}
     insns,owners,bodies={},{},{};has_memory=False
     while pending:
         node=pending.popleft();queued.remove(node);pc,returns=node
@@ -454,6 +518,7 @@ def lift_x86_image(image,*,allow_read=False,linux_entry=False,allow_vector=False
     ir.validate(program);return program
 
 def lift_x86_dynamic(image):
+    if getattr(image,'tls',None) is not None:raise Unsupported('TLS metadata unsupported by dynamic-call lifter')
     """Opt-in bounded context-insensitive direct-call graph with checked runtime returns.
 
     Discover and analyze code by function owner, propagate only actual reachable

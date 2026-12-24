@@ -69,7 +69,7 @@ def translate(source: Path, output: Path, target: str, *, opt_verify: bool = Fal
         raise ValueError("Input and output must be different files")
     if output.exists():
         raise ValueError("Output exists; choose a new output path")
-    image = load_supported_elf(source)
+    image = load_supported_elf(source,allow_tls_metadata=True) if allow_linux_runtime and guest_argv is not None else load_supported_elf(source)
     if allow_linux_runtime and (freestanding or dynamic_calls or opt_verify): raise ValueError("virtual Linux runtime AOT opt-in does not support freestanding, dynamic calls or optimizer proof yet")
     if allow_vector and (freestanding or dynamic_calls or opt_verify): raise ValueError("vector AOT opt-in does not support freestanding, dynamic calls or optimization proof yet")
     if freestanding and target!="aarch64": raise ValueError("freestanding output bridge requires AArch64 target")

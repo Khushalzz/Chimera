@@ -376,6 +376,7 @@ def emit_c(p:ir.Program,*,freestanding=False)->str:
             elif type(op) is ir.Select:body.append(define(op.out,f'{atom(op.cond)} ? {atom(op.yes)} : {atom(op.no)}'))
             elif type(op) is ir.Load:body.append(define(op.out,f'guest_load({atom(op.addr)},{op.out.ty//8},{pc})'))
             elif type(op) is ir.FSLoad:body.append(define(op.out,f'guest_fs_load({u64(op.disp)},{op.out.ty//8},{pc})'))
+            elif type(op) is ir.CheckTarget:body.append(f'if ((uint64_t)({atom(op.src)}) != {u64(op.expected)}) {{ fputs("CHIMERA: guest indirect target mismatch\\n",stderr); _exit(125); }}')
             elif type(op) is ir.Store:body.append(f'guest_store({atom(op.addr)},{op.src.ty//8},{atom(op.src)},{pc});')
             elif type(op) is ir.Push64:
                 body.append(check_reg(op.stack_reg,ir.mask(64)));body.append(f'guest_push64(&r_{op.stack_reg},{atom(op.src)},{pc});')

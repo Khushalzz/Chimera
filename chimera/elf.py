@@ -27,6 +27,8 @@ class ElfImage:
     machine: int = 62
     phdr: tuple[int,int,int] | None = None
     phdr_issue: str | None = None
+    # Explicit loader metadata only; PT_LOAD mappings are unchanged.
+    tls: TLSMetadata | None = None
 
     def read_exec(self, addr: int, max_bytes: int) -> bytes:
         """Read at most max_bytes from one file-backed executable segment."""
@@ -153,9 +155,20 @@ def _parse_elf(path: str | Path, *, machine: int, inspect_tls: bool):
     return image,tls
 
 
-def load_elf(path: str | Path, *, machine: int = 62) -> ElfImage:
-    """Strict admission: PT_TLS remains unsupported, metadata never maps bytes."""
-    return _parse_elf(path,machine=machine,inspect_tls=False)[0]
+def load_elf(path: str | Path, *, machine: int = 62, allow_tls_metadata: bool = False) -> ElfImage:
+    """Static admission; TLS requires explicit x86 metadata opt-in.
+
+    Only validated PT_LOAD bytes are mapped. The guest runtime initializes
+    its own TLS; no synthetic thread pointer or TCB is created here.
+    """
+    if type(allow_tls_metadata) is not bool:raise ValueError('invalid TLS metadata opt-in')
+    if allow_tls_metadata and machine!=62:raise ValueError('TLS metadata load requires static x86-64')
+    image,tls=_parse_elf(path,machine=machine,inspect_tls=allow_tls_metadata)
+    if tls is None:return image
+    if image.phdr is None:raise ValueError('TLS metadata load requires uniquely readable PHDR table')
+    if tls.memsz>4*1024*1024 or tls.align>4*1024*1024:
+        raise ValueError('TLS template exceeds bounded runtime metadata limit')
+    return ElfImage(image.entry,image.segments,image.machine,image.phdr,image.phdr_issue,tls)
 
 
 def inspect_static_elf(path: str | Path, *, machine: int = 62) -> StaticELFMetadata:
@@ -165,8 +178,8 @@ def inspect_static_elf(path: str | Path, *, machine: int = 62) -> StaticELFMetad
 
 
 def load_arm_elf(path):return load_elf(path,machine=183)
-def load_supported_elf(path):
+def load_supported_elf(path,*,allow_tls_metadata=False):
     with Path(path).open('rb') as f:h=f.read(20)
     if len(h)<20 or h[:7]!=b'\x7fELF\x02\x01\x01':raise ValueError('requires ELF64 little-endian version 1')
     machine=struct.unpack_from('<H',h,18)[0]
-    return load_elf(path,machine=machine)
+    return load_elf(path,machine=machine,allow_tls_metadata=allow_tls_metadata)
