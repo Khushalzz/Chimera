@@ -94,6 +94,9 @@ def translate(source: Path, output: Path, target: str) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     argv=list(sys.argv[1:] if argv is None else argv)
+    if argv and argv[0]=='leaf':
+        from .leaf import main as leaf_main
+        return leaf_main(argv[1:])
     if argv and argv[0]=='probe':
         from .metadata import main as metadata_main
         return metadata_main(argv[1:])

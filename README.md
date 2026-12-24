@@ -54,6 +54,18 @@ python -m chimera run /path/to/foreign.elf --backend qemu --trust-input --sysroo
 
 The native backend requires compatible CPU/OS; QEMU-user is an **external** installed compatibility runner, not CHIMERA AOT or a sandbox. Explicit AOT runs are available with `--backend aot` for the currently admitted subset and do not support guest arguments. No post-launch fallback, implicit downloads, or automatic installs. Plan admission is advisory, not proof of execution or safety. ELF, PE, Mach-O and APK metadata probes are read-only, with no archive extraction; **PE/Mach-O/APK execution is not yet implemented.**
 
+## Experimental shared-IR leaf JIT (staging proof)
+
+A separate pure leaf-function pipeline now supports explicit raw function bytes lifted from x86-64 SysV or AArch64 AAPCS64 into the same typed 32/64-bit bitvector IR. It provides defined-register validation, a Python reference evaluator, LLVM host-native JIT and native target relocatable object emission. No memory, flags observable by the caller, indirect control flow, or automatic ELF function discovery. Whole-program AOT still uses the existing direct C path; this is **not the full guest IR or production DBT**.
+
+```sh
+python -m pip install -r requirements-jit.txt
+python -m chimera leaf owned-function.bin --guest x86_64 --argc 2 --backend jit --args 40 2
+python -m chimera leaf owned-function.bin --guest x86_64 --argc 2 --backend object --target aarch64 --output new-leaf.o
+```
+
+The input is exact raw bytes of a known admitted pure function including its terminal return, not an arbitrary executable. The object is relocatable, not a standalone application. The native JIT uses internally generated verified LLVM IR, not externally supplied code.
+
 ## Research roadmap
 
 Arancini ([ASPLOS 2026](https://github.com/binary-translation/arancini-exploration)) already combines static and dynamic cross-ISA translation. [ElevatorII](https://arxiv.org/abs/2611.19577) demonstrates fully static x86-64 to AArch64 recompilation with a substantial code-size tradeoff. [QEMU TCG](https://www.qemu.org/docs/master/devel/tcg.html), [Remill](https://github.com/lifting-bits/remill), FEX and Box64 are additional foundations and comparators. Cross-ISA translation itself is not a new invention.
