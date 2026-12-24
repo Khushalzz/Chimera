@@ -9,6 +9,7 @@ from .ir import schema as s
 from .elf import Segment,PF_R,PF_W
 from .memory import GuestMemory,MemoryFault
 from .virtual_stdin import input_for_program
+from .virtual_linux_runtime import VirtualLinuxRuntime
 from .jit import _backend,BackendUnavailable,backend_status
 
 MAX_BLOCKS=512
@@ -22,10 +23,15 @@ CALL=0xfffffffb
 RET=0xfffffffa
 STACKFAULT=0xfffffff9
 READ=0xfffffff8
+ARCH_PRCTL=0xfffffff7
+SET_TID=0xfffffff6
+MMAP_ANON=0xfffffff5
+SYSCALL_MARKERS={'read':READ,'write':WRITE,'arch_prctl':ARCH_PRCTL,'set_tid_address':SET_TID,'mmap_anon':MMAP_ANON}
 LOAD_CB=ctypes.CFUNCTYPE(ctypes.c_uint32,ctypes.c_uint64,ctypes.c_uint32)
 STORE_CB=ctypes.CFUNCTYPE(ctypes.c_uint32,ctypes.c_uint64,ctypes.c_uint32,ctypes.c_uint64)
 VLOAD_CB=ctypes.CFUNCTYPE(ctypes.c_uint32,ctypes.c_uint64,ctypes.c_uint32)
 VSTORE_CB=ctypes.CFUNCTYPE(ctypes.c_uint32,ctypes.c_uint64,ctypes.c_uint32,ctypes.c_uint64,ctypes.c_uint64)
+FSLOAD_CB=ctypes.CFUNCTYPE(ctypes.c_uint32,ctypes.c_int64,ctypes.c_uint32)
 SCALAR=(s.ReadReg,s.WriteReg,s.ReadFlag,s.WriteFlag,s.Alu,s.Cast,s.BoolNot,s.Select,s.Load,s.Store,s.Push64,s.Pop64)
 TERMS=(s.Goto,s.Branch,s.Exit,s.Syscall,s.Call,s.Ret,s.LinkCall,s.LinkRet)
 class DBTUnsupported(ValueError):pass
@@ -43,16 +49,17 @@ class DBTResult:
     memory_reads:int=0
     memory_writes:int=0
 
-def admit(p:s.Program,*,allow_vectors:bool=False)->None:
+def admit(p:s.Program,*,allow_vectors:bool=False,allow_linux_runtime:bool=False)->None:
     s.validate(p)
-    if p.linux_runtime:raise DBTUnsupported('virtual Linux runtime unsupported by DBT')
+    if type(allow_linux_runtime) is not bool:raise ValueError('invalid DBT Linux runtime mode')
+    if p.linux_runtime and not allow_linux_runtime:raise DBTUnsupported('virtual Linux runtime unsupported by DBT without explicit opt-in')
     if type(allow_vectors) is not bool:raise ValueError('invalid DBT vector mode')
     if s.has_vector_ir(p) and not allow_vectors:raise DBTUnsupported('v128 DBT lowering unsupported without explicit opt-in')
     if len(p.blocks)>MAX_BLOCKS:raise DBTUnsupported('DBT block cap exceeded')
     for b in p.blocks:
         if type(b.terminator) not in TERMS:raise DBTUnsupported(f'DBT unsupported terminator {type(b.terminator).__name__}')
         for op in b.effects:
-            if type(op) not in SCALAR and not (allow_vectors and type(op) in s.VECTOR_EFFECTS):raise DBTUnsupported(f'DBT unsupported effect {type(op).__name__}')
+            if type(op) not in SCALAR and not (allow_vectors and type(op) in s.VECTOR_EFFECTS) and not (p.linux_runtime and allow_linux_runtime and type(op) is s.FSLoad):raise DBTUnsupported(f'DBT unsupported effect {type(op).__name__}')
 
 class GuestState:
     """Fixed value/known-mask arrays; Python GuestMemory owns bounded byte mappings."""
@@ -64,6 +71,7 @@ class GuestState:
         self.exit_slot=2*n+2*len(s.FLAGS);self.arg_slots=tuple(range(self.exit_slot+1,self.exit_slot+4))
         self.mem_slot=self.exit_slot+4
         self.vector_mode=s.has_vector_ir(p)
+        self.runtime_mode=p.linux_runtime
         # Append vector slots; existing scalar-only ABI/layout is unchanged.
         start=self.exit_slot+5
         self.vector_slots={r.name:(start+3*i,start+3*i+1,start+3*i+2)
@@ -74,6 +82,10 @@ class GuestState:
             self.vector_mem_slots=(nwords,nwords+1)
             self.named_fault_slot=nwords+2
             nwords+=3
+        # Preserve every preexisting scalar/vector slot index. Only the
+        # opt-in runtime needs three additional syscall argument words.
+        if self.runtime_mode:
+            self.arg_slots+=tuple(range(nwords,nwords+3));nwords+=3
         self.words=(ctypes.c_uint64*nwords)()
         for name,data in p.initial_vectors:
             if data is not None:
@@ -87,6 +99,7 @@ class GuestState:
         segments=list(p.segments);self.stack=p.stack
         if p.stack:segments.append(Segment(p.stack.base,b'',p.stack.size,PF_R|PF_W))
         self.memory=GuestMemory(segments);self.pc=p.entry
+        self.runtime=VirtualLinuxRuntime(self.memory) if self.runtime_mode else None
         self.stack_defined=bytearray(p.stack.size) if p.stack else None
         if p.stack is not None and p.stack.initial:
             n=len(p.stack.initial);self.memory.write(p.stack.top-n,p.stack.initial)
@@ -96,6 +109,7 @@ class GuestState:
         self.load_cb=LOAD_CB(self._load_callback);self.store_cb=STORE_CB(self._store_callback)
         self.vload_cb=VLOAD_CB(self._vload_callback) if self.vector_mode else None
         self.vstore_cb=VSTORE_CB(self._vstore_callback) if self.vector_mode else None
+        self.fsload_cb=FSLOAD_CB(self._fsload_callback) if self.runtime_mode else None
     def set_reg(self,name,value):
         m=s.mask(self.widths[name]);self.words[self.regs[name]]=value&m;self.words[self.known[name]]=m
     def read_reg64(self,name):
@@ -144,6 +158,14 @@ class GuestState:
         try:self.store_memory(addr,width,value);self.memory_writes+=1;return 1
         except DBTFault as e:self.memory_error=str(e);return 0
         except BaseException:self.memory_error='DBT memory service failed';return 0
+    def _fsload_callback(self,disp,width):
+        try:
+            try:addr=self.runtime.fs_address(disp,width)
+            except MemoryFault as e:raise DBTFault('invalid virtual FS read') from e
+            self.words[self.mem_slot]=int.from_bytes(self.read_memory(addr,width),'little')
+            self.memory_reads+=1;return 1
+        except DBTFault as e:self.memory_error=str(e);return 0
+        except BaseException:self.memory_error='DBT virtual FS service failed';return 0
     def _vector_alignment(self,addr,alignment):
         if alignment not in (1,16):raise DBTFault('unsupported DBT vector alignment')
         if addr%alignment:raise DBTFault(f'guest vector alignment fault at PC 0x{self.pc.pc:x}')
@@ -167,7 +189,7 @@ class GuestState:
         except DBTFault as e:self.memory_error=str(e);return 0
         except BaseException:self.memory_error='DBT memory service failed';return 0
     def close(self):
-        self.load_cb=None;self.store_cb=None;self.vload_cb=None;self.vstore_cb=None
+        self.load_cb=None;self.store_cb=None;self.vload_cb=None;self.vstore_cb=None;self.fsload_cb=None
 
 class NativeBlock:
     def __init__(self,engine,module,fn,owns_engine=True,named_faults=()):
@@ -175,10 +197,12 @@ class NativeBlock:
         self.owns_engine=owns_engine;self.named_faults=tuple(named_faults)
     def __call__(self,state):
         if self.fn is None:raise RuntimeError('closed native block')
+        args=[state.words,state.load_cb,state.store_cb]
         if state.vector_mode:
             state.words[state.named_fault_slot]=0
-            return int(self.fn(state.words,state.load_cb,state.store_cb,state.vload_cb,state.vstore_cb))
-        return int(self.fn(state.words,state.load_cb,state.store_cb))
+            args.extend((state.vload_cb,state.vstore_cb))
+        if state.runtime_mode:args.append(state.fsload_cb)
+        return int(self.fn(*args))
     def close(self):
         # No ctypes function may be called once its code has been released.
         self.fn=None;self.module=None
@@ -217,6 +241,9 @@ def _compile(block,state,indices,shared=None):
     if state.vector_mode:
         argtypes.extend((ir.FunctionType(i32,[i64,i32]).as_pointer(),
                          ir.FunctionType(i32,[i64,i32,i64,i64]).as_pointer()))
+    fsload_index=None
+    if state.runtime_mode:
+        fsload_index=len(argtypes);argtypes.append(ir.FunctionType(i32,[i64,i32]).as_pointer())
     fn=ir.Function(mod,ir.FunctionType(i32,argtypes),name=symbol)
     entry=fn.append_basic_block('entry');bad=fn.append_basic_block('undefined_state');bad_mem=fn.append_basic_block('checked_memory_fault');bad_stack=fn.append_basic_block('checked_stack_fault')
     ir.IRBuilder(bad).ret(ir.Constant(i32,FAULT));ir.IRBuilder(bad_mem).ret(ir.Constant(i32,MEMFAULT));ir.IRBuilder(bad_stack).ret(ir.Constant(i32,STACKFAULT))
@@ -318,6 +345,11 @@ def _compile(block,state,indices,shared=None):
             ok=b.call(fn.args[1],[atom(op.addr),const(op.out.ty//8,i32)])
             guard(b.icmp_unsigned('==',ok,const(1,i32)),bad_mem)
             v=get(state.mem_slot);define(op.out,v if op.out.ty==64 else b.trunc(v,ty(op.out.ty)))
+        elif type(op) is s.FSLoad:
+            if fsload_index is None:raise DBTUnsupported('virtual FS load without runtime mode')
+            ok=b.call(fn.args[fsload_index],[const(op.disp&s.mask(64)),const(op.out.ty//8,i32)])
+            guard(b.icmp_unsigned('==',ok,const(1,i32)),bad_mem)
+            v=get(state.mem_slot);define(op.out,v if op.out.ty==64 else b.trunc(v,ty(op.out.ty)))
         elif type(op) is s.Store:
             ok=b.call(fn.args[2],[atom(op.addr),const(op.src.ty//8,i32),as64(atom(op.src))])
             guard(b.icmp_unsigned('==',ok,const(1,i32)),bad_mem)
@@ -367,12 +399,13 @@ def _compile(block,state,indices,shared=None):
     elif type(t) is s.Exit:put(state.exit_slot,b.and_(atom(t.status),const(255)));b.ret(const(EXIT,i32))
     elif type(t) is s.Syscall:
         for slot,a in zip(state.arg_slots,t.args):put(slot,atom(a))
-        b.ret(const(READ if t.service=='read' else WRITE,i32))
+        b.ret(const(SYSCALL_MARKERS[t.service],i32))
     elif type(t) in (s.Call,s.LinkCall):b.ret(const(CALL,i32))
     elif type(t) in (s.Ret,s.LinkRet):b.ret(const(RET,i32))
     else:raise DBTUnsupported('unsupported native terminator')
     module=llvm.parse_assembly(str(mod));module.verify()
     callback_types=(LOAD_CB,STORE_CB,VLOAD_CB,VSTORE_CB) if state.vector_mode else (LOAD_CB,STORE_CB)
+    if state.runtime_mode:callback_types+=(FSLOAD_CB,)
     sig=ctypes.CFUNCTYPE(ctypes.c_uint32,ctypes.POINTER(ctypes.c_uint64),*callback_types)
     if shared is not None:
         addr=shared.add(module,symbol)
@@ -387,8 +420,8 @@ def _compile(block,state,indices,shared=None):
         engine.close()
         raise
 
-def execute(p:s.Program,*,max_steps:int=MAX_STEPS,output_limit:int=MAX_OUTPUT,timeout:float=30.0,stdin:bytes|None=None,shared_engine:bool=False,allow_vectors:bool=False)->DBTResult:
-    admit(p,allow_vectors=allow_vectors)
+def execute(p:s.Program,*,max_steps:int=MAX_STEPS,output_limit:int=MAX_OUTPUT,timeout:float=30.0,stdin:bytes|None=None,shared_engine:bool=False,allow_vectors:bool=False,allow_linux_runtime:bool=False)->DBTResult:
+    admit(p,allow_vectors=allow_vectors,allow_linux_runtime=allow_linux_runtime)
     if type(shared_engine) is not bool:raise ValueError('invalid DBT engine mode')
     virtual_input=input_for_program(p,stdin)
     if type(max_steps) is not int or not 1<=max_steps<=MAX_STEPS:raise ValueError('invalid DBT step budget')
@@ -421,10 +454,14 @@ def execute(p:s.Program,*,max_steps:int=MAX_STEPS,output_limit:int=MAX_OUTPUT,ti
                 raise DBTFault('undefined architectural state')
             if action==STACKFAULT:raise DBTFault('synthetic stack bounds fault')
             if action==EXIT and type(t) is s.Exit:return finish(int(state.words[state.exit_slot]))
-            if type(t) is s.Syscall and action==(READ if t.service=='read' else WRITE):
-                fd,addr,count=(int(state.words[i]) for i in state.arg_slots)
-                if t.service=='read':result=virtual_input.read_into(fd,addr,count,state.store_bytes)
+            if type(t) is s.Syscall and action==SYSCALL_MARKERS[t.service]:
+                args=tuple(int(state.words[i]) for i in state.arg_slots[:len(t.args)])
+                if t.service=='arch_prctl':result=state.runtime.arch_prctl(*args,store_bytes=state.store_bytes)
+                elif t.service=='set_tid_address':result=state.runtime.set_tid_address(*args)
+                elif t.service=='mmap_anon':result=state.runtime.mmap_anon(*args)
+                elif t.service=='read':result=virtual_input.read_into(*args,state.store_bytes)
                 else:
+                    fd,addr,count=args
                     if fd not in (1,2):raise DBTFault('only stdout/stderr supported by write shim')
                     if count>output_limit-len(out)-len(err):raise DBTFault('DBT output budget exceeded')
                     data=state.read_memory(addr,count);(out if fd==1 else err).extend(data);result=count
