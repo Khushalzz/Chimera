@@ -16,7 +16,10 @@ MAX_OUTPUT=4*1024*1024
 FAULT=0xffffffff
 EXIT=0xfffffffe
 WRITE=0xfffffffd
-SCALAR=(s.ReadReg,s.WriteReg,s.ReadFlag,s.WriteFlag,s.Alu,s.Cast,s.BoolNot,s.Select)
+MEMFAULT=0xfffffffc
+LOAD_CB=ctypes.CFUNCTYPE(ctypes.c_uint32,ctypes.c_uint64,ctypes.c_uint32)
+STORE_CB=ctypes.CFUNCTYPE(ctypes.c_uint32,ctypes.c_uint64,ctypes.c_uint32,ctypes.c_uint64)
+SCALAR=(s.ReadReg,s.WriteReg,s.ReadFlag,s.WriteFlag,s.Alu,s.Cast,s.BoolNot,s.Select,s.Load,s.Store)
 TERMS=(s.Goto,s.Branch,s.Exit,s.Syscall)
 class DBTUnsupported(ValueError):pass
 class DBTFault(ValueError):pass
@@ -30,6 +33,8 @@ class DBTResult:
     fault:str|None
     compiled_blocks:int
     hot_counts:tuple[tuple[int,int],...]
+    memory_reads:int=0
+    memory_writes:int=0
 
 def admit(p:s.Program)->None:
     s.validate(p)
@@ -48,33 +53,66 @@ class GuestState:
         self.flags={name:2*n+i for i,name in enumerate(s.FLAGS)}
         self.flag_known={name:2*n+len(s.FLAGS)+i for i,name in enumerate(s.FLAGS)}
         self.exit_slot=2*n+2*len(s.FLAGS);self.arg_slots=tuple(range(self.exit_slot+1,self.exit_slot+4))
-        self.words=(ctypes.c_uint64*(self.exit_slot+4))()
+        self.mem_slot=self.exit_slot+4
+        self.words=(ctypes.c_uint64*(self.exit_slot+5))()
         for name,v,k in p.initial_regs:self.words[self.regs[name]]=v;self.words[self.known[name]]=k
         for name,v in p.initial_flags:
             if v is not None:self.words[self.flags[name]]=int(v);self.words[self.flag_known[name]]=1
         segments=list(p.segments);self.stack=p.stack
         if p.stack:segments.append(Segment(p.stack.base,b'',p.stack.size,PF_R|PF_W))
         self.memory=GuestMemory(segments);self.pc=p.entry
+        self.stack_defined=bytearray(p.stack.size) if p.stack else None
+        self.memory_error=None;self.memory_reads=0;self.memory_writes=0
+        # These trusted function pointers are supplied by the host, never by guest values.
+        self.load_cb=LOAD_CB(self._load_callback);self.store_cb=STORE_CB(self._store_callback)
     def set_reg(self,name,value):
         m=s.mask(self.widths[name]);self.words[self.regs[name]]=value&m;self.words[self.known[name]]=m
+    def _stack_offset(self,addr,count):
+        st=self.stack
+        return addr-st.base if st and st.base<=addr<st.top and count<=st.top-addr else None
     def read_memory(self,addr,count):
         if count==0:return b''
-        if self.stack and self.stack.base<=addr<self.stack.top:
-            raise DBTFault('undefined synthetic stack read')
-        try:return self.memory.read(addr,count)
-        except MemoryFault as e:raise DBTFault(f'guest memory fault: {e}') from e
+        try:data=self.memory.read(addr,count)
+        except MemoryFault as e:raise DBTFault(f'guest memory fault at PC 0x{self.pc.pc:x}: {e}') from e
+        off=self._stack_offset(addr,count)
+        if off is not None and 0 in self.stack_defined[off:off+count]:raise DBTFault('undefined synthetic stack read')
+        return data
+    def store_memory(self,addr,width,value):
+        if width not in (1,2,4,8):raise DBTFault('unsupported DBT memory width')
+        data=(value&s.mask(8*width)).to_bytes(width,'little')
+        try:self.memory.write(addr,data)
+        except MemoryFault as e:raise DBTFault(f'guest memory fault at PC 0x{self.pc.pc:x}: {e}') from e
+        off=self._stack_offset(addr,width)
+        if off is not None:self.stack_defined[off:off+width]=b'\x01'*width
+    def _load_callback(self,addr,width):
+        # No Python exception may escape a ctypes callback: the native result is explicit.
+        try:
+            if width not in (1,2,4,8):raise DBTFault('unsupported DBT memory width')
+            self.words[self.mem_slot]=int.from_bytes(self.read_memory(addr,width),'little')
+            self.memory_reads+=1;return 1
+        except DBTFault as e:self.memory_error=str(e);return 0
+        except BaseException:self.memory_error='DBT memory service failed';return 0
+    def _store_callback(self,addr,width,value):
+        try:self.store_memory(addr,width,value);self.memory_writes+=1;return 1
+        except DBTFault as e:self.memory_error=str(e);return 0
+        except BaseException:self.memory_error='DBT memory service failed';return 0
+    def close(self):
+        self.load_cb=None;self.store_cb=None
 
 class NativeBlock:
     def __init__(self,engine,module,fn):self.engine,self.module,self.fn=engine,module,fn
-    def __call__(self,state):return int(self.fn(state.words))
+    def __call__(self,state):return int(self.fn(state.words,state.load_cb,state.store_cb))
 
 def _compile(block,state,indices):
     llvm,ir,tm,triple=_backend()
     i64=ir.IntType(64);i32=ir.IntType(32);i1=ir.IntType(1)
     mod=ir.Module(name='chimera_dbt');mod.triple=triple;mod.data_layout=str(tm.target_data)
-    fn=ir.Function(mod,ir.FunctionType(i32,[i64.as_pointer()]),name='chimera_block')
-    entry=fn.append_basic_block('entry');bad=fn.append_basic_block('undefined_state')
-    ir.IRBuilder(bad).ret(ir.Constant(i32,FAULT));b=ir.IRBuilder(entry);values={};guards=0
+    load_ty=ir.FunctionType(i32,[i64,i32]).as_pointer()
+    store_ty=ir.FunctionType(i32,[i64,i32,i64]).as_pointer()
+    fn=ir.Function(mod,ir.FunctionType(i32,[i64.as_pointer(),load_ty,store_ty]),name='chimera_block')
+    entry=fn.append_basic_block('entry');bad=fn.append_basic_block('undefined_state');bad_mem=fn.append_basic_block('checked_memory_fault')
+    ir.IRBuilder(bad).ret(ir.Constant(i32,FAULT));ir.IRBuilder(bad_mem).ret(ir.Constant(i32,MEMFAULT))
+    b=ir.IRBuilder(entry);values={};guards=0
     def const(v,ty=i64):return ir.Constant(ty,v)
     def ty(t):return i1 if t=='bool' else ir.IntType(t)
     def ptr(slot):return b.gep(fn.args[0],[const(slot,i32)],inbounds=True)
@@ -83,9 +121,9 @@ def _compile(block,state,indices):
     def as64(v):return v if v.type==i64 else b.zext(v,i64)
     def atom(a):return const(int(a.value),ty(a.ty)) if type(a) is s.Const else values[a.id]
     def define(v,result):values[v.id]=result
-    def guard(ok):
+    def guard(ok,fault_block=None):
         nonlocal guards
-        guards+=1;follow=fn.append_basic_block(f'checked{guards}');b.cbranch(ok,follow,bad);b.position_at_end(follow)
+        guards+=1;follow=fn.append_basic_block(f'checked{guards}');b.cbranch(ok,follow,bad if fault_block is None else fault_block);b.position_at_end(follow)
     def nz(v):return b.icmp_unsigned('!=',v,const(0,v.type))
     for op in block.effects:
         if type(op) is s.ReadReg:
@@ -130,6 +168,13 @@ def _compile(block,state,indices):
             method={'trunc':b.trunc,'zext':b.zext,'sext':b.sext}[op.kind];define(op.out,method(atom(op.src),ty(op.out.ty)))
         elif type(op) is s.BoolNot:define(op.out,b.xor(atom(op.src),const(1,i1)))
         elif type(op) is s.Select:define(op.out,b.select(atom(op.cond),atom(op.yes),atom(op.no)))
+        elif type(op) is s.Load:
+            ok=b.call(fn.args[1],[atom(op.addr),const(op.out.ty//8,i32)])
+            guard(b.icmp_unsigned('==',ok,const(1,i32)),bad_mem)
+            v=get(state.mem_slot);define(op.out,v if op.out.ty==64 else b.trunc(v,ty(op.out.ty)))
+        elif type(op) is s.Store:
+            ok=b.call(fn.args[2],[atom(op.addr),const(op.src.ty//8,i32),as64(atom(op.src))])
+            guard(b.icmp_unsigned('==',ok,const(1,i32)),bad_mem)
         else:raise DBTUnsupported('unsupported native effect')
     t=block.terminator
     if type(t) is s.Goto:b.ret(const(indices[t.target],i32))
@@ -143,7 +188,7 @@ def _compile(block,state,indices):
     engine=llvm.create_mcjit_compiler(llvm.parse_assembly(''),tm);engine.add_module(module);engine.finalize_object()
     addr=engine.get_function_address('chimera_block')
     if not addr:raise BackendUnavailable('LLVM did not produce callable block')
-    sig=ctypes.CFUNCTYPE(ctypes.c_uint32,ctypes.POINTER(ctypes.c_uint64))
+    sig=ctypes.CFUNCTYPE(ctypes.c_uint32,ctypes.POINTER(ctypes.c_uint64),LOAD_CB,STORE_CB)
     return NativeBlock(engine,module,sig(addr))
 
 def execute(p:s.Program,*,max_steps:int=MAX_STEPS,output_limit:int=MAX_OUTPUT,timeout:float=30.0)->DBTResult:
@@ -155,7 +200,7 @@ def execute(p:s.Program,*,max_steps:int=MAX_STEPS,output_limit:int=MAX_OUTPUT,ti
     cache={};hits=Counter();out=bytearray();err=bytearray();steps=0;deadline=time.monotonic()+timeout
     def finish(status,fault=None):
         if fault:err.extend(('CHIMERA: '+fault+'\n').encode())
-        return DBTResult(status,bytes(out),bytes(err),steps,fault,len(cache),tuple(sorted(hits.items())))
+        return DBTResult(status,bytes(out),bytes(err),steps,fault,len(cache),tuple(sorted(hits.items())),state.memory_reads,state.memory_writes)
     try:
         while True:
             if time.monotonic()>deadline:raise DBTFault('DBT timeout')
@@ -164,7 +209,8 @@ def execute(p:s.Program,*,max_steps:int=MAX_STEPS,output_limit:int=MAX_OUTPUT,ti
             if cost>max_steps-steps:raise DBTFault('DBT step budget exceeded')
             if i not in cache:cache[i]=_compile(b,state,indices)
             if time.monotonic()>deadline:raise DBTFault('DBT timeout during compilation')
-            steps+=cost;hits[b.key.pc]+=1;action=cache[i](state);t=b.terminator
+            steps+=cost;hits[b.key.pc]+=1;state.memory_error=None;action=cache[i](state);t=b.terminator
+            if state.memory_error is not None or action==MEMFAULT:raise DBTFault(state.memory_error or 'DBT checked memory fault')
             if action==FAULT:raise DBTFault('undefined architectural state')
             if action==EXIT and type(t) is s.Exit:return finish(int(state.words[state.exit_slot]))
             if action==WRITE and type(t) is s.Syscall:
@@ -181,3 +227,4 @@ def execute(p:s.Program,*,max_steps:int=MAX_STEPS,output_limit:int=MAX_OUTPUT,ti
             if action>=len(blocks) or blocks[action].key not in successor:raise DBTFault('native block returned unapproved successor')
             state.pc=blocks[action].key
     except DBTFault as e:return finish(125,str(e))
+    finally:state.close()
