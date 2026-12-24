@@ -94,7 +94,7 @@ def decode(image, cap, pc,*,allow_vector=False):
     prefixes=[x for x in insn.prefix if x]
     # Exact Intel multi-byte no-op padding: 66 90 or 0F 1F /0 with only 66/CS prefixes.
     nop_padding=(insn.mnemonic=='nop' and all(x in (0x66,0x2e) for x in prefixes) and (bytes(insn.bytes)==b'\x66\x90' or (tuple(insn.opcode[:2])==(0x0f,0x1f) and ((insn.modrm>>3)&7)==0)))
-    if prefixes and not nop_padding and (prefixes!=[0x66] or not (insn.mnemonic in ('mov','lea','movzx','movsx','add','sub','and','or','xor','cmp','test','not','neg','imul','shl','sal','shr','sar') or insn.mnemonic.startswith('cmov'))):
+    if prefixes and not nop_padding and (prefixes!=[0x66] or not (insn.mnemonic in ('mov','lea','movzx','movsx','add','sub','and','or','xor','cmp','test','not','neg','inc','dec','imul','shl','sal','shr','sar') or insn.mnemonic.startswith('cmov'))):
         raise Unsupported(f'0x{pc:x}: legacy instruction prefix unsupported')
     return insn
 
@@ -120,16 +120,19 @@ class Builder:
         v=self.value(yes.ty);self.ops.append(ir.Select(v,cond,yes,no));return v
     def boolnot(self,v):
         out=self.value('bool');self.ops.append(ir.BoolNot(out,v));return out
-    def binary(self,m,a,b,w,flags=False):
+    def binary(self,m,a,b,w,flags=False,*,preserve_cf=False):
         out=self.value(w);effects=()
         if flags:
             names=['zero','sign','parity']
-            if m in ('add','sub'):names+=['carry' if m=='add' else 'borrow','overflow','aux']
+            if m in ('add','sub'):
+                if not preserve_cf:names+=['carry' if m=='add' else 'borrow']
+                names+=['overflow','aux']
             effects=tuple((n,self.value('bool')) for n in names)
         self.ops.append(ir.Alu(out,m,a,b,effects))
         if flags:
             values=dict(effects)
             for flag,name in (('ZF','zero'),('SF','sign'),('PF','parity'),('CF','carry' if m=='add' else 'borrow'),('OF','overflow'),('AF','aux')):
+                if flag=='CF' and preserve_cf:continue
                 src=values.get(name)
                 if flag in ('CF','OF') and src is None:src=ir.Const(False,'bool')
                 self.ops.append(ir.WriteFlag(flag,src))
@@ -293,6 +296,20 @@ def lower(ins,facts,returns=(),*,allow_read=False,allow_vector=False):
         a,av=read(ops[0],w);c,cv=read(ops[1],w);v=None
         if av is not None and cv is not None:v={'xor':lambda:av^cv,'add':lambda:av+cv,'sub':lambda:av-cv,'and':lambda:av&cv,'or':lambda:av|cv}[mn]()&ir.mask(w)
         b.write(dst,b.binary(mn,a,c,w,True),lsb);return go(nxt,facts.put(dst,v,w=w,lsb=lsb).with_flags(fs))
+    if mn in ('inc','dec'):
+        check(1);dst,w,lsb=reg(ops[0])
+        # Register-only FE /0,/1 (8-bit) or FF /0,/1 (16/32/64-bit).
+        # Match the legacy opcode bytes and ModRM, not a mnemonic alone.
+        raw=bytes(ins.bytes);i=0
+        if raw and raw[0]==0x66:i+=1
+        if i<len(raw) and 0x40<=raw[i]<=0x4f:i+=1
+        if len(raw)!=i+2 or raw[i]!=(0xfe if w==8 else 0xff) or raw[i+1]>>6!=3 or (raw[i+1]>>3)&7!=(0 if mn=='inc' else 1):
+            err('unsupported INC/DEC register encoding')
+        a,k=read(ops[0],w);m='add' if mn=='inc' else 'sub'
+        b.write(dst,b.binary(m,a,b.const(1,w),w,True,preserve_cf=True),lsb)
+        if k is not None:k=(k+(1 if mn=='inc' else -1))&ir.mask(w)
+        flags=(ALL_FLAGS-{'CF'})|(facts.flags&{'CF'})
+        return go(nxt,facts.put(dst,k,w=w,lsb=lsb).with_flags(flags))
     if mn in ('not','neg'):
         check(1);dst,w,lsb=reg(ops[0]);a,k=read(ops[0],w)
         v=b.binary('xor',a,b.const(ir.mask(w),w),w) if mn=='not' else b.binary('sub',b.const(0,w),a,w,True)
