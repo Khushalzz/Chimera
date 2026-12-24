@@ -5,6 +5,7 @@ from .schema import *
 from .flags import add_full,sub_full,logic_full
 from ..elf import Segment,PF_R,PF_W
 from ..memory import GuestMemory,MemoryFault
+from ..virtual_stdin import input_for_program
 class IRFault(ValueError):pass
 @dataclass(frozen=True,slots=True)
 class EvalResult:
@@ -27,8 +28,9 @@ def alu_flags(op,width,lhs,rhs):
     flags={'zero':bool(z),'sign':bool(s),'parity':bool(p)}
     if op in ('add','sub'):flags.update({('carry' if op=='add' else 'borrow'):bool(c),'overflow':bool(o),'aux':bool(af)})
     return r,flags
-def evaluate(p:Program,*,max_steps:int=1000000,output_limit:int=4*1024*1024)->EvalResult:
+def evaluate(p:Program,*,max_steps:int=1000000,output_limit:int=4*1024*1024,stdin:bytes|None=None)->EvalResult:
     validate(p)
+    virtual_input=input_for_program(p,stdin)
     if type(max_steps) is not int or max_steps<1 or type(output_limit) is not int or output_limit<0:raise ValueError('invalid execution budget')
     widths={x.name:x.width for x in p.registers};regs={name:(0,0) for name in widths}
     for name,val,known in p.initial_regs:regs[name]=(val,known)
@@ -60,12 +62,14 @@ def evaluate(p:Program,*,max_steps:int=1000000,output_limit:int=4*1024*1024)->Ev
         i=stack_offset(addr,size)
         if i is not None and 0 in stack_defined[i:i+size]:raise IRFault('undefined synthetic stack read')
         return data
+    def store_bytes(addr,data):
+        mem.write(addr,data)
+        i=stack_offset(addr,len(data))
+        if i is not None:stack_defined[i:i+len(data)]=b'\x01'*len(data)
     def mem_store(addr,size,value):
         data=(int(value)&mask(size*8)).to_bytes(size,'little')
-        try:mem.write(addr,data)
+        try:store_bytes(addr,data)
         except MemoryFault as exc:raise IRFault(f'guest memory fault at PC 0x{key.pc:x}: {exc}') from exc
-        i=stack_offset(addr,size)
-        if i is not None:stack_defined[i:i+size]=b'\x01'*size
     def push(name,value):
         sp=read_reg(name,0,64);s=p.stack
         if s is None or not s.base+8<=sp<=s.top:raise IRFault('synthetic stack bounds fault')
@@ -127,10 +131,12 @@ def evaluate(p:Program,*,max_steps:int=1000000,output_limit:int=4*1024*1024)->Ev
             elif type(t) is Exit:return EvalResult(atom(t.status)&255,bytes(out),bytes(err),steps)
             elif type(t) is Syscall:
                 fd,addr,count=map(atom,t.args)
-                if fd not in (1,2):raise IRFault('only stdout/stderr supported by write shim')
-                if count>output_limit-len(out)-len(err):raise IRFault('reference output budget exceeded')
-                data=mem_read(addr,count);(out if fd==1 else err).extend(data)
-                write_reg(t.result_reg,count,widths[t.result_reg])
+                if t.service=='read':result=virtual_input.read_into(fd,addr,count,store_bytes)
+                else:
+                    if fd not in (1,2):raise IRFault('only stdout/stderr supported by write shim')
+                    if count>output_limit-len(out)-len(err):raise IRFault('reference output budget exceeded')
+                    data=mem_read(addr,count);(out if fd==1 else err).extend(data);result=count
+                write_reg(t.result_reg,result,widths[t.result_reg])
                 for name,c in t.set_regs:write_reg(name,c.value,widths[name])
                 for name in t.undef_regs:regs[name]=(0,0)
                 for name in t.undef_flags:flags[name]=None
