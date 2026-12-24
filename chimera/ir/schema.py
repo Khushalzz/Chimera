@@ -80,6 +80,11 @@ class Load:
     out:Value
     addr:Atom
 @dataclass(frozen=True,slots=True)
+class CheckTarget:
+    """Compare a guest scalar to one admitted static PC; never a dispatch key."""
+    src:Atom
+    expected:int
+@dataclass(frozen=True,slots=True)
 class FSLoad:
     out:Value
     disp:int
@@ -147,7 +152,7 @@ class VStore:
     alignment:Literal[1,16]=1
 VECTOR_EFFECTS=(VReadReg,VWriteReg,VConst,VMovD,VUnpackLo8,VShuffleLo16,VShuffle32,VLoad,VStore)
 VectorEffect=VReadReg|VWriteReg|VConst|VMovD|VUnpackLo8|VShuffleLo16|VShuffle32|VLoad|VStore
-Effect=ReadReg|WriteReg|ReadFlag|WriteFlag|Alu|Cast|BoolNot|Select|Load|FSLoad|Store|Push64|Pop64|VectorEffect
+Effect=ReadReg|WriteReg|ReadFlag|WriteFlag|Alu|Cast|BoolNot|Select|Load|FSLoad|CheckTarget|Store|Push64|Pop64|VectorEffect
 @dataclass(frozen=True,slots=True)
 class Goto:
     target:Key
@@ -303,7 +308,7 @@ def validate(p:Program)->None:
         def stack_reg(reg):need(p.stack is not None and regs.get(reg)==64,'missing stack or invalid stack register')
         def edge(k,context):need(key_ok(k) and k in keys and k.context==context,'invalid control edge/context')
         need(type(b.effects) is tuple and len(b.effects)<=MAX_EFFECTS,'effect count bounds')
-        for op in b.effects:
+        for effect_index,op in enumerate(b.effects):
             if type(op) is ReadReg:reg_slice(op.reg,op.lsb,op.out.ty);define(op.out)
             elif type(op) is WriteReg:
                 bits=atom(op.src);reg_slice(op.reg,op.lsb,bits)
@@ -325,6 +330,10 @@ def validate(p:Program)->None:
             elif type(op) is BoolNot:atom(op.src,'bool');define(op.out,'bool')
             elif type(op) is Select:atom(op.cond,'bool');atom(op.yes,op.out.ty);atom(op.no,op.out.ty);define(op.out)
             elif type(op) is Load:atom(op.addr,64);need(is_bits(op.out.ty),'invalid load width');define(op.out)
+            elif type(op) is CheckTarget:
+                t=b.terminator
+                need(p.linux_runtime and effect_index==len(b.effects)-1 and type(t) in (Goto,Call) and type(t.target) is Key and uint(op.expected) and op.expected==t.target.pc,'invalid or disabled singleton target check')
+                atom(op.src,64)
             elif type(op) is FSLoad:
                 need(p.linux_runtime and type(op.disp) is int and -(1<<63)<=op.disp<(1<<63) and is_bits(op.out.ty),'invalid or disabled FS load');define(op.out)
             elif type(op) is Store:atom(op.addr,64);need(is_bits(atom(op.src)),'invalid store width')
