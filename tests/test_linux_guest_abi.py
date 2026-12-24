@@ -1,0 +1,69 @@
+import struct
+import unittest
+from chimera.elf import Segment, PF_R, PF_W
+from chimera.memory import MemoryFault
+from chimera.linux_guest_abi import *
+
+class LinuxGuestABI(unittest.TestCase):
+    def test_stack_vectors(self):
+        s=build_entry_stack((b'owned',b'a'),(b'LANG=C',),entry=0x401000,
+                            phdr=(0x400040,56,3))
+        self.assertEqual(s.sp%16,0)
+        self.assertEqual(s.top-s.sp,len(s.initialized))
+        words=struct.unpack_from('<8Q',s.initialized)
+        self.assertEqual(words[0],2)
+        self.assertEqual(words[3],0)
+        self.assertEqual(words[5],0)
+        def at(ptr):
+            return s.initialized[ptr-s.sp:].split(b'\0',1)[0]
+        self.assertEqual([at(words[1]),at(words[2]),at(words[4])],
+                         [b'owned',b'a',b'LANG=C'])
+        i=6*8; aux={}
+        while True:
+            tag,val=struct.unpack_from('<QQ',s.initialized,i); i+=16
+            if tag==AT_NULL:
+                self.assertEqual(val,0)
+                break
+            aux[tag]=val
+        self.assertEqual(aux[AT_ENTRY],0x401000)
+        self.assertEqual(aux[AT_PAGESZ],4096)
+        self.assertEqual(aux[AT_EXECFN],words[1])
+        self.assertEqual((aux[AT_PHDR],aux[AT_PHENT],aux[AT_PHNUM]),(0x400040,56,3))
+        rnd=aux[AT_RANDOM]-s.sp
+        self.assertEqual(s.initialized[rnd:rnd+16],bytes(range(16)))
+
+    def test_stack_limits(self):
+        for args in ((b'a\0b',),(),(b'x'*17000,),(b'x',)*129):
+            with self.assertRaises(ValueError): build_entry_stack(args,(),entry=0x1000)
+        with self.assertRaises(ValueError):
+            build_entry_stack((b'a'*4000,),(),entry=0x1000,size=4096)
+        with self.assertRaises(ValueError):
+            build_entry_stack((b'x',),(),entry=0x1000,phdr=((1<<64)-1,56,1))
+
+    def test_virtual_io(self):
+        m=VirtualServices((Segment(0x1000,b'',16,PF_R|PF_W),),stdin=b'hello')
+        self.assertEqual(m.read_input(7,0x1000,5),EBADF)
+        self.assertEqual(m.read_input(0,0x2000,5),EFAULT)
+        self.assertEqual(m.read_input(0,0x1000,3),3)
+        self.assertEqual(m.write_output(1,0x1000,3),3)
+        self.assertEqual(m.read_input(0,0x1000,3),2)
+        self.assertEqual(m.write_output(2,0x1000,2),2)
+        self.assertEqual(m.read_input(0,0x1000,3),0)
+        self.assertEqual(m.stdout,b'hel')
+        self.assertEqual(m.stderr,b'lo')
+
+    def test_virtual_memory(self):
+        m=VirtualServices(())
+        a=m.map_anonymous(3); b=m.map_anonymous(PAGE)
+        self.assertEqual((a,b),(ARENA_LO,ARENA_LO+PAGE))
+        self.assertEqual(m.read(a,3),b'\0'*3)
+        m.write(a,b'abc')
+        self.assertEqual(m.read(a,3),b'abc')
+        with self.assertRaises(MemoryFault): m.read(a+PAGE-1,2)
+        self.assertEqual(m.unmap_anonymous(a+1,3),EINVAL)
+        self.assertEqual(m.unmap_anonymous(a,3),0)
+        with self.assertRaises(MemoryFault): m.read(a,1)
+        self.assertEqual(m.map_anonymous(ARENA_SIZE),ENOMEM)
+
+if __name__=='__main__':
+    unittest.main()
