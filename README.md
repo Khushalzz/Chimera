@@ -6,7 +6,7 @@
 
 CHIMERA currently accepts a deliberately narrow subset of stripped, statically linked, non-PIE x86-64 ELF files. It decodes reachable instructions, validates a small register/control-flow semantic model, generates C containing direct control flow, and compiles it to actual x86-64, AArch64 or RISC-V machine code using a native or cross compiler. There is no x86 instruction decoder or interpreter in the generated executable. It is not a recovered original source program.
 
-Verified on an x86-64 Linux test host: three guest executables (exit status, integer loop, stdout write) translated to three architectures; all nine target/fixture combinations produced the original output and exit status. A compatibility-inspection command also reports admitted inputs and rejection reasons without executing them. The foreign-target executables were run with QEMU-user, not on native ARM/RISC-V hardware. Unsupported instructions and unsupported ELF layouts are rejected; no throughput or arbitrary-program compatibility claim.
+Verified on an x86-64 Linux test host: five guest executables (exit status, integer loop, stdout write, BSS/data mutation, indexed memory) translated to three architectures; all fifteen target/fixture combinations produced the original output and exit status. A compatibility-inspection command also reports admitted inputs and rejection reasons without executing them. The foreign-target executables were run with QEMU-user, not on native ARM/RISC-V hardware. Unsupported instructions and unsupported ELF layouts are rejected; no throughput or arbitrary-program compatibility claim.
 
 | Feature | Status |
 |---|---|
@@ -14,8 +14,9 @@ Verified on an x86-64 Linux test host: three guest executables (exit status, int
 | AOT native x86-64, AArch64, RISC-V ELF | Verified on fixtures |
 | 32/64-bit register mov, xor, add, sub, cmp; ZF branches, direct jump, RIP-relative LEA | Narrow documented subset |
 | Linux `write` to stdout/stderr and `exit` | Narrow shim |
-| Guest-memory reference model: bounded byte mappings, permissions, BSS, little-endian access, synthetic stack | Implemented and unit-tested; **not yet wired into the AOT emitter** |
-| General translated memory/stack operations, calls, indirect jumps, SIMD, TLS, threads, exceptions, dynamic linking, PIE | Not implemented |
+| Guest-memory reference model: bounded byte mappings, permissions, BSS, little-endian access, synthetic stack | Implemented and unit-tested |
+| Native AOT memory load/store: direct and scaled-index addressing, RIP-relative, little endian, bounded readable/writable guest segments, BSS | Implemented for admitted mov forms; verified on fixtures |
+| Translated guest stack operations, calls, indirect jumps, SIMD, TLS, threads, signals/exceptions, dynamic linking, PIE | Not implemented |
 | Runtime JIT/DBT fallback, accelerator offload, cross-OS ABI | Research goals only |
 
 ## Reproduce
@@ -42,6 +43,6 @@ Use new output paths; CHIMERA explicitly refuses to overwrite existing output or
 
 Arancini ([ASPLOS 2026](https://github.com/binary-translation/arancini-exploration)) already combines static and dynamic cross-ISA translation. [ElevatorII](https://arxiv.org/abs/2611.19577) demonstrates fully static x86-64 to AArch64 recompilation with a substantial code-size tradeoff. [QEMU TCG](https://www.qemu.org/docs/master/devel/tcg.html), [Remill](https://github.com/lifting-bits/remill), FEX and Box64 are additional foundations and comparators. Cross-ISA translation itself is not a new invention.
 
-CHIMERA will investigate evidence-bearing translation plans, compact multi-target artifacts, explicit correctness coverage and adaptive execution strategies. [Design notes](docs/deepseek-max-round1.md) are research proposals, not implemented features. Next: a richer guest-semantic IR, memory and stack modeling, differential register/flag validation, a compatibility inspector, and same-process fallback with a shared guest-state contract.
+CHIMERA will investigate evidence-bearing translation plans, compact multi-target artifacts, explicit correctness coverage and adaptive execution strategies. [Design notes](docs/deepseek-max-round1.md) are research proposals, not implemented features. Next: a richer guest-semantic IR, translated stack and call/return modeling, differential register/flag validation, and same-process fallback with a shared guest-state contract.
 
 No credentials, private inputs, or provider secrets belong in this repository.

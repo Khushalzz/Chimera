@@ -31,7 +31,7 @@ class TestCLI(unittest.TestCase):
         except RuntimeError as exc: self.skipTest(str(exc))
         emulator=None if target==HOST else shutil.which('qemu-'+target)
         if target!=HOST and not emulator: self.skipTest('QEMU-user not installed; cross-target execution not validated')
-        for name,expected in [('exit42',(42,b'')),('loop',(42,b'')),('write',(0,b'CHIMERA AOT\n'))]:
+        for name,expected in [('exit42',(42,b'')),('loop',(42,b'')),('write',(0,b'CHIMERA AOT\n')),('memory',(42,b'XOT\n')),('memory_index',(42,b''))]:
             with self.subTest(fixture=name):
                 src=self.build(name); original=run([src]); self.assertEqual((original.returncode,original.stdout),expected)
                 dst=self.work/(name+'-'+target); p=self.compile(src,dst,target); self.assertEqual(p.returncode,0,p.stderr)
@@ -44,6 +44,17 @@ class TestCLI(unittest.TestCase):
         src=self.build('unsupported'); dst=self.work/'unsupported-out'; p=self.compile(src,dst,'x86_64'); self.assertNotEqual(p.returncode,0); self.assertFalse(dst.exists())
     def test_input_not_overwritten(self):
         src=self.build('exit42'); before=src.read_bytes(); p=self.compile(src,src,'x86_64'); self.assertNotEqual(p.returncode,0); self.assertEqual(src.read_bytes(),before)
+    def test_memory_permission_trap(self):
+        src=self.build('memory_ro')
+        for target in MACHINES:
+            with self.subTest(target=target):
+                emu=None if target==HOST else shutil.which('qemu-'+target)
+                if target!=HOST and emu is None: continue
+                try: compiler_for(target)
+                except RuntimeError: continue
+                dst=self.work/('memory_ro-'+target)
+                p=self.compile(src,dst,target);self.assertEqual(p.returncode,0,p.stderr)
+                p=run(([emu] if emu else [])+[dst]);self.assertEqual(p.returncode,125);self.assertIn(b'guest memory fault',p.stderr)
     def test_output_not_overwritten(self):
         src=self.build('exit42'); dst=self.work/'existing'; dst.write_bytes(b'keep me'); p=self.compile(src,dst,'x86_64'); self.assertNotEqual(p.returncode,0); self.assertEqual(dst.read_bytes(),b'keep me')
 
