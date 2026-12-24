@@ -1,4 +1,4 @@
-"""Lazy block-native JIT for admitted owned scalar guest IR fixtures.
+"""Lazy block-native JIT for admitted owned scalar and opt-in v128 guest IR fixtures.
 No guest machine bytes executed directly; no guest address is a host pointer.
 """
 from __future__ import annotations
@@ -24,6 +24,8 @@ STACKFAULT=0xfffffff9
 READ=0xfffffff8
 LOAD_CB=ctypes.CFUNCTYPE(ctypes.c_uint32,ctypes.c_uint64,ctypes.c_uint32)
 STORE_CB=ctypes.CFUNCTYPE(ctypes.c_uint32,ctypes.c_uint64,ctypes.c_uint32,ctypes.c_uint64)
+VLOAD_CB=ctypes.CFUNCTYPE(ctypes.c_uint32,ctypes.c_uint64,ctypes.c_uint32)
+VSTORE_CB=ctypes.CFUNCTYPE(ctypes.c_uint32,ctypes.c_uint64,ctypes.c_uint32,ctypes.c_uint64,ctypes.c_uint64)
 SCALAR=(s.ReadReg,s.WriteReg,s.ReadFlag,s.WriteFlag,s.Alu,s.Cast,s.BoolNot,s.Select,s.Load,s.Store,s.Push64,s.Pop64)
 TERMS=(s.Goto,s.Branch,s.Exit,s.Syscall,s.Call,s.Ret,s.LinkCall,s.LinkRet)
 class DBTUnsupported(ValueError):pass
@@ -41,14 +43,15 @@ class DBTResult:
     memory_reads:int=0
     memory_writes:int=0
 
-def admit(p:s.Program)->None:
+def admit(p:s.Program,*,allow_vectors:bool=False)->None:
     s.validate(p)
-    if s.has_vector_ir(p):raise DBTUnsupported('v128 whole-guest IR is reference-only; DBT lowering unsupported')
+    if type(allow_vectors) is not bool:raise ValueError('invalid DBT vector mode')
+    if s.has_vector_ir(p) and not allow_vectors:raise DBTUnsupported('v128 DBT lowering unsupported without explicit opt-in')
     if len(p.blocks)>MAX_BLOCKS:raise DBTUnsupported('DBT block cap exceeded')
     for b in p.blocks:
         if type(b.terminator) not in TERMS:raise DBTUnsupported(f'DBT unsupported terminator {type(b.terminator).__name__}')
         for op in b.effects:
-            if type(op) not in SCALAR:raise DBTUnsupported(f'DBT unsupported effect {type(op).__name__}')
+            if type(op) not in SCALAR and not (allow_vectors and type(op) in s.VECTOR_EFFECTS):raise DBTUnsupported(f'DBT unsupported effect {type(op).__name__}')
 
 class GuestState:
     """Fixed value/known-mask arrays; Python GuestMemory owns bounded byte mappings."""
@@ -59,7 +62,24 @@ class GuestState:
         self.flag_known={name:2*n+len(s.FLAGS)+i for i,name in enumerate(s.FLAGS)}
         self.exit_slot=2*n+2*len(s.FLAGS);self.arg_slots=tuple(range(self.exit_slot+1,self.exit_slot+4))
         self.mem_slot=self.exit_slot+4
-        self.words=(ctypes.c_uint64*(self.exit_slot+5))()
+        self.vector_mode=s.has_vector_ir(p)
+        # Append vector slots; existing scalar-only ABI/layout is unchanged.
+        start=self.exit_slot+5
+        self.vector_slots={r.name:(start+3*i,start+3*i+1,start+3*i+2)
+                           for i,r in enumerate(p.vector_registers)}
+        nwords=start
+        if self.vector_mode:
+            nwords+=3*len(self.vector_slots)
+            self.vector_mem_slots=(nwords,nwords+1)
+            self.named_fault_slot=nwords+2
+            nwords+=3
+        self.words=(ctypes.c_uint64*nwords)()
+        for name,data in p.initial_vectors:
+            if data is not None:
+                lo,hi,known=self.vector_slots[name]
+                self.words[lo]=int.from_bytes(data[:8],'little')
+                self.words[hi]=int.from_bytes(data[8:],'little')
+                self.words[known]=1
         for name,v,k in p.initial_regs:self.words[self.regs[name]]=v;self.words[self.known[name]]=k
         for name,v in p.initial_flags:
             if v is not None:self.words[self.flags[name]]=int(v);self.words[self.flag_known[name]]=1
@@ -73,6 +93,8 @@ class GuestState:
         self.memory_error=None;self.memory_reads=0;self.memory_writes=0
         # These trusted function pointers are supplied by the host, never by guest values.
         self.load_cb=LOAD_CB(self._load_callback);self.store_cb=STORE_CB(self._store_callback)
+        self.vload_cb=VLOAD_CB(self._vload_callback) if self.vector_mode else None
+        self.vstore_cb=VSTORE_CB(self._vstore_callback) if self.vector_mode else None
     def set_reg(self,name,value):
         m=s.mask(self.widths[name]);self.words[self.regs[name]]=value&m;self.words[self.known[name]]=m
     def read_reg64(self,name):
@@ -121,15 +143,40 @@ class GuestState:
         try:self.store_memory(addr,width,value);self.memory_writes+=1;return 1
         except DBTFault as e:self.memory_error=str(e);return 0
         except BaseException:self.memory_error='DBT memory service failed';return 0
+    def _vector_alignment(self,addr,alignment):
+        if alignment not in (1,16):raise DBTFault('unsupported DBT vector alignment')
+        if addr%alignment:raise DBTFault(f'guest vector alignment fault at PC 0x{self.pc.pc:x}')
+    def _vload_callback(self,addr,alignment):
+        try:
+            self._vector_alignment(addr,alignment)
+            data=self.read_memory(addr,16)
+            lo,hi=self.vector_mem_slots
+            self.words[lo]=int.from_bytes(data[:8],'little')
+            self.words[hi]=int.from_bytes(data[8:],'little')
+            self.memory_reads+=1;return 1
+        except DBTFault as e:self.memory_error=str(e);return 0
+        except BaseException:self.memory_error='DBT memory service failed';return 0
+    def _vstore_callback(self,addr,alignment,lo,hi):
+        try:
+            self._vector_alignment(addr,alignment)
+            data=lo.to_bytes(8,'little')+hi.to_bytes(8,'little')
+            try:self.store_bytes(addr,data)
+            except MemoryFault as e:raise DBTFault(f'guest memory fault at PC 0x{self.pc.pc:x}: {e}') from e
+            self.memory_writes+=1;return 1
+        except DBTFault as e:self.memory_error=str(e);return 0
+        except BaseException:self.memory_error='DBT memory service failed';return 0
     def close(self):
-        self.load_cb=None;self.store_cb=None
+        self.load_cb=None;self.store_cb=None;self.vload_cb=None;self.vstore_cb=None
 
 class NativeBlock:
-    def __init__(self,engine,module,fn,owns_engine=True):
+    def __init__(self,engine,module,fn,owns_engine=True,named_faults=()):
         self.engine,self.module,self.fn=engine,module,fn
-        self.owns_engine=owns_engine
+        self.owns_engine=owns_engine;self.named_faults=tuple(named_faults)
     def __call__(self,state):
         if self.fn is None:raise RuntimeError('closed native block')
+        if state.vector_mode:
+            state.words[state.named_fault_slot]=0
+            return int(self.fn(state.words,state.load_cb,state.store_cb,state.vload_cb,state.vstore_cb))
         return int(self.fn(state.words,state.load_cb,state.store_cb))
     def close(self):
         # No ctypes function may be called once its code has been released.
@@ -165,10 +212,14 @@ def _compile(block,state,indices,shared=None):
     mod=ir.Module(name='chimera_dbt');mod.triple=triple;mod.data_layout=str(tm.target_data)
     load_ty=ir.FunctionType(i32,[i64,i32]).as_pointer()
     store_ty=ir.FunctionType(i32,[i64,i32,i64]).as_pointer()
-    fn=ir.Function(mod,ir.FunctionType(i32,[i64.as_pointer(),load_ty,store_ty]),name=symbol)
+    argtypes=[i64.as_pointer(),load_ty,store_ty]
+    if state.vector_mode:
+        argtypes.extend((ir.FunctionType(i32,[i64,i32]).as_pointer(),
+                         ir.FunctionType(i32,[i64,i32,i64,i64]).as_pointer()))
+    fn=ir.Function(mod,ir.FunctionType(i32,argtypes),name=symbol)
     entry=fn.append_basic_block('entry');bad=fn.append_basic_block('undefined_state');bad_mem=fn.append_basic_block('checked_memory_fault');bad_stack=fn.append_basic_block('checked_stack_fault')
     ir.IRBuilder(bad).ret(ir.Constant(i32,FAULT));ir.IRBuilder(bad_mem).ret(ir.Constant(i32,MEMFAULT));ir.IRBuilder(bad_stack).ret(ir.Constant(i32,STACKFAULT))
-    b=ir.IRBuilder(entry);values={};guards=0
+    b=ir.IRBuilder(entry);values={};vvalues={};guards=0;named_faults=[]
     def const(v,ty=i64):return ir.Constant(ty,v)
     def ty(t):return i1 if t=='bool' else ir.IntType(t)
     def ptr(slot):return b.gep(fn.args[0],[const(slot,i32)],inbounds=True)
@@ -177,12 +228,41 @@ def _compile(block,state,indices,shared=None):
     def as64(v):return v if v.type==i64 else b.zext(v,i64)
     def atom(a):return const(int(a.value),ty(a.ty)) if type(a) is s.Const else values[a.id]
     def define(v,result):values[v.id]=result
-    def guard(ok,fault_block=None):
+    def guard(ok,fault_block=None,*,message=None):
         nonlocal guards
-        guards+=1;follow=fn.append_basic_block(f'checked{guards}');b.cbranch(ok,follow,bad if fault_block is None else fault_block);b.position_at_end(follow)
+        guards+=1;follow=fn.append_basic_block(f'checked{guards}')
+        if state.vector_mode and message is not None:
+            # Only trusted static IR effects supply diagnostic text. A run-local
+            # integer token identifies the guard, not a host pointer or address.
+            named_faults.append(message)
+            fault_block=fn.append_basic_block(f'named_fault{guards}')
+            fb=ir.IRBuilder(fault_block)
+            fp=fb.gep(fn.args[0],[const(state.named_fault_slot,i32)],inbounds=True)
+            fb.store(const(len(named_faults)),fp);fb.ret(const(FAULT,i32))
+        b.cbranch(ok,follow,bad if fault_block is None else fault_block);b.position_at_end(follow)
+    # Explicit guest byte ordering avoids target-endian integer/vector bitcasts.
+    i8=ir.IntType(8);vty=ir.VectorType(i8,16);maskty=ir.VectorType(i32,16)
+    def bytes_vector(lo,hi):
+        result=ir.Constant(vty,[0]*16)
+        for lane in range(16):
+            word=lo if lane<8 else hi
+            byte=b.trunc(b.lshr(word,const(8*(lane%8))),i8)
+            result=b.insert_element(result,byte,const(lane,i32))
+        return result
+    def vector_words(value):
+        words=[]
+        for half in range(2):
+            word=const(0)
+            for lane in range(8):
+                byte=b.extract_element(value,const(8*half+lane,i32))
+                word=b.or_(word,b.shl(b.zext(byte,i64),const(8*lane)))
+            words.append(word)
+        return tuple(words)
+    def shuffle(a,c,lanes):
+        return b.shuffle_vector(a,c,ir.Constant(maskty,lanes))
     def nz(v):return b.icmp_unsigned('!=',v,const(0,v.type))
     def stack_pointer(name,pushing):
-        guard(b.icmp_unsigned('==',get(state.known[name]),const(s.mask(64))))
+        guard(b.icmp_unsigned('==',get(state.known[name]),const(s.mask(64))),message=f'undefined guest register {name}')
         sp=get(state.regs[name]);st=state.stack
         # The schema requires a declared 64-bit stack register and stack mapping.
         if st is None or st.size<8:
@@ -193,7 +273,7 @@ def _compile(block,state,indices,shared=None):
     for op in block.effects:
         if type(op) is s.ReadReg:
             field=s.mask(op.out.ty)<<op.lsb;k=get(state.known[op.reg])
-            guard(b.icmp_unsigned('==',b.and_(k,const(field)),const(field)))
+            guard(b.icmp_unsigned('==',b.and_(k,const(field)),const(field)),message=f'undefined guest register {op.reg}')
             v=get(state.regs[op.reg]);v=b.lshr(v,const(op.lsb)) if op.lsb else v
             define(op.out,v if op.out.ty==64 else b.trunc(v,ty(op.out.ty)))
         elif type(op) is s.WriteReg:
@@ -204,7 +284,7 @@ def _compile(block,state,indices,shared=None):
                 old=get(state.regs[op.reg]);k=get(state.known[op.reg]);shifted=b.shl(v,const(op.lsb)) if op.lsb else v
                 put(state.regs[op.reg],b.or_(b.and_(old,const(full^field)),shifted));put(state.known[op.reg],b.or_(k,const(field)))
         elif type(op) is s.ReadFlag:
-            guard(nz(get(state.flag_known[op.name])));define(op.out,b.trunc(get(state.flags[op.name]),i1))
+            guard(nz(get(state.flag_known[op.name])),message=f'undefined architecture flag {op.name}');define(op.out,b.trunc(get(state.flags[op.name]),i1))
         elif type(op) is s.WriteFlag:
             if op.src is None:put(state.flag_known[op.name],const(0))
             else:put(state.flags[op.name],as64(atom(op.src)));put(state.flag_known[op.name],const(1))
@@ -250,6 +330,35 @@ def _compile(block,state,indices,shared=None):
             ok=b.call(fn.args[1],[sp,const(8,i32)])
             guard(b.icmp_unsigned('==',ok,const(1,i32)),bad_mem)
             define(op.out,get(state.mem_slot));put(state.regs[op.stack_reg],b.add(sp,const(8)))
+        elif type(op) is s.VReadReg:
+            lo,hi,known=state.vector_slots[op.reg]
+            guard(nz(get(known)),message=f'undefined guest vector register {op.reg}')
+            vvalues[op.out.id]=bytes_vector(get(lo),get(hi))
+        elif type(op) is s.VWriteReg:
+            lo,hi,known=state.vector_slots[op.reg]
+            if op.src is None:put(known,const(0))
+            else:
+                a,c=vector_words(vvalues[op.src.id])
+                put(lo,a);put(hi,c);put(known,const(1))
+        elif type(op) is s.VConst:vvalues[op.out.id]=ir.Constant(vty,list(op.data))
+        elif type(op) is s.VMovD:vvalues[op.out.id]=bytes_vector(as64(atom(op.src)),const(0))
+        elif type(op) is s.VUnpackLo8:
+            lanes=[j for k in range(8) for j in (k,16+k)]
+            vvalues[op.out.id]=shuffle(vvalues[op.lhs.id],vvalues[op.rhs.id],lanes)
+        elif type(op) in (s.VShuffleLo16,s.VShuffle32):
+            width=2 if type(op) is s.VShuffleLo16 else 4
+            lanes=[width*((op.imm8>>(2*k))&3)+j for k in range(4) for j in range(width)]
+            if width==2:lanes.extend(range(8,16))
+            a=vvalues[op.src.id];vvalues[op.out.id]=shuffle(a,a,lanes)
+        elif type(op) is s.VLoad:
+            ok=b.call(fn.args[3],[atom(op.addr),const(op.alignment,i32)])
+            guard(b.icmp_unsigned('==',ok,const(1,i32)),bad_mem)
+            lo,hi=state.vector_mem_slots
+            vvalues[op.out.id]=bytes_vector(get(lo),get(hi))
+        elif type(op) is s.VStore:
+            lo,hi=vector_words(vvalues[op.src.id])
+            ok=b.call(fn.args[4],[atom(op.addr),const(op.alignment,i32),lo,hi])
+            guard(b.icmp_unsigned('==',ok,const(1,i32)),bad_mem)
         else:raise DBTUnsupported('unsupported native effect')
     t=block.terminator
     if type(t) is s.Goto:b.ret(const(indices[t.target],i32))
@@ -262,22 +371,23 @@ def _compile(block,state,indices,shared=None):
     elif type(t) in (s.Ret,s.LinkRet):b.ret(const(RET,i32))
     else:raise DBTUnsupported('unsupported native terminator')
     module=llvm.parse_assembly(str(mod));module.verify()
-    sig=ctypes.CFUNCTYPE(ctypes.c_uint32,ctypes.POINTER(ctypes.c_uint64),LOAD_CB,STORE_CB)
+    callback_types=(LOAD_CB,STORE_CB,VLOAD_CB,VSTORE_CB) if state.vector_mode else (LOAD_CB,STORE_CB)
+    sig=ctypes.CFUNCTYPE(ctypes.c_uint32,ctypes.POINTER(ctypes.c_uint64),*callback_types)
     if shared is not None:
         addr=shared.add(module,symbol)
-        return NativeBlock(shared.engine,module,sig(addr),owns_engine=False)
+        return NativeBlock(shared.engine,module,sig(addr),owns_engine=False,named_faults=named_faults)
     engine=llvm.create_mcjit_compiler(llvm.parse_assembly(''),tm)
     try:
         engine.add_module(module);engine.finalize_object()
         addr=engine.get_function_address(symbol)
         if not addr:raise BackendUnavailable('LLVM did not produce callable block')
-        return NativeBlock(engine,module,sig(addr))
+        return NativeBlock(engine,module,sig(addr),named_faults=named_faults)
     except BaseException:
         engine.close()
         raise
 
-def execute(p:s.Program,*,max_steps:int=MAX_STEPS,output_limit:int=MAX_OUTPUT,timeout:float=30.0,stdin:bytes|None=None,shared_engine:bool=False)->DBTResult:
-    admit(p)
+def execute(p:s.Program,*,max_steps:int=MAX_STEPS,output_limit:int=MAX_OUTPUT,timeout:float=30.0,stdin:bytes|None=None,shared_engine:bool=False,allow_vectors:bool=False)->DBTResult:
+    admit(p,allow_vectors=allow_vectors)
     if type(shared_engine) is not bool:raise ValueError('invalid DBT engine mode')
     virtual_input=input_for_program(p,stdin)
     if type(max_steps) is not int or not 1<=max_steps<=MAX_STEPS:raise ValueError('invalid DBT step budget')
@@ -303,7 +413,11 @@ def execute(p:s.Program,*,max_steps:int=MAX_STEPS,output_limit:int=MAX_OUTPUT,ti
             if time.monotonic()>deadline:raise DBTFault('DBT timeout during compilation')
             steps+=cost;hits[b.key.pc]+=1;state.memory_error=None;action=cache[i](state);t=b.terminator
             if state.memory_error is not None or action==MEMFAULT:raise DBTFault(state.memory_error or 'DBT checked memory fault')
-            if action==FAULT:raise DBTFault('undefined architectural state')
+            if action==FAULT:
+                if state.vector_mode:
+                    token=int(state.words[state.named_fault_slot]);messages=cache[i].named_faults
+                    if 1<=token<=len(messages):raise DBTFault(messages[token-1])
+                raise DBTFault('undefined architectural state')
             if action==STACKFAULT:raise DBTFault('synthetic stack bounds fault')
             if action==EXIT and type(t) is s.Exit:return finish(int(state.words[state.exit_slot]))
             if type(t) is s.Syscall and action==(READ if t.service=='read' else WRITE):
