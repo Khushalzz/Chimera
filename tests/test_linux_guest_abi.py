@@ -65,5 +65,57 @@ class LinuxGuestABI(unittest.TestCase):
         with self.assertRaises(MemoryFault): m.read(a,1)
         self.assertEqual(m.map_anonymous(ARENA_SIZE),ENOMEM)
 
+class EntryIntegration(unittest.TestCase):
+    def test_owned_start_native_parity(self):
+        import pathlib, platform, shutil, subprocess, tempfile
+        from dataclasses import replace
+        from chimera.elf import load_elf
+        from chimera.ir import schema as ir
+        from chimera.ir.reference import evaluate
+        from chimera.c_lowerer import emit_c
+        if platform.system()!='Linux' or platform.machine() not in ('x86_64','amd64') or not all(shutil.which(x) for x in ('as','ld','cc')):
+            self.skipTest('requires native Linux x86-64 assembler, linker and compiler')
+        source = r"""
+.text
+.globl _start
+_start:
+    cmpq $2,(%rsp)
+    jne fail
+    mov 16(%rsp),%rsi
+    mov $1,%eax
+    mov $1,%edi
+    mov $5,%edx
+    syscall
+    xor %edi,%edi
+    mov $60,%eax
+    syscall
+fail:
+    mov $99,%edi
+    mov $60,%eax
+    syscall
+"""
+        with tempfile.TemporaryDirectory() as d:
+            p=pathlib.Path(d)
+            (p/'entry.S').write_text(source)
+            def run(cmd):
+                return subprocess.run(cmd,check=True,capture_output=True,timeout=30)
+            run(['as','--64','-o',str(p/'entry.o'),str(p/'entry.S')])
+            run(['ld','-m','elf_x86_64','-s','-static','--build-id=none','-o',str(p/'entry'),str(p/'entry.o')])
+            native=run([str(p/'entry'),'hello'])
+            program=lift_x86_process(load_elf(p/'entry'),(b'owned',b'hello'))
+            result=evaluate(program)
+            self.assertIsNone(result.fault)
+            self.assertEqual((result.status,result.stdout,result.stderr),(0,b'hello',b''))
+            (p/'entry.c').write_text(emit_c(program))
+            run(['cc','-std=c11','-O2','-o',str(p/'translated'),str(p/'entry.c')])
+            translated=run([str(p/'translated')])
+            self.assertEqual((native.returncode,native.stdout,native.stderr),
+                             (translated.returncode,translated.stdout,translated.stderr))
+            empty=replace(program,stack=replace(program.stack,initial=b''))
+            self.assertIn('undefined synthetic stack',evaluate(empty).fault)
+            oversized=replace(program,stack=replace(program.stack,initial=b'x'*(program.stack.size+1)))
+            with self.assertRaises(ir.InvalidIR):ir.validate(oversized)
+            with self.assertRaises(ir.InvalidIR):emit_c(program,freestanding=True)
+
 if __name__=='__main__':
     unittest.main()
