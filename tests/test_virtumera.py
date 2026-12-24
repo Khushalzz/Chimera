@@ -94,6 +94,53 @@ def run(cmd, stdin=None):
                           capture_output=True, timeout=240)
 
 
+def expected_mini_vm():
+    # Independent Python interpreter for the owned demo bytes. The C guest
+    # performs its own fetch, decode and display updates in the translated ELF.
+    memory = bytes.fromhex("00e0 6001 6102 a216 d011 7003 d011 7101 d011 d011 00fd e0")
+    pc, index = 0x200, 0
+    v = [0] * 16
+    board = [[0] * 8 for _ in range(8)]
+    frames = []
+    collisions = []
+    for _ in range(64):
+        offset = pc - 0x200
+        assert 0 <= offset < 22 and offset % 2 == 0
+        word = int.from_bytes(memory[offset:offset+2], "big")
+        pc += 2
+        op, x, y, n = word >> 12, (word >> 8) & 15, (word >> 4) & 15, word & 15
+        if word == 0x00e0:
+            board = [[0] * 8 for _ in range(8)]
+        elif word == 0x00fd:
+            assert collisions == [0, 0, 0, 1]
+            assert board[2] == [0, 1, 1, 1, 1, 1, 1, 0]
+            assert not any(board[3])
+            return ("".join(frames) + "VM halted\n").encode("ascii")
+        elif op == 6:
+            v[x] = word & 255
+        elif op == 7:
+            v[x] = (v[x] + (word & 255)) % 256
+        elif op == 10:
+            index = word & 4095
+        elif op == 13 and n == 1:
+            col, row = v[x], v[y]
+            sprite = memory[index-0x200]
+            hit = 0
+            for bit in range(8):
+                if sprite & (1 << (7-bit)):
+                    location = (col+bit) % 8
+                    hit |= board[row % 8][location]
+                    board[row % 8][location] ^= 1
+            v[15] = hit
+            collisions.append(hit)
+            frames.append(f"VM draw {len(frames)+1} collision {hit}\n" +
+                          "".join("".join("#" if pixel else "." for pixel in line) + "\n"
+                                  for line in board) + "\n")
+        else:
+            raise AssertionError(f"unknown demo opcode {word:04x}")
+    raise AssertionError("demo did not halt")
+
+
 class VirtuMeraTests(unittest.TestCase):
     def setUp(self):
         if (platform.system() != "Linux" or
@@ -105,13 +152,13 @@ class VirtuMeraTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.work = Path(self.temp.name)
 
-    def build(self, entry_file="entry.S"):
+    def build(self, entry_file="entry.S", game_file="virtumera.c"):
         entry = self.work / "entry.o"
         game = self.work / "game.o"
         source = self.work / "virtumera-x86"
         for cmd in (
             ["as", "--64", "-o", entry, GAME / entry_file],
-            ["gcc", "-c", "-O1", *FLAGS, GAME / "virtumera.c", "-o", game],
+            ["gcc", "-c", "-O1", *FLAGS, GAME / game_file, "-o", game],
             ["ld", "-m", "elf_x86_64", "-s", "-static", "--build-id=none",
              "-o", source, entry, game],
         ):
@@ -310,6 +357,47 @@ class VirtuMeraTests(unittest.TestCase):
                 self.assertEqual((result.stdout, result.stderr, result.status),
                                  (native.stdout, native.stderr, native.returncode))
                 self.assertGreater(result.compiled_blocks, 0)
+
+
+    def test_mini_vm_native(self):
+        src = self.build(game_file="mini_vm.c")
+        native = run([src])
+        self.assertEqual((native.stdout, native.stderr, native.returncode),
+                         (expected_mini_vm(), b"", 0))
+
+    def test_mini_vm_aot_foreign(self):
+        src = self.build(game_file="mini_vm.c")
+        native = run([src])
+        expected = (expected_mini_vm(), b"", 0)
+        self.assertEqual((native.stdout, native.stderr, native.returncode), expected)
+        for target in ("aarch64", "riscv64"):
+            with self.subTest(target=target):
+                qemu = shutil.which("qemu-" + target)
+                if not qemu:
+                    self.skipTest(f"{target} execution oracle required")
+                try:
+                    compiler_for(target)
+                except RuntimeError:
+                    self.skipTest(f"{target} cross compiler required")
+                dest = self.work / ("mini-vm-" + target)
+                translate(src, dest, target)
+                verify_target(dest, target)
+                result = run([qemu, dest])
+                self.assertEqual((result.stdout, result.stderr, result.returncode),
+                                 expected)
+
+    def test_mini_vm_dbt(self):
+        from chimera.elf import load_supported_elf
+        from chimera.lift import lift_image
+        from chimera.dbt import execute
+        src = self.build(game_file="mini_vm.c")
+        native = run([src])
+        expected = (expected_mini_vm(), b"", 0)
+        self.assertEqual((native.stdout, native.stderr, native.returncode), expected)
+        result = execute(lift_image(load_supported_elf(src)), timeout=30)
+        self.assertIsNone(result.fault)
+        self.assertEqual((result.stdout, result.stderr, result.status), expected)
+        self.assertGreater(result.compiled_blocks, 0)
 
 
 if __name__ == "__main__":
