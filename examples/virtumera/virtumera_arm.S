@@ -62,14 +62,14 @@ turn_done:
     b.ne game_failed
     adrp x0, solved
     add x0, x0, :lo12:solved
-    movz x1, #solved_len
+    movz x1, #29             // checked length of solved literal
     bl game_write
     movz x0, #0
     b exit_guest
 game_failed:
     adrp x0, failed
     add x0, x0, :lo12:failed
-    movz x1, #failed_len
+    movz x1, #19             // checked length of failed literal
     bl game_write
     movz x0, #1
 exit_guest:
@@ -150,8 +150,12 @@ frame:
 .section .rodata
 solved:
     .ascii "Solved: all stars collected.\n"
-.set solved_len, . - solved
+.if (. - solved) != 29
+    .error "solved message length changed"
+.endif
 failed:
     .ascii "Puzzle unfinished.\n"
-.set failed_len, . - failed
+.if (. - failed) != 19
+    .error "failed message length changed"
+.endif
 .section .note.GNU-stack,"",%progbits
