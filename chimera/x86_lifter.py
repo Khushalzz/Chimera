@@ -13,8 +13,9 @@ MAX_CONTEXTS = 100000
 
 MASK = (1 << 64) - 1
 REGS = ('rax','rbx','rcx','rdx','rsi','rdi','rbp','rsp', *(f'r{i}' for i in range(8,16)))
-# Linux v6.12 x86-64 elf_common_init, not generic SysV entry semantics.
-LINUX_ENTRY_ZERO = ('rbx','rcx','rdx','rsi','rdi','rbp',*(f'r{i}' for i in range(8,16)))
+# Linux v6.12 native ELF exec: elf_common_init plus successful exec return
+# in RAX. Not generic SysV or arbitrary function-entry semantics.
+LINUX_ENTRY_ZERO = ('rax','rbx','rcx','rdx','rsi','rdi','rbp',*(f'r{i}' for i in range(8,16)))
 R32 = ('eax','ebx','ecx','edx','esi','edi','ebp','esp', *(f'r{i}d' for i in range(8,16)))
 R16=('ax','bx','cx','dx','si','di','bp','sp',*(f'r{i}w' for i in range(8,16)))
 R8=('al','bl','cl','dl','sil','dil','bpl','spl',*(f'r{i}b' for i in range(8,16)))
@@ -304,7 +305,7 @@ def lift_x86_image(image,*,linux_entry=False):
     initial=(('rsp',STACK_TOP,MASK),)+tuple((r,0,MASK) for r in LINUX_ENTRY_ZERO if linux_entry)
     cap=Cs(CS_ARCH_X86,CS_MODE_64);cap.detail=True
     if any(s.vaddr<STACK_TOP and STACK_LO<s.vaddr+s.memsz for s in image.segments):raise Unsupported('ELF overlaps synthetic stack')
-    entry=(image.entry,());facts_at={entry:Facts(frozenset(r for r,_,_ in initial))};pending=deque([entry]);queued={entry}
+    entry=(image.entry,());facts_at={entry:Facts(frozenset(r for r,_,_ in initial),rax=0 if linux_entry else None)};pending=deque([entry]);queued={entry}
     insns,owners,bodies={},{},{};has_memory=False
     while pending:
         node=pending.popleft();queued.remove(node);pc,returns=node
