@@ -6,7 +6,7 @@
 
 CHIMERA currently accepts a deliberately narrow subset of stripped, statically linked, non-PIE x86-64 ELF files. It decodes reachable instructions, validates a small register/control-flow semantic model, generates C containing direct control flow, and compiles it to actual x86-64, AArch64 or RISC-V machine code using a native or cross compiler. There is no x86 instruction decoder or interpreter in the generated executable. It is not a recovered original source program.
 
-Verified on an x86-64 Linux test host: three guest executables (exit status, integer loop, stdout write) translated to three architectures; all nine target/fixture combinations produced the original output and exit status. The foreign-target executables were run with QEMU-user, not on native ARM/RISC-V hardware. Unsupported instructions and unsupported ELF layouts are rejected; no throughput or arbitrary-program compatibility claim.
+Verified on an x86-64 Linux test host: three guest executables (exit status, integer loop, stdout write) translated to three architectures; all nine target/fixture combinations produced the original output and exit status. A compatibility-inspection command also reports admitted inputs and rejection reasons without executing them. The foreign-target executables were run with QEMU-user, not on native ARM/RISC-V hardware. Unsupported instructions and unsupported ELF layouts are rejected; no throughput or arbitrary-program compatibility claim.
 
 | Feature | Status |
 |---|---|
@@ -25,6 +25,7 @@ Python 3.10+, Capstone, GNU x86-64 binutils and a static compiler. On a Linux x8
 python -m pip install -r requirements.txt -r requirements-cross.txt
 as --64 -o /tmp/chimera-exit.o tests/fixtures/exit42.S
 ld -m elf_x86_64 -s -static --build-id=none -o /tmp/chimera-x86 /tmp/chimera-exit.o
+python -m chimera.inspect /tmp/chimera-x86
 python -m chimera /tmp/chimera-x86 --target aarch64 -o /tmp/chimera-arm
 python -m chimera /tmp/chimera-x86 --target riscv64 -o /tmp/chimera-rv
 readelf -h /tmp/chimera-arm
