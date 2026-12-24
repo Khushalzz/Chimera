@@ -34,23 +34,31 @@ class Facts:
     vectors:frozenset[str]=frozenset()
     constants:tuple[tuple[str,int],...]=()
     track_constants:bool=False
+    flag_values:tuple[tuple[str,bool],...]=()
+    def flag_value(self,name):
+        return dict(self.flag_values).get(name) if self.track_constants and name in self.flags else None
     # RSP remains deliberately untracked because implicit stack operations
     # and process-entry profiles can change it without a scalar write.
     def value(self,r):
         if r not in self.defined:return None
         if r=='rax':return self.rax
         return dict(self.constants).get(r) if self.track_constants and r!='rsp' else None
-    def with_vector(self,name):return Facts(self.defined,self.flags,self.rax,self.partial,self.vectors|{name},self.constants,self.track_constants)
+    def with_vector(self,name):return Facts(self.defined,self.flags,self.rax,self.partial,self.vectors|{name},self.constants,self.track_constants,self.flag_values)
     def known(self,r):return MASK if r in self.defined else dict(self.partial).get(r,0)
     def has(self,r,w=64,lsb=0):
         m=ir.mask(w)<<lsb;return (self.known(r)&m)==m
-    def with_flags(self,flags):return Facts(self.defined,frozenset(flags),self.rax,self.partial,self.vectors,self.constants,self.track_constants)
+    def with_flags(self,flags,values=()):
+        known=frozenset(flags);values=dict(values)
+        tracked=tuple((name,values[name]) for name in ir.FLAGS if self.track_constants and name in known and type(values.get(name)) is bool)
+        return Facts(self.defined,known,self.rax,self.partial,self.vectors,self.constants,self.track_constants,tracked)
     def join(self,other):
         masks={r:self.known(r)&other.known(r) for r in REGS}
         full=frozenset(r for r,m in masks.items() if m==MASK);partial=tuple((r,m) for r,m in masks.items() if 0<m<MASK)
         track=self.track_constants and other.track_constants
         constants=tuple((r,self.value(r)) for r in REGS if track and r not in ('rax','rsp') and r in full and self.value(r) is not None and self.value(r)==other.value(r))
-        return Facts(full,self.flags&other.flags,self.rax if 'rax' in full and self.rax==other.rax else None,partial,self.vectors&other.vectors,constants,track)
+        flags=self.flags&other.flags
+        values=tuple((name,self.flag_value(name)) for name in ir.FLAGS if track and name in flags and self.flag_value(name) is not None and self.flag_value(name)==other.flag_value(name))
+        return Facts(full,flags,self.rax if 'rax' in full and self.rax==other.rax else None,partial,self.vectors&other.vectors,constants,track,values)
     def put(self,dst,constant=None,*,w=64,lsb=0):
         old=self.known(dst);field=ir.mask(w)<<lsb;new=MASK if w>=32 else old|field
         full=(self.defined|{dst}) if new==MASK else (self.defined-{dst})
@@ -64,9 +72,9 @@ class Facts:
         rax=value if dst=='rax' else self.rax
         constants=dict(self.constants);constants.pop(dst,None)
         if self.track_constants and dst not in ('rax','rsp') and dst in full and value is not None:constants[dst]=value
-        return Facts(full,self.flags,rax,tuple((r,parts[r]) for r in REGS if r in parts),self.vectors,tuple((r,constants[r]) for r in REGS if r in constants),self.track_constants)
+        return Facts(full,self.flags,rax,tuple((r,parts[r]) for r in REGS if r in parts),self.vectors,tuple((r,constants[r]) for r in REGS if r in constants),self.track_constants,self.flag_values)
     def forget(self,dst):
-        return Facts(self.defined-{dst},self.flags,None if dst=='rax' else self.rax,tuple((r,m) for r,m in self.partial if r!=dst),self.vectors,tuple((r,v) for r,v in self.constants if r!=dst),self.track_constants)
+        return Facts(self.defined-{dst},self.flags,None if dst=='rax' else self.rax,tuple((r,m) for r,m in self.partial if r!=dst),self.vectors,tuple((r,v) for r,v in self.constants if r!=dst),self.track_constants,self.flag_values)
 
 
 def u64(value):
@@ -254,6 +262,22 @@ def lower(ins,facts,returns=(),*,allow_read=False,allow_vector=False,allow_linux
             if s in ('le','g'):v=bor(v,flag('ZF'))
             return inv(v) if s in ('ge','g') else v
         err('unsupported condition code')
+    def known_condition(v):
+        # Evaluate only the exact condition SSA already emitted by condition().
+        # No branch predictor or guessed flag meaning; unknown stays unknown.
+        if not allow_linux_runtime:return None
+        values={}
+        def value(a):
+            return a.value if type(a) is ir.Const else values.get(a.id)
+        for op in b.ops:
+            if type(op) is ir.ReadFlag:values[op.out.id]=facts.flag_value(op.name)
+            elif type(op) is ir.BoolNot:
+                x=value(op.src);values[op.out.id]=None if x is None else not x
+            elif type(op) is ir.Select:
+                cond=value(op.cond);yes,no=value(op.yes),value(op.no)
+                values[op.out.id]=(yes if cond else no) if cond is not None else yes if yes==no else None
+        result=value(v)
+        return result if type(result) is bool else None
     def go(pc,f,needs=False):return block(ir.Goto(ir.Key(pc,returns)),[(pc,returns,f)],needs)
     fsdisp=fs_load_disp(ins)
     if fsdisp is not None:
@@ -346,8 +370,14 @@ def lower(ins,facts,returns=(),*,allow_read=False,allow_vector=False,allow_linux
         if w not in (8,16,32,64):err('unsupported integer width')
         fs=ALL_FLAGS if mn in ('add','sub','cmp') else LOGIC_FLAGS
         if mn in ('cmp','test'):
-            a,_=read(ops[0],w);c,_=read(ops[1],w);b.binary('sub' if mn=='cmp' else 'and',a,c,w,True)
-            return go(nxt,facts.with_flags(fs))
+            a,av=read(ops[0],w);c,cv=read(ops[1],w);op='sub' if mn=='cmp' else 'and'
+            b.binary(op,a,c,w,True);known=()
+            if allow_linux_runtime and av is not None and cv is not None:
+                from .ir.reference import alu_flags
+                _,computed=alu_flags(op,w,av,cv)
+                aliases={'ZF':'zero','SF':'sign','PF':'parity','CF':'borrow','OF':'overflow','AF':'aux'}
+                known=tuple((flag,computed.get(name,False)) for flag,name in aliases.items() if flag in fs)
+            return go(nxt,facts.with_flags(fs,known))
         dst,w,lsb=reg(ops[0])
         if mn=='xor' and ops[1].type==X86_OP_REG and ops[0].reg==ops[1].reg:
             v=b.binary(mn,b.const(0,w),b.const(0,w),w,True);b.write(dst,v,lsb)
@@ -368,7 +398,7 @@ def lower(ins,facts,returns=(),*,allow_read=False,allow_vector=False,allow_linux
         b.write(dst,b.binary(m,a,b.const(1,w),w,True,preserve_cf=True),lsb)
         if k is not None:k=(k+(1 if mn=='inc' else -1))&ir.mask(w)
         flags=(ALL_FLAGS-{'CF'})|(facts.flags&{'CF'})
-        return go(nxt,facts.put(dst,k,w=w,lsb=lsb).with_flags(flags))
+        return go(nxt,facts.put(dst,k,w=w,lsb=lsb).with_flags(flags,(('CF',facts.flag_value('CF')),)))
     if mn in ('not','neg'):
         check(1);dst,w,lsb=reg(ops[0]);a,k=read(ops[0],w)
         v=b.binary('xor',a,b.const(ir.mask(w),w),w) if mn=='not' else b.binary('sub',b.const(0,w),a,w,True)
@@ -426,6 +456,12 @@ def lower(ins,facts,returns=(),*,allow_read=False,allow_vector=False,allow_linux
     if mn=='jmp':check(1);return go(target(ops[0],'jmp'),facts)
     if mn.startswith('j') and mn!='jmp':
         check(1);dest=target(ops[0]);v=condition(mn[1:])
+        resolved=known_condition(v)
+        if resolved is not None:
+            chosen=dest if resolved else nxt
+            actual=b.select(v,b.const(dest),b.const(nxt))
+            b.ops.append(ir.CheckTarget(actual,chosen))
+            return go(chosen,facts)
         return block(ir.Branch(v,ir.Key(dest,returns),ir.Key(nxt,returns)),[(dest,returns,facts),(nxt,returns,facts)])
     if mn=='syscall':
         check(0)
