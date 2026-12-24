@@ -45,7 +45,7 @@ class TestPureRegions(unittest.TestCase):
         self.assertTrue(dict(after.flags)['CF']);self.assertFalse(dict(after.flags)['ZF'])
 
     def test_exact_fault_after_prior_architectural_effect(self):
-        a=ir.Value(0,8);f=ir.Value(0,'bool')
+        a=ir.Value(1,8);f=ir.Value(0,'bool')
         b0=ir.Block(K0,(ir.WriteReg('rax',ir.Const(7,8),'merge'),ir.WriteFlag('CF',None)),ir.Goto(K1))
         b1=ir.Block(K1,(ir.ReadFlag(f,'CF'),ir.ReadReg(a,'rbx')),ir.Goto(K2))
         p=program((b0,b1,ir.Block(K2,(),ir.Exit(ir.Const(0,64)))))
