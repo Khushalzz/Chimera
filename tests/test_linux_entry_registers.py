@@ -16,6 +16,7 @@ class LinuxEntryRegisters(unittest.TestCase):
 .globl _start
 _start:
     push %r15
+    or %rax,%rdi
     pop %rax
     or %rax,%rdi
     or %r14,%rdi
@@ -66,6 +67,8 @@ fail:
             if backend_status()[0]:
                 dbt=dbt_execute(program)
                 self.assertEqual((dbt.status,dbt.stdout,dbt.stderr,dbt.fault),(42,b'',b'',None))
-            for name,prefix in (('rax','push %rax'),('flags','je done')):
-                other=build(name,'.text\n.globl _start\n_start:\n'+prefix+'\ndone:\nmov $60,%eax\nxor %edi,%edi\nsyscall\n')
-                with self.assertRaises(Unsupported):lift_x86_image(load_elf(other),linux_entry=True)
+            rax=build('rax','.text\n.globl _start\n_start:\npush %rax\npop %rdi\nmov $60,%eax\nsyscall\n')
+            with self.assertRaises(Unsupported):lift_x86_image(load_elf(rax))
+            self.assertEqual(evaluate(lift_x86_image(load_elf(rax),linux_entry=True)).status,0)
+            flags=build('flags','.text\n.globl _start\n_start:\nje done\ndone:\nmov $60,%eax\nxor %edi,%edi\nsyscall\n')
+            with self.assertRaises(Unsupported):lift_x86_image(load_elf(flags),linux_entry=True)
