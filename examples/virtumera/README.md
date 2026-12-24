@@ -85,3 +85,25 @@ qemu-aarch64 "$D/virtumera-user-arm"
 ```
 
 The output target receives the explicit initial guest argv snapshot captured during translation. It does not yet read new host arguments from its own command line. To play a different move sequence, run the native x86 input with new arguments, or generate a new target path with a different guest argv snapshot. The alternative entry does actual guest-side argument scanning; move selection is not an output string precomputed during translation.
+
+## Scripted stdin replay (DBT only)
+
+With bounded virtual-input support integrated, the original game also accepts
+one line from Linux stdin. Build a separate owned guest using the same game
+object from the manual build above:
+
+```sh
+as --64 -o "$D/entry_stdin.o" examples/virtumera/entry_stdin.S
+ld -m elf_x86_64 -s -static --build-id=none -o "$D/virtumera-stdin-x86" \
+  "$D/entry_stdin.o" "$D/game.o"
+printf 'RRRDDRD\n' | "$D/virtumera-stdin-x86"
+python -m chimera run "$D/virtumera-stdin-x86" --backend dbt --trust-input --stdin-text RRRDDRD
+```
+
+The guest reads one byte at a time until newline or EOF, accepting at most eight
+uppercase R/L/U/D characters. An empty line or empty EOF plays zero moves, not
+the built-in winning replay. A ninth move, embedded NUL, or other invalid byte
+causes usage/status 2. A second line is ignored. Native output is the same
+board engine as before. CHIMERA passes only the explicit finite virtual stdin
+bytes to this guest, not the host's real file descriptor or keyboard. This
+is scripted input for DBT and not a live interactive game or AOT stdin feature.
