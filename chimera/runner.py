@@ -64,7 +64,7 @@ def _guest_argv(src,args):
     return (os.fsencode(src), *(os.fsencode(a) for a in args))
 
 def _guest_program(src,args,entry,*,allow_read=False,allow_vector=False,allow_linux_runtime=False):
-    image=load_supported_elf(src)
+    image=load_supported_elf(src,allow_tls_metadata=True) if allow_linux_runtime and entry else load_supported_elf(src)
     if allow_read:
         from .x86_lifter import lift_x86_image
         return lift_x86_image(image,allow_read=True)
