@@ -15,17 +15,17 @@ from chimera.lift import lift_image
 
 KINDS={'MACHINE_IDENTICAL','SIZE_IMPROVEMENT_ONLY','SIZE_REGRESSION','MACHINE_DIFFERENT_SIZE_EQUAL'}
 
-def synthetic_object(code=b'\x90\xc3',*,relocated=False,machine=62,kind=1):
+def synthetic_object(code=b'\x90\xc3',*,relocated=False,machine=62,kind=1,section=b'.text',symbol_size=None):
     """Tiny relocatable object structure; no execution, only parser tests."""
-    names=b'\0.text\0.shstrtab\0.strtab\0.symtab\0.rela.text\0'
+    names=b'\0'+section+b'\0.shstrtab\0.strtab\0.symtab\0.rela.text\0'
     strings=b'\0chimera_block\0'
-    symbols=bytes(SY.size)+SY.pack(1,0x12,0,1,0,len(code))
+    symbols=bytes(SY.size)+SY.pack(1,0x12,0,1,0,len(code) if symbol_size is None else symbol_size)
     body=bytearray(bytes(EH.size));sections=[(0,)*10]
     def add(name,typ,flags,data,link=0,info=0,align=1,entsize=0):
         while len(body)%align:body.append(0)
         off=len(body);body.extend(data)
         sections.append((names.index(name),typ,flags,0,off,len(data),link,info,align,entsize))
-    add(b'.text',1,6,code)
+    add(section,1,6|(0x10000000 if section.startswith(b'.ltext') else 0),code)
     add(b'.shstrtab',3,0,names)
     add(b'.strtab',3,0,strings)
     add(b'.symtab',2,0,symbols,link=3,info=1,align=8,entsize=SY.size)
@@ -51,6 +51,18 @@ class TestRegionFitness(unittest.TestCase):
             with self.assertRaises(ValueError):isolated_text(bad,'x86_64-unknown-linux-gnu')
         # Code without a matching function symbol cannot masquerade as a block.
         with self.assertRaises(ValueError):isolated_text(blob.replace(b'chimera_block',b'other___block'),'x86_64-unknown-linux-gnu')
+
+    def test_x86_large_text_requires_exact_full_function(self):
+        host='x86_64-unknown-linux-gnu'
+        for section in (b'.ltext',b'.ltext.chimera_block'):
+            self.assertEqual(isolated_text(synthetic_object(section=section),host),b'\x90\xc3')
+        for bad in (synthetic_object(section=b'.ltextX'),
+                    synthetic_object(section=b'.custom_exec'),
+                    synthetic_object(section=b'.ltext',symbol_size=1),
+                    synthetic_object(section=b'.ltext',relocated=True)):
+            with self.assertRaises(ValueError):isolated_text(bad,host)
+        with self.assertRaises(ValueError):
+            isolated_text(synthetic_object(section=b'.ltext',machine=183),'aarch64-unknown-linux-gnu')
 
     def test_size_and_hash_classifications(self):
         self.assertEqual(compare_text(b'ab',b'ab').status,'MACHINE_IDENTICAL')
