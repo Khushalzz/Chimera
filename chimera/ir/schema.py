@@ -130,7 +130,7 @@ class DynamicRet:
     stack_reg:str
 @dataclass(frozen=True,slots=True)
 class Syscall:
-    service:Literal['write']
+    service:Literal['write','read']
     args:tuple[Atom,...]
     result_reg:str
     next:Key
@@ -253,7 +253,7 @@ def validate(p:Program)->None:
             stack_reg(t.stack_reg);need(type(t.allowed) is tuple and 1<=len(t.allowed)<=MAX_BLOCKS and len(set(t.allowed))==len(t.allowed),'invalid dynamic return sites')
             for target in t.allowed:edge(target,())
         elif type(t) is Syscall:
-            need(t.service=='write' and type(t.args) is tuple and len(t.args)==3 and regs.get(t.result_reg)==64,'unsupported syscall')
+            need(t.service in ('write','read') and type(t.args) is tuple and len(t.args)==3 and regs.get(t.result_reg)==64,'unsupported syscall')
             for a in t.args:atom(a,64)
             edge(t.next,ctx);seen={t.result_reg}
             need(type(t.set_regs) is tuple and type(t.undef_regs) is tuple and type(t.undef_flags) is tuple,'bad syscall effects')
