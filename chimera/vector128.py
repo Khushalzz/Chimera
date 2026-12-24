@@ -42,11 +42,41 @@ def binary(op,a,b,width=128):
     m=(1<<width)-1
     return V128.from_lanes(width,((x+y if op=='add' else x-y)&m for x,y in zip(a.lanes(width),b.lanes(width))))
 
+def movd_from_gpr(value):
+    """Legacy MOVD xmm,r32: use low 32 bits of defined canonical GPR; zero high 96."""
+    if type(value) is not int or not 0<=value<1<<64:
+        raise UnsupportedVector('MOVD needs a fully defined uint64 GPR model')
+    return V128((value&0xffffffff).to_bytes(4,'little')+bytes(12))
+
+def unpack_low_bytes(a,b):
+    """Legacy PUNPCKLBW: interleave only the low 8 bytes of old dst and src."""
+    if type(a) is not V128 or type(b) is not V128:raise UnsupportedVector('expected v128 operands')
+    return V128(bytes(v for i in range(8) for v in (a.data[i],b.data[i])))
+
+def _check_shuffle(value,imm):
+    if type(value) is not V128 or type(imm) is not int or not 0<=imm<=255:
+        raise UnsupportedVector('shuffle needs v128 and literal imm8')
+
+def shuffle_low_words(value,imm):
+    """PSHUFLW: low four 16-bit selections; source high four words unchanged."""
+    _check_shuffle(value,imm)
+    lanes=value.lanes(16)
+    return V128.from_lanes(16,tuple(lanes[(imm>>(2*i))&3] for i in range(4))+lanes[4:])
+
+def shuffle_dwords(value,imm):
+    """PSHUFD: four 32-bit selections from source, replaces the whole vector."""
+    _check_shuffle(value,imm)
+    lanes=value.lanes(32)
+    return V128.from_lanes(32,(lanes[(imm>>(2*i))&3] for i in range(4)))
+
 XMM=re.compile(r'xmm(?:[0-9]|1[0-5])\Z')
 VREG=re.compile(r'v(?:[0-9]|[12][0-9]|3[01])\Z')
 NEON=re.compile(r'v(?:[0-9]|[12][0-9]|3[01])\.(16b|8h|4s|2d)\Z')
 QREG=re.compile(r'q(?:[0-9]|[12][0-9]|3[01])\Z')
 X86BASE=r'(?:rax|rbx|rcx|rdx|rsi|rdi|rbp|rsp|r(?:[89]|1[0-5]))'
+GPR32=dict(zip(
+    ('eax','ebx','ecx','edx','esi','edi','ebp','esp',*(f'r{i}d' for i in range(8,16))),
+    ('rax','rbx','rcx','rdx','rsi','rdi','rbp','rsp',*(f'r{i}' for i in range(8,16)))))
 ARMBASE=r'(?:x(?:[0-9]|[12][0-9]|30)|sp)'
 SSEMEM=re.compile(r'xmmword ptr \[('+X86BASE+r')\]\Z')
 ARMMEM=re.compile(r'\[('+ARMBASE+r')\]\Z')
@@ -62,6 +92,8 @@ class VectorInstruction:
     width:int=128
     base:str|None=None
     alignment:int=1
+    scalar:str|None=None
+    imm:int|None=None
     def __post_init__(self):
         def family(r):
             if type(r) is not str:return None
@@ -70,7 +102,18 @@ class VectorInstruction:
             return None
         if type(self.width) is not int or type(self.alignment) is not int or self.alignment not in (1,16):
             raise UnsupportedVector('invalid vector type/alignment')
-        if self.op in ('add','sub',*BITWISE):
+        if self.op!='movd' and self.scalar is not None:raise UnsupportedVector('unexpected scalar operand')
+        if self.op not in ('shuflw','shufd') and self.imm is not None:raise UnsupportedVector('unexpected immediate')
+        if self.op=='movd':
+            if family(self.dst)!='sse2' or type(self.scalar) is not str or self.scalar not in GPR32.values() or self.lhs is not None or self.rhs is not None or self.base is not None or self.width!=32 or self.alignment!=1 or self.imm is not None:
+                raise UnsupportedVector('invalid legacy MOVD form')
+        elif self.op=='unpacklo8':
+            if family(self.dst)!='sse2' or self.dst!=self.lhs or family(self.rhs)!='sse2' or self.width!=8 or self.base is not None or self.alignment!=1:
+                raise UnsupportedVector('invalid legacy PUNPCKLBW form')
+        elif self.op in ('shuflw','shufd'):
+            if family(self.dst)!='sse2' or family(self.lhs)!='sse2' or self.rhs is not None or self.base is not None or self.alignment!=1 or self.width!=(16 if self.op=='shuflw' else 32) or type(self.imm) is not int or not 0<=self.imm<=255:
+                raise UnsupportedVector('invalid legacy immediate shuffle form')
+        elif self.op in ('add','sub',*BITWISE):
             f=family(self.dst);allowed=LANES if self.op in ('add','sub') else (*LANES,128)
             if not f or family(self.lhs)!=f or family(self.rhs)!=f or self.width not in allowed or self.base is not None or self.alignment!=1:
                 raise UnsupportedVector('invalid vector binary form')
@@ -87,8 +130,17 @@ class VectorInstruction:
 def decode_sse2_text(mnemonic,operands):
     """Map exact Capstone Intel-syntax forms, not a general assembler."""
     mn=mnemonic.lower();args=[a.strip().lower() for a in operands.split(',')]
+    if mn in ('pshuflw','pshufd'):
+        if len(args)!=3 or not XMM.fullmatch(args[0]) or not XMM.fullmatch(args[1]) or not re.fullmatch(r'(?:0x[0-9a-f]+|[0-9]+)',args[2]) or len(args[2])>4:
+            raise UnsupportedVector('unsupported legacy immediate shuffle')
+        imm=int(args[2],16 if args[2].startswith('0x') else 10)
+        return VectorInstruction('shuflw' if mn=='pshuflw' else 'shufd',args[0],args[1],width=16 if mn=='pshuflw' else 32,imm=imm)
     if len(args)!=2:raise UnsupportedVector('expected exactly two SSE2 operands')
     d,s=args
+    if mn=='movd' and XMM.fullmatch(d) and s in GPR32:
+        return VectorInstruction('movd',dst=d,width=32,scalar=GPR32[s])
+    if mn=='punpcklbw' and XMM.fullmatch(d) and XMM.fullmatch(s):
+        return VectorInstruction('unpacklo8',d,d,s,8)
     if mn in SSEOPS and XMM.fullmatch(d) and XMM.fullmatch(s):
         op,w=SSEOPS[mn];return VectorInstruction(op,d,d,s,w)
     if mn in ('movdqa','movdqu'):
@@ -153,6 +205,10 @@ def execute_slice(ops,regs,gprs,memory:GuestMemory):
         if ins.op=='load':state[ins.dst]=V128(memory.read(address(ins),16))
         elif ins.op=='store':memory.write(address(ins),read(ins.lhs).data)
         elif ins.op=='move':state[ins.dst]=read(ins.lhs)
+        elif ins.op=='movd':state[ins.dst]=movd_from_gpr(gprs.get(ins.scalar))
+        elif ins.op=='unpacklo8':state[ins.dst]=unpack_low_bytes(read(ins.lhs),read(ins.rhs))
+        elif ins.op=='shuflw':state[ins.dst]=shuffle_low_words(read(ins.lhs),ins.imm)
+        elif ins.op=='shufd':state[ins.dst]=shuffle_dwords(read(ins.lhs),ins.imm)
         elif ins.op in ('add','sub',*BITWISE):state[ins.dst]=binary(ins.op,read(ins.lhs),read(ins.rhs),ins.width)
         else:raise UnsupportedVector('unsupported vector operation')
     return state
