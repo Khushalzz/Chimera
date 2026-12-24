@@ -1,9 +1,8 @@
 # Linux guest ABI reference model (Wave 3)
 
-This isolated Python module provides deterministic fixture input, synthetic process-entry
+This Python module provides deterministic fixture input, synthetic process-entry
 stack layout, captured stdout/stderr and bounded anonymous RW guest mappings. It is
-**not** a Linux loader, sandbox, general syscall emulator, native AOT integration,
-or working libc compatibility path. No guest binary is run by this module.
+**not** a Linux loader, sandbox, general syscall emulator, or working libc compatibility path. An opt-in Python API bridges the stack payload into the existing x86 static AOT path for owned fixtures. The virtual I/O and allocation model is still isolated.
 
 * Bounded entry stack: 64 KiB maximum, 16-byte aligned SP, argc, NUL-terminated
   argv/envp vectors, AT_NULL; AT_PAGESZ, AT_ENTRY, AT_EXECFN, AT_RANDOM and
@@ -16,14 +15,13 @@ or working libc compatibility path. No guest binary is run by this module.
   No executable maps, MAP_FIXED, file-backed mappings, protection changes,
   partial unmap, filesystem access, networking, ioctls, fork, or threads.
 
-## Required integration milestones
+## Opt-in entry integration
 
-1. Preserve ELF program header metadata only when file-backed/readable; the
-   existing strict ELF parser rejects PT_TLS. Add explicit stack initialization
-   payload and initial SP to the whole-guest IR with validator checks for exact
-   initialized interval, stack bounds, and memory budget. Initialize only the
-   recorded payload in both reference and C backends; keep existing empty
-   synthetic stack default unchanged.
+`lift_x86_process(load_elf(path), (b'owned', b'hello'))` returns a validated IR program embedding explicit argument bytes at translation time. It does not forward host arguments or environment variables. It preserves the old lifter and CLI defaults; only the existing Linux write/exit shim is available in translated code, and the freestanding output bridge rejects initialized stacks. The entry stack is initialized at its top, below which reads still fault until written. A native-vs-reference-vs-generated-C test uses a benign owned `_start` assembly fixture that checks argc and writes argv[1].
+
+## Remaining milestones
+
+1. Preserve ELF program header metadata only when file-backed/readable; the existing strict ELF parser rejects PT_TLS. AT_PHDR is not emitted by the integrated wrapper yet. The Stack.initial IR field now defaults to empty bytes and is bounded to at most min(stack size,64 KiB).
 2. Admit only independently verified scalar instructions needed by the owned
    startup fixture. Start with a freestanding argc/argv/auxv inspection fixture
    and explicit read/write/exit using synthetic input and captured output.
