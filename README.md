@@ -31,6 +31,14 @@ python -m pip install -r requirements.txt -r requirements-cross.txt \
 python -m unittest discover -s tests -v
 ```
 
+### COBS serial packet round trip
+
+```sh
+python -m scripts.build_cobs --out cobs-demo --hex 11220033ff
+```
+
+Build the upstream MIT-licensed cobs-c encoder and decoder into a stripped x86-64 ELF. Check the framed packet and recovered bytes against an independent oracle across native execution, CHIMERA IR, DBT and x86-64, AArch64 and RV64 AOT. [Demo instructions and provenance](examples/cobs/README.md) cover variable input, the argv snapshot and QEMU execution of the foreign outputs.
+
 ### VirtuMera: binary-only translation of an original game
 
 ```sh
@@ -42,6 +50,14 @@ python -m unittest discover -s tests -p test_virtumera.py -v
 Use fresh output directories. The builder compiles and strips the owned x86 game once, translates its ELF to x86-64, AArch64 and RV64, verifies target ELF headers and executes each to compare exact stdout, stderr and exit status. The manifest records each hash, size, argv snapshot and execution method. QEMU executes only the emitted foreign binaries as an independent oracle, not as a translator. Default moves are `RRDRDDRD` (win, exit 0); `RDL` is a legitimate unfinished puzzle (game exit 1, builder exit 0 if the outputs match). A new AOT artifact is needed for a different argument snapshot. [Full demo commands](examples/virtumera/README.md) include the independent ARM guest, reverse translation to native x86, and scripted DBT stdin.
 
 The same regression file also contains a self-authored **MiniVM** demonstrator: a fixed-ROM, CHIP-8-inspired interpreter with four actual display updates, collision results `0,0,0,1` and final `VM halted\n`, exit 0. Tests compare the original guest, independent Python oracle, AOT target executions and native-block DBT. No external ROMs, proprietary titles or arbitrary CHIP-8 compatibility.
+
+### QOI image encoding from a stripped binary
+
+```sh
+python -m scripts.build_qoi --out tile-demo
+```
+
+Encode an 8×8 RGBA tile with the upstream MIT-licensed QOI encoder. The builder checks all 64 pixels with an independent decoder and compares complete QOI files across native, CHIMERA IR, DBT and three AOT targets. [Input format, provenance and CLI examples](examples/qoi/README.md) explain how to encode your own tile.
 
 ### Small cross-ISA AOT smoke test
 
