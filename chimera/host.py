@@ -48,8 +48,9 @@ def probe_host(target=None) -> HostSpec:
     if target is not None:
         names = set()
         if target.format == "ELF" and os.name != "nt":
+            from .qemu_multiarch import qemu_candidate_names
             arch = target.architectures[0]
-            names.update(("qemu-" + arch, "qemu-" + arch + "-static"))
+            names.update(qemu_candidate_names(arch))
             if arch == "x86_64":
                 names.update(("box64", "FEX", "FEXInterpreter", "felix86"))
         if target.format == "PE" and os.name != "nt":

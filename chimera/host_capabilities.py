@@ -38,7 +38,9 @@ BACKEND_COMMANDS = {
     "felix86": (("felix86", "user_translator", ("--version",)),),
     "qemu": tuple((f"qemu-{isa}{suffix}", "user_emulator", ("--version",))
                   for isa in ("x86_64", "i386", "aarch64", "arm", "riscv64",
-                              "ppc64le", "s390x")
+                              "ppc", "ppc64", "ppc64le",
+                              "mips64", "mips64el", "mips", "mipsel",
+                              "s390x", "loongarch64")
                   for suffix in ("", "-static")) +
             tuple((f"qemu-system-{isa}", "system_emulator", ("--version",))
                   for isa in ("x86_64", "i386", "aarch64", "arm", "riscv64")),

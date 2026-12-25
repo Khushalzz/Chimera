@@ -48,6 +48,10 @@ class ExecutionPlan:
         if wine:
             report.update(wine)
         report.update(admitted=self.backend is not None, requires_trust=True)
+        adapter = report.get("platform_adapter")
+        if isinstance(adapter, dict) and "translation_origin" in adapter:
+            report["translation_origin"] = adapter["translation_origin"]
+            report["cpu_translation"] = adapter.get("cpu_translation", False)
         if not self.platform_adapter:
             report.pop("platform_adapter")
         if not self.android:
@@ -59,7 +63,8 @@ class ExecutionPlan:
         return report
 
 
-def route(target: TargetSpec, host: HostSpec, *, guest_args=(), sysroot=None):
+def route(target: TargetSpec, host: HostSpec, *, guest_args=(), sysroot=None,
+          device_serial=None, allow_install=False, allow_replace=False, launch_existing=None):
     """Select one launch, keeping rejected candidates in deterministic order."""
     decisions = []
     matching = host.isa in target.architectures
@@ -90,28 +95,18 @@ def route(target: TargetSpec, host: HostSpec, *, guest_args=(), sysroot=None):
         if host.os == "Windows":
             if sysroot:
                 return reject("wsl2", "WSL uses the distribution's own loader and libraries")
-            if "wsl2" not in host.tools:
-                return reject("wsl2", "need Windows System32 wsl.exe", "missing")
-            if target.distro not in host.wsl2 and host.wsl2_registry in ("partial", "unavailable"):
-                return reject("wsl2", "cannot verify WSL2 distribution registry", "unverified")
-            if not target.distro or target.distro not in host.wsl2:
-                return reject("wsl2", r"use \\\\wsl.localhost\DISTRO\path in a registered WSL2 distribution")
-            # Apply the same executable-entry and program-header checks as on Linux.
             try:
-                guest = elf_metadata(src)
-                distro_bin = Path(src.anchor) / "usr" / "bin" / "env"
-                distro_isa = elf_metadata(distro_bin)["guest_arch"]
-                if distro_isa != guest["guest_arch"]:
-                    from .wsl_chain import plan_chain
-                    prefix = (host.tools["wsl2"], "--distribution", target.distro, "--exec")
-                    command, sysroot = plan_chain(prefix, target, guest, distro_isa, guest_args)
-                    return choose("wsl2+qemu", command,
-                                  "Foreign ELF via local WSL2 and QEMU-user. Distribution tools checked paths before launch.")
-            except (OSError, ValueError) as exc:
-                return reject("wsl2", str(exc))
-            command = (host.tools["wsl2"], "--distribution", target.distro,
-                       "--exec", target.guest_path, *guest_args)
-            return choose("wsl2", command, "ISA matches distribution /usr/bin/env. UNC inspection may start WSL2. Dependencies unverified")
+                from .wsl_mesh import plan_wsl_mesh
+                wplan = plan_wsl_mesh(target, host, guest_args=guest_args, distro=target.distro)
+            except (OSError, ValueError, RuntimeError) as exc:
+                return reject("wsl2", str(exc), "unverified")
+            if not wplan.get("admitted"):
+                reason_text = wplan.get("reason") or "WSL2 route unavailable"
+                status = "missing" if "wsl" in reason_text.lower() else "unverified"
+                return replace(reject(wplan.get("backend") or "wsl2", reason_text, status),
+                               platform_adapter=wplan)
+            return replace(choose(wplan["backend"], wplan["command"], wplan["reason"]),
+                           sysroot=wplan.get("sysroot"), platform_adapter=wplan)
         if host.os == "Linux":
             profile = os.environ.get("CHIMERA_MICROVM")
             if profile:
@@ -133,19 +128,21 @@ def route(target: TargetSpec, host: HostSpec, *, guest_args=(), sysroot=None):
                         sysroot = attempt.rootfs
                         return replace(choose(attempt.backend, attempt.command, attempt.reason), cpu=attempt.to_dict())
                     decisions.append(Candidate(attempt.backend, attempt.status, attempt.reason))
-                backend = "qemu"
-                qemu = "qemu-" + guest
-                if guest not in ("x86_64", "aarch64", "riscv64"):
-                    return reject(backend, f"Linux runner has no {guest} adapter")
-                if not any(name in host.tools for name in (qemu, qemu + "-static")):
-                    return reject(backend, f"need {qemu} or {qemu}-static", "missing")
-                if sysroot is None:
-                    try:
-                        sysroot = discover_sysroot(src)
-                    except FileNotFoundError as exc:
-                        return reject(backend, str(exc), "missing")
-                    except (ValueError, OSError, RuntimeError) as exc:
-                        return reject(backend, str(exc))
+                from .qemu_multiarch import plan_qemu_linux
+                qplan = plan_qemu_linux(src, host, guest_args=guest_args, sysroot=sysroot)
+                if not qplan["admitted"]:
+                    legacy_names = ("qemu-" + guest, "qemu-" + guest + "-static")
+                    if any(name in host.tools for name in legacy_names):
+                        legacy_plan = make_plan(src, "qemu", sysroot=sysroot, guest_args=guest_args)
+                        if legacy_plan["admitted"]:
+                            return replace(choose("qemu", legacy_plan["command"], legacy_plan["reason"]),
+                                           sysroot=legacy_plan.get("sysroot"))
+                    reason_text = qplan["reason"]
+                    missing_hint = ("QEMU runtime unavailable" in reason_text
+                                    or reason_text.startswith("need "))
+                    return reject("qemu", reason_text, "missing" if missing_hint else "incompatible")
+                return replace(choose("qemu", qplan["command"], qplan["reason"]),
+                               sysroot=qplan.get("sysroot"))
             plan = make_plan(src, backend, sysroot=sysroot, guest_args=guest_args)
             if not plan["admitted"]:
                 return reject(backend, plan["reason"],
@@ -172,21 +169,34 @@ def route(target: TargetSpec, host: HostSpec, *, guest_args=(), sysroot=None):
                     return replace(choose(backend, plan["command"], reason), gpu=gpu)
             return choose(backend, plan["command"], plan["reason"])
         if host.os == "Darwin":
-            pending("muvm", "muvm")
-            pending("libkrun", "krunvm")
+            from .apple_runtimes import plan_macos_linux_auto
+            plan = plan_macos_linux_auto(src, host=host, guest_args=guest_args)
+            if plan.get("admitted"):
+                return replace(choose(plan["backend"], plan["command"], plan["reason"]), platform_adapter=plan)
+            return replace(reject(plan.get("backend") or "macos-lima",
+                                  plan.get("reason") or "no macOS->Linux runtime admitted", "unverified"),
+                           platform_adapter=plan)
     elif target.format == "PE":
         if target.kind != "executable" or target.abi not in ("Windows GUI hint", "Windows console hint"):
             return reject("windows", "requires Windows GUI or console executable")
         if host.os == "Windows":
-            if not matching or src.suffix.lower() != ".exe" or target.distro or sysroot:
+            if src.suffix.lower() != ".exe" or target.distro or sysroot:
                 return reject("native", "need a local matching-ISA .exe without a sysroot")
-            return choose("native", (str(src), *guest_args), "local Windows executable, dependencies unverified")
-        if host.os == "Linux" and matching and host.isa == "x86_64":
-            plan = make_plan(src, "wine", sysroot=sysroot, guest_args=guest_args)
-            if not plan["admitted"]:
-                rejected = reject("wine", plan["reason"], "missing" if "on PATH" in plan["reason"] else "incompatible")
-                return replace(rejected, gpu=plan.get("graphics_preflight"))
-            return replace(choose("wine", plan["command"], plan["reason"]), wine=plan)
+            from .wsl_mesh import plan_windows_pe
+            wplan = plan_windows_pe(src, host, guest_args=guest_args)
+            if not wplan.get("admitted"):
+                return reject("native", wplan.get("reason") or "unsupported Windows PE")
+            return replace(choose("native", wplan["command"], wplan["reason"]), platform_adapter=wplan)
+        if host.os == "Linux" and host.isa == "x86_64" and (matching or target.architectures == ("x86",)):
+            if sysroot is not None:
+                return reject("wine", "wine cannot use --sysroot")
+            from .wine import plan_wine_mesh
+            wplan = plan_wine_mesh(src, host, guest_args=guest_args)
+            if not wplan.get("admitted"):
+                reason_text = wplan.get("reason") or "wine unavailable"
+                rejected = reject("wine", reason_text, "missing" if "on PATH" in reason_text else "incompatible")
+                return replace(rejected, gpu=wplan.get("graphics_preflight"))
+            return replace(choose("wine", wplan["command"], wplan["reason"]), wine=wplan)
         if host.os in ("Linux", "Darwin"):
             if host.isa == "aarch64" and "x86_64" in target.architectures:
                 pending("hangover", "hangover-wine", "wine-hangover")
@@ -197,19 +207,19 @@ def route(target: TargetSpec, host: HostSpec, *, guest_args=(), sysroot=None):
         if target.target_os != "macos" or target.kind not in ("executable", "universal"):
             return reject("macos", "requires an executable with macOS platform metadata")
         if host.os in ("Linux", "Darwin"):
-            from .macho_backend import make_router_macho_plan
-            backend = "mac-native" if host.os == "Darwin" else "darling"
-            if sysroot is not None:
-                return reject(backend, "Mach-O route does not accept QEMU sysroot")
-            plan = make_router_macho_plan(src, backend, guest_args=guest_args,
-                                          runtime_hint=host.tools.get("darling"),
-                                          translated_process=host.translated_process)
-            if not plan["admitted"]:
-                return replace(reject(backend, plan["reason"], "unverified"), platform_adapter=plan)
-            return replace(choose(backend, plan["command"], plan["reason"]), platform_adapter=plan)
+            from .apple_runtimes import plan_macos_path
+            mplan = plan_macos_path(src, backend="auto", guest_args=guest_args, host=host,
+                                    runtime_hint=host.tools.get("darling"),
+                                    translated_process=host.translated_process)
+            if not mplan.get("admitted"):
+                return replace(reject(mplan.get("backend") or "macos", mplan.get("reason") or "macOS route unavailable", "unverified"),
+                               platform_adapter=mplan)
+            return replace(choose(mplan["backend"], mplan["command"], mplan["reason"]), platform_adapter=mplan)
     elif target.format == "APK":
         from .android_local import plan_android
-        android = plan_android(target, host, guest_args=guest_args, sysroot=sysroot)
+        android = plan_android(target, host, guest_args=guest_args, sysroot=sysroot,
+                               device_serial=device_serial, allow_install=allow_install,
+                               allow_replace=allow_replace, launch_existing=launch_existing)
         return ExecutionPlan(target, host, android["backend"],
                              tuple(android["command"]) if android["command"] else None,
                              android["reason"],
@@ -218,9 +228,12 @@ def route(target: TargetSpec, host: HostSpec, *, guest_args=(), sysroot=None):
     return reject("auto", f"no verified {target.format} route on {host.os}/{host.isa}")
 
 
-def plan_execution(path, *, guest_args=(), sysroot=None):
+def plan_execution(path, *, guest_args=(), sysroot=None, device_serial=None,
+                   allow_install=False, allow_replace=False, launch_existing=None):
     target = inspect_target(path)
-    return route(target, probe_host(target), guest_args=guest_args, sysroot=sysroot)
+    return route(target, probe_host(target), guest_args=guest_args, sysroot=sysroot,
+                 device_serial=device_serial, allow_install=allow_install,
+                 allow_replace=allow_replace, launch_existing=launch_existing)
 
 
 def main(argv):
@@ -240,6 +253,12 @@ def main(argv):
         parser.add_argument("--fresh-prefix", action="store_true", help="Use a disposable owner-private Wine prefix")
         parser.add_argument("--allow-install", action="store_true",
                             help="Authorize fresh local Android app data; no global install")
+        parser.add_argument("--device-serial", default=None,
+                            help="ADB serial of the target Android device/emulator")
+        parser.add_argument("--allow-replace", action="store_true",
+                            help="Authorize replacing an existing Android package (ADB/Waydroid)")
+        parser.add_argument("--launch-existing", action="store_true", default=None,
+                            help="Launch an already-installed Android package without installing")
         parser.add_argument("--sandbox", choices=("none", "bwrap"), default="none",
                             help="Run Linux guest inside Bubblewrap (--unshare-all --clearenv)")
         parser.add_argument("--unsandboxed", action="store_true",
@@ -248,7 +267,29 @@ def main(argv):
     try:
         if argv[0] == "run" and not opt.trust_input:
             raise ValueError("run requires --trust-input")
-        plan = plan_execution(opt.input, guest_args=args, sysroot=opt.sysroot)
+        if argv[0] in ("explain", "run") and Path(opt.input).is_dir() and str(opt.input).lower().endswith(".app"):
+            from .apple_runtimes import plan_macos_path, run_macos_plan
+            from .inspector import TargetSpec
+            app_host = probe_host()
+            app_plan = plan_macos_path(opt.input, backend="auto", guest_args=args, host=app_host)
+            target_spec = TargetSpec(format="Mach-O", architectures=("aarch64",), abi="Darwin family (OS unspecified)",
+                                     kind="executable", bits=64, endian="little", target_os="macos", path=str(opt.input))
+            plan_obj = ExecutionPlan(target_spec, app_host,
+                                     app_plan.get("backend") if app_plan.get("admitted") else None,
+                                     tuple(app_plan["command"]) if app_plan.get("command") else None,
+                                     app_plan.get("reason") or "", (), platform_adapter=app_plan)
+            if argv[0] == "explain":
+                print(json.dumps(plan_obj.to_dict(), indent=2))
+                return 0 if plan_obj.backend else 1
+            if not plan_obj.command:
+                raise ValueError(plan_obj.reason)
+            return run_macos_plan(plan_obj.platform_adapter, getattr(opt, "timeout", None) or 30.0,
+                                  trust_input=opt.trust_input)
+        plan = plan_execution(opt.input, guest_args=args, sysroot=opt.sysroot,
+                              device_serial=getattr(opt, "device_serial", None),
+                              allow_install=getattr(opt, "allow_install", False),
+                              allow_replace=getattr(opt, "allow_replace", False),
+                              launch_existing=getattr(opt, "launch_existing", None))
         if argv[0] == "explain":
             print(json.dumps(plan.to_dict(), indent=2))
             return 0 if plan.backend else 1
@@ -273,17 +314,27 @@ def main(argv):
         if plan.android:
             from .android_local import run_android
             return run_android(plan.android, opt.timeout, trust_input=opt.trust_input,
-                               allow_install=opt.allow_install)
+                               allow_install=opt.allow_install,
+                               allow_replace=getattr(opt, "allow_replace", None),
+                               launch_existing=getattr(opt, "launch_existing", None),
+                               device_serial=getattr(opt, "device_serial", None))
         if plan.platform_adapter:
-            if plan.backend in ("darling", "mac-native"):
-                from .macho_backend import run_router_macho
-                return run_router_macho(plan.platform_adapter, opt.timeout, trust_input=opt.trust_input)
+            adapter = plan.platform_adapter
+            if adapter.get("format") == "PE" and adapter.get("backend") == "native":
+                from .wsl_mesh import run_windows_pe
+                return run_windows_pe(adapter, opt.timeout, trust_input=opt.trust_input)
+            if plan.backend in ("wsl2", "wsl2+qemu", "wsl2+box64"):
+                from .wsl_mesh import run_wsl_chain
+                return run_wsl_chain(adapter, opt.timeout, trust_input=opt.trust_input)
+            if plan.backend in ("darling", "mac-native", "rosetta-macos", "macos-lima", "macos-orbstack"):
+                from .apple_runtimes import run_macos_plan
+                return run_macos_plan(adapter, opt.timeout, trust_input=opt.trust_input)
             if plan.backend in ("muvm", "libkrun"):
                 from .microvm_backend import run_microvm
-                return run_microvm(plan.platform_adapter, opt.timeout, trust_input=opt.trust_input)
+                return run_microvm(adapter, opt.timeout, trust_input=opt.trust_input)
         if plan.wine:
-            from .wine import run_wine
-            return run_wine(plan.wine, opt.timeout, fresh_prefix=opt.fresh_prefix)
+            from .wine import run_wine_mesh
+            return run_wine_mesh(plan.wine, opt.timeout, trust_input=opt.trust_input, fresh_prefix=opt.fresh_prefix)
         if plan.cpu:
             from .accelerated import run_accelerated
             return run_accelerated(plan.cpu, opt.timeout)
@@ -292,7 +343,7 @@ def main(argv):
                              child_env_overrides=plan.gpu["preflight"]["child_env_overrides"] if plan.gpu else None,
                              sandbox=sandbox, target_path=Path(plan.target.path),
                              sysroot=Path(plan.sysroot) if plan.sysroot else None,
-                             allow_wsl=plan.backend in ("wsl2", "wsl2+qemu"))
+                             allow_wsl=plan.backend in ("wsl2", "wsl2+qemu", "wsl2+box64"))
     except (OSError, ValueError, RuntimeError) as exc:
         print(f"chimera: {exc}", file=sys.stderr)
         return 1

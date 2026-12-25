@@ -1,0 +1,45 @@
+{
+  "schema": 1,
+  "track": 4,
+  "route_id": "windows-x86_64-to-windows-x86_64-native",
+  "host_os": "Windows",
+  "host_arch": "x86_64",
+  "guest_os": "windows",
+  "guest_arch": "x86_64",
+  "backend": "native",
+  "runtime_name": "windows-native",
+  "runtime_version": "10.0.26300",
+  "sandbox": "none",
+  "artifact_path_hint": "C:/Windows/System32/whoami.exe",
+  "artifact_sha256": "23240ef9f8b0a9a324110b1c2331de31dc1b0e08f5359cb707e51a939af56cd3",
+  "command": [
+    "C:\\Users\\Ketamania\\.workbuddy-ai\\binaries\\python\\versions\\3.13.12\\python.exe",
+    "-m",
+    "chimera",
+    "run",
+    "C:/Windows/System32/whoami.exe",
+    "--trust-input"
+  ],
+  "expected_exit_status": 0,
+  "exit_status": 0,
+  "stdout_excerpt": "desktop-ag0fa15\\ketamania\r\n",
+  "stderr_excerpt": "",
+  "observable_output_match": true,
+  "duration_seconds": 0.398,
+  "software_emulation": false,
+  "timestamp_utc": "2026-12-25T13:25:44Z",
+  "commit_sha": "4880cb3de775f267993146a0fb53c8f49375dc08",
+  "runner": "local-windows",
+  "limitations": [
+    "Windows built-in console binary (not self-authored lab artifact); proves native Windows PE routing + exec only; dependencies unverified; unsandboxed (bwrap unavailable on Windows)"
+  ],
+  "commands_that_reproduce": [
+    "python -m chimera run C:/Windows/System32/whoami.exe --trust-input"
+  ],
+  "oracle": {
+    "command": [
+      "C:/Windows/System32/whoami.exe"
+    ],
+    "stdout_sha256": "cee5b7807cebc77eb515123bd00e99e1dbc87a4cfa0c6ba102ead42a28237854"
+  }
+}
