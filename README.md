@@ -93,7 +93,16 @@ python -m chimera plan /path/to/owned-application --backend native
 python -m chimera plan /path/to/owned-foreign.elf --backend qemu --sysroot /path/to/guest-root
 ```
 
-Native and QEMU-user results are not CHIMERA AOT/JIT results. PE, Mach-O and APK compatibility is not implemented.
+For trusted Windows x64 console applications on Linux x86-64, put a matching
+wine64 (or wine) and wineserver64 (or wineserver) on PATH. From the intended
+working directory, use the following commands with Chimera on PYTHONPATH.
+
+    python -m chimera explain /path/to/7z.exe -- h -scrcCRC32 License.txt
+    python -m chimera run /path/to/7z.exe --trust-input --timeout 95 -- h -scrcCRC32 License.txt
+
+[Wine compatibility and validation](docs/wine.md) describes the tested build,
+private prefix and limitations. Native, Wine and QEMU-user execution are distinct
+from CHIMERA AOT/JIT conversion. Mach-O and APK remain metadata-only.
 
 ## Owned libc hurdle probe (not translated execution)
 

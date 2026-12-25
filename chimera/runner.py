@@ -1,4 +1,4 @@
-"""Explicit Linux ELF execution backends; planning never executes a guest."""
+"""Explicit Linux ELF and Wine execution backends; planning never executes a guest."""
 from __future__ import annotations
 import argparse
 import json
@@ -86,7 +86,16 @@ def make_plan(path: Path, backend: str, *, sysroot: Path|None=None, guest_args: 
         if allow_vector and (backend not in ('aot','dbt') or stdin is not None):raise ValueError('--allow-vector requires AOT/DBT and cannot combine with --stdin-text')
         if type(shared_engine) is not bool:raise ValueError('invalid shared engine option')
         if shared_engine and backend!='dbt':raise ValueError('--shared-engine is only for dbt')
-        if backend not in ('native','aot','qemu','dbt'): raise ValueError('choose explicit backend native, aot, qemu, or dbt')
+        if backend not in ('native','aot','qemu','dbt','wine'): raise ValueError('choose explicit backend native, aot, qemu, dbt, or wine')
+        if backend=='wine':
+            from .wine import plan_wine
+            if guest_entry or stdin is not None or sysroot is not None:
+                raise ValueError('wine cannot use --guest-entry, --stdin-text or --sysroot')
+            src=Path(path).resolve(strict=True)
+            if not src.is_file(): raise ValueError('input must be a regular file')
+            report['input']=str(src)
+            plan_wine(report,src,guest_args,platform.system())
+            return report
         if platform.system()!='Linux' or host not in ARCH.values(): raise ValueError('requires Linux on x86_64, aarch64 or riscv64')
         src=Path(path).resolve(strict=True)
         if not src.is_file(): raise ValueError('input must be a regular file')
@@ -157,6 +166,9 @@ def execute(path:Path,backend:str,*,trust_input=False,sysroot=None,guest_args=()
     if not math.isfinite(timeout) or timeout<=0: raise ValueError('timeout must be positive and finite')
     plan=make_plan(path,backend,sysroot=sysroot,guest_args=guest_args,guest_entry=guest_entry,stdin=stdin,shared_engine=shared_engine,allow_vector=allow_vector,allow_linux_runtime=allow_linux_runtime)
     if not plan['admitted']: raise ValueError(plan['reason'])
+    if backend=='wine':
+        from .wine import run_wine
+        return run_wine(plan,timeout)
     if backend=='dbt':
         from .dbt import execute as run_dbt
         result=run_dbt(_guest_program(Path(plan['input']),guest_args,guest_entry,allow_read=stdin is not None,allow_vector=allow_vector,allow_linux_runtime=allow_linux_runtime),timeout=timeout,stdin=stdin,shared_engine=plan['shared_engine'],allow_vectors=allow_vector,allow_linux_runtime=allow_linux_runtime)
@@ -175,17 +187,26 @@ def main(argv=None)->int:
     argv=list(sys.argv[1:] if argv is None else argv); guest_args=()
     if '--' in argv:
         cut=argv.index('--'); guest_args=tuple(argv[cut+1:]); argv=argv[:cut]
-    parser=argparse.ArgumentParser(description='Plan or explicitly execute a trusted ELF via one backend')
+    parser=argparse.ArgumentParser(description='Plan or explicitly execute a trusted ELF or Windows console PE via one backend')
     sub=parser.add_subparsers(dest='action',required=True)
-    for action in ('plan','run'):
+    for action in ('plan','run','explain'):
         p=sub.add_parser(action);p.add_argument('input',type=Path)
-        p.add_argument('--backend',required=True,choices=('native','aot','qemu','dbt'));p.add_argument('--sysroot',type=Path);p.add_argument('--guest-entry',action='store_true',help='Opt in to bounded static x86-64 process entry with explicit arguments');p.add_argument('--stdin-text',default=None,help='Explicit bounded DBT stdin; not inherited host input');p.add_argument('--shared-engine',action='store_true',help='Opt in to run-local shared LLVM engine (DBT only)');p.add_argument('--allow-vector',action='store_true',help='Explicit legacy x86 vector mode (AOT/DBT only)');p.add_argument('--linux-runtime',action='store_true',help='Explicit bounded virtual Linux runtime (AOT/DBT only)')
+        p.add_argument('--backend',required=action=='plan',choices=('native','aot','qemu','dbt','wine'));p.add_argument('--sysroot',type=Path);p.add_argument('--guest-entry',action='store_true',help='Opt in to bounded static x86-64 process entry with explicit arguments');p.add_argument('--stdin-text',default=None,help='Explicit bounded DBT stdin; not inherited host input');p.add_argument('--shared-engine',action='store_true',help='Opt in to run-local shared LLVM engine (DBT only)');p.add_argument('--allow-vector',action='store_true',help='Explicit legacy x86 vector mode (AOT/DBT only)');p.add_argument('--linux-runtime',action='store_true',help='Explicit bounded virtual Linux runtime (AOT/DBT only)')
         if action=='run':
             p.add_argument('--trust-input',action='store_true',help='I trust this program and dependencies; not sandboxed')
             p.add_argument('--timeout',type=float,default=30.0)
     args=parser.parse_args(argv)
+    if args.backend is None:
+        from .metadata import classify_binary
+        try:
+            info=classify_binary(args.input)
+        except (ValueError,OSError) as exc:
+            parser.error(str(exc))
+        if info.format!='PE':
+            parser.error('select an explicit --backend for non-PE programs')
+        args.backend='wine'
     stdin=None if args.stdin_text is None else os.fsencode(args.stdin_text)
-    if args.action=='plan':
+    if args.action in ('plan','explain'):
         report=make_plan(args.input,args.backend,sysroot=args.sysroot,guest_args=guest_args,guest_entry=args.guest_entry,stdin=stdin,shared_engine=args.shared_engine,allow_vector=args.allow_vector,allow_linux_runtime=args.linux_runtime)
         print(json.dumps(report,indent=2));return 0 if report['admitted'] else 1
     try: return execute(args.input,args.backend,trust_input=args.trust_input,sysroot=args.sysroot,guest_args=guest_args,timeout=args.timeout,guest_entry=args.guest_entry,stdin=stdin,shared_engine=args.shared_engine,allow_vector=args.allow_vector,allow_linux_runtime=args.linux_runtime)
