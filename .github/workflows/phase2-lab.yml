@@ -1,0 +1,160 @@
+name: Phase 2 Verification Lab
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - phase2/checkpoint-1
+      - phase2/integration
+
+permissions:
+  contents: read
+
+jobs:
+  lab-linux-x64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Bubblewrap, AppArmor profile and QEMU-user
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap apparmor-profiles qemu-user-static
+          sudo apparmor_parser -r /usr/share/apparmor/extra-profiles/bwrap-userns-restrict
+      - name: Install optional cross toolchains and Wine (best effort)
+        run: |
+          sudo dpkg --add-architecture i386 || true
+          sudo apt-get update || true
+          for pkg in gcc-multilib libc6-dev-i386 gcc-i686-linux-gnu libc6-dev-i386-cross \
+                     gcc-aarch64-linux-gnu gcc-arm-linux-gnueabihf gcc-riscv64-linux-gnu \
+                     gcc-powerpc64le-linux-gnu gcc-s390x-linux-gnu gcc-mips64-linux-gnuabi64 \
+                     gcc-loongarch64-linux-gnu gcc-mingw-w64-x86-64 gcc-mingw-w64-i686 \
+                     wine64 wine; do
+            sudo apt-get install -y --no-install-recommends "$pkg" || echo "unavailable: $pkg"
+          done
+      - name: Build lab artifacts
+        run: python lab/w8/build_artifacts.py --out "$RUNNER_TEMP/w8-artifacts"
+      - name: Run artifacts through Chimera (bwrap sandbox)
+        run: python lab/w8/run_artifacts.py --dir "$RUNNER_TEMP/w8-artifacts" --evidence-dir evidence/w8 --sandbox bwrap --timeout 30
+      - name: Validate receipts
+        if: always()
+        run: python -m chimera capabilities --validate-receipts
+      - name: Upload receipts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lab-receipts-linux-x64
+          path: evidence/w8/
+          if-no-files-found: warn
+
+  lab-linux-arm64:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Bubblewrap, QEMU-user and optional tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap apparmor-profiles qemu-user-static || sudo apt-get install -y bubblewrap qemu-user-static
+          sudo apparmor_parser -r /usr/share/apparmor/extra-profiles/bwrap-userns-restrict || true
+          for pkg in gcc-x86-64-linux-gnu gcc-aarch64-linux-gnu gcc-riscv64-linux-gnu box64; do
+            sudo apt-get install -y --no-install-recommends "$pkg" || echo "unavailable: $pkg"
+          done
+      - name: Build lab artifacts
+        run: python lab/w8/build_artifacts.py --out "$RUNNER_TEMP/w8-artifacts"
+      - name: Run artifacts through Chimera
+        run: python lab/w8/run_artifacts.py --dir "$RUNNER_TEMP/w8-artifacts" --evidence-dir evidence/w8 --sandbox bwrap --timeout 30
+      - name: Validate receipts
+        if: always()
+        run: python -m chimera capabilities --validate-receipts
+      - name: Upload receipts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lab-receipts-linux-arm64
+          path: evidence/w8/
+          if-no-files-found: warn
+
+  lab-windows:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Unit tests on Windows
+        run: python -m unittest discover -s tests
+      - name: Build lab artifacts
+        run: python lab/w8/build_artifacts.py --out "$env:RUNNER_TEMP\w8-artifacts"
+      - name: Native Windows PE execution probes
+        run: python lab/w8/run_artifacts.py --dir "$env:RUNNER_TEMP\w8-artifacts" --evidence-dir evidence/w8 --system-probes
+      - name: Validate receipts
+        if: always()
+        run: python -m chimera capabilities --validate-receipts
+      - name: Upload receipts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lab-receipts-windows
+          path: evidence/w8/
+          if-no-files-found: warn
+
+  lab-macos:
+    runs-on: macos-14
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build Mach-O lab artifacts (arm64 + x86_64)
+        run: python lab/w8/build_artifacts.py --out "$RUNNER_TEMP/w8-artifacts"
+      - name: Run Mach-O artifacts through Chimera (native + Rosetta 2)
+        run: python lab/w8/run_artifacts.py --dir "$RUNNER_TEMP/w8-artifacts" --evidence-dir evidence/w8 --timeout 30
+      - name: Validate receipts
+        if: always()
+        run: python -m chimera capabilities --validate-receipts
+      - name: Upload receipts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lab-receipts-macos
+          path: evidence/w8/
+          if-no-files-found: warn
+
+  matrix-report:
+    needs: [lab-linux-x64, lab-linux-arm64, lab-windows, lab-macos]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Download receipts from all lab jobs
+        uses: actions/download-artifact@v4
+        with:
+          pattern: lab-receipts-*
+          path: ci-evidence
+          merge-multiple: true
+      - name: Validate harvested receipts
+        run: python -m chimera capabilities --validate-receipts --evidence-dir ci-evidence
+      - name: Render compatibility matrix into step summary
+        run: |
+          python -m chimera capabilities --matrix --format markdown --evidence-dir ci-evidence >> "$GITHUB_STEP_SUMMARY"
+          python -m chimera capabilities --matrix --evidence-dir ci-evidence > phase2-matrix.json
+      - name: Upload matrix
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase2-matrix
+          path: phase2-matrix.json
+          if-no-files-found: warn
