@@ -594,7 +594,10 @@ class RunSimulatorTests(IosTestBase):
     def test_exhausted_deadline_returns_124_before_install(self):
         fake = FakeXCrun()
         _, plan = self._plan(fake)
-        obs = self.run_detailed(plan, fake, timeout=1e-6)
+        # Deterministic clock jump avoids depending on host monotonic() granularity.
+        clock = iter([1000.0, 1030.0])
+        with mock.patch.object(ib.time, "monotonic", side_effect=lambda: next(clock, 1030.0)):
+            obs = self.run_detailed(plan, fake, timeout=1e-6)
         self.assertEqual(obs["exit_status"], 124)
         self.assertEqual(fake.matching("simctl", "install"), [])
         self.assertEqual(fake.matching("simctl", "shutdown"), [])
