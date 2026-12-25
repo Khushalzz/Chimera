@@ -402,17 +402,21 @@ def unpack_payload(stream, root, links):
 
 def finish_links(root, links):
     # Create hardlinks only to regular real files. No extraction through symlinks.
+    # Compare canonical paths: on Windows the temp root may use an 8.3 short name
+    # (e.g. KETAMA~1) while resolve() returns the long path, which would make every
+    # legitimate in-root link look like an escape.
+    resolved_root = root.resolve()
     for rel, (sym, link, normalized) in links.items():
         if not sym:
             source = root / normalized
-            if not regular(source) or not source.resolve().is_relative_to(root):
+            if not regular(source) or not source.resolve().is_relative_to(resolved_root):
                 raise ValueError("invalid archive hardlink target")
             os.link(source, ensure_parents(root, rel))
     for rel, (sym, link, _) in links.items():
         if sym:
             os.symlink(link, ensure_parents(root, rel))
     for rel in links:
-        if not (root / rel).resolve(strict=False).is_relative_to(root):
+        if not (root / rel).resolve(strict=False).is_relative_to(resolved_root):
             raise ValueError("archive symlink escapes extraction root")
 
 

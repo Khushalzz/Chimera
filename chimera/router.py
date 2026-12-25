@@ -131,16 +131,24 @@ def route(target: TargetSpec, host: HostSpec, *, guest_args=(), sysroot=None,
                 from .qemu_multiarch import plan_qemu_linux
                 qplan = plan_qemu_linux(src, host, guest_args=guest_args, sysroot=sysroot)
                 if not qplan["admitted"]:
-                    legacy_names = ("qemu-" + guest, "qemu-" + guest + "-static")
-                    if any(name in host.tools for name in legacy_names):
-                        legacy_plan = make_plan(src, "qemu", sysroot=sysroot, guest_args=guest_args)
-                        if legacy_plan["admitted"]:
-                            return replace(choose("qemu", legacy_plan["command"], legacy_plan["reason"]),
-                                           sysroot=legacy_plan.get("sysroot"))
-                    reason_text = qplan["reason"]
-                    missing_hint = ("QEMU runtime unavailable" in reason_text
-                                    or reason_text.startswith("need "))
-                    return reject("qemu", reason_text, "missing" if missing_hint else "incompatible")
+                    reason_text = qplan["reason"] or ""
+                    runtime_missing = ("QEMU runtime unavailable" in reason_text
+                                       or reason_text.startswith("need "))
+                    if runtime_missing:
+                        # v1.5.0 compatibility shim, intentionally narrow: only when the new
+                        # multi-arch planner failed *because no QEMU binary was resolved* AND the
+                        # host inventory already advertised a legacy qemu-<guest> candidate do we
+                        # consult the original v1.5 make_plan admission path. Validation/security
+                        # refusals from plan_qemu_linux (bad ELF, same-ISA, sysroot escape, pin
+                        # mismatch) never reach this branch, and make_plan still re-runs its own
+                        # v1.5 ELF structural checks and runtime_tool lookup.
+                        legacy_names = ("qemu-" + guest, "qemu-" + guest + "-static")
+                        if any(name in host.tools for name in legacy_names):
+                            legacy_plan = make_plan(src, "qemu", sysroot=sysroot, guest_args=guest_args)
+                            if legacy_plan["admitted"]:
+                                return replace(choose("qemu", legacy_plan["command"], legacy_plan["reason"]),
+                                               sysroot=legacy_plan.get("sysroot"))
+                    return reject("qemu", reason_text, "missing" if runtime_missing else "incompatible")
                 return replace(choose("qemu", qplan["command"], qplan["reason"]),
                                sysroot=qplan.get("sysroot"))
             plan = make_plan(src, backend, sysroot=sysroot, guest_args=guest_args)

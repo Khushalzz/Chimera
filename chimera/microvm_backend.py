@@ -84,14 +84,17 @@ def trusted_runtime_file(path, *, arch, digest=None, library=False):
         raise ValueError("runtime path must be absolute")
     resolved = raw.resolve(strict=True)
     info = resolved.stat()
-    if not stat.S_ISREG(info.st_mode) or info.st_mode & (stat.S_ISUID | stat.S_ISGID | stat.S_IWGRP | stat.S_IWOTH):
+    if not stat.S_ISREG(info.st_mode):
+        raise ValueError("runtime must be a regular file")
+    if digest:
+        if not isinstance(digest, str) or not re.fullmatch("[0-9a-fA-F]{64}", digest) or _sha256(resolved) != digest.lower():
+            raise ValueError("runtime checksum does not match provisioned SHA256")
+    # POSIX mode bits are not meaningful on Windows (every file reports group/other write).
+    if os.name == "posix" and info.st_mode & (stat.S_ISUID | stat.S_ISGID | stat.S_IWGRP | stat.S_IWOTH):
         raise ValueError("runtime must be a regular non-set-ID file, not group/world writable")
     if not library and not os.access(resolved, os.X_OK):
         raise ValueError("runtime is not executable")
-    if digest:
-        if not re.fullmatch("[0-9a-fA-F]{64}", digest) or _sha256(resolved) != digest.lower():
-            raise ValueError("runtime checksum does not match provisioned SHA256")
-    else:
+    if not digest:
         for component in (resolved, *resolved.parents):
             st = component.stat()
             if st.st_uid != 0 or st.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
