@@ -117,15 +117,16 @@ In `.github/workflows/phase2-lab.yml`:
 - `lab-windows` ✅ (full unit suite + native Windows probes)
 - `lab-w5-qemu-system` ✅ (genuine W5 serial/isa-debug-exit receipt)
 - `lab-w9-dosbox` ✅ (genuine DOSBox receipt)
-- `lab-macos` (combined native + Rosetta + iOS Simulator on `macos-latest`): at the time of writing, it has **gotten a runner** and passed the Mach-O build, native run, Rosetta 2 run and iOS `.app` build steps; the **iOS adapter execution step is currently running** within its bounded budget.
+- `lab-macos` (combined native + Rosetta + iOS Simulator on `macos-latest`): ✅ **PASSED**, and `matrix-report` also passed — **campaign run `51819530953` finished GREEN overall**. The iOS Simulator receipt proves `xcrun simctl launch --console` on iOS runtime `26.5.0` with stdout `CHIMERA_IOS_SIM_OK args=0` and exit 0 (`duration_seconds=251.894`, explaining why the old 120s budget always failed).
 
 ### Harvested receipts and compatibility report
-- Committed two new genuine receipts:
+- Committed three new genuine receipts:
   - `evidence/w5/linux-x86_64-to-linux-x86_64-qemu-system__guest-serial.json`
   - `evidence/w9/linux-x86_64-to-dos-dosbox__dos-lab.json`
-- Updated `docs/phase2-compatibility-report.md` and `evidence/w5/README.md`, `evidence/w9/README.md`.
-- **Strict receipt validation:** **20/20 valid, 0 invalid**.
-- **Receipt-backed routes:** **16 unique routes** with real schema-1 execution receipts (+2 release-documented WSL2 routes = **18** historically verified route entries).
+  - `evidence/w7/darwin-aarch64-to-ios-simulator-aarch64__chimera-ios-sim.json`
+- Updated `docs/phase2-compatibility-report.md` and `evidence/w5/README.md`, `evidence/w7/README.md`, `evidence/w9/README.md`.
+- **Strict receipt validation:** **21/21 valid, 0 invalid** (all receipt commits are ancestors of `HEAD`).
+- **Receipt-backed routes:** **17 unique routes** with real schema-1 execution receipts (+2 release-documented WSL2 routes = **19** historically verified route entries).
 - **Matrix (`--all-hosts`, evaluated on Windows x86_64):**
   - Verified (current host): 1
   - Implemented but unverified: 69
@@ -163,5 +164,6 @@ On `phase2/integration` (all pushed to `origin/phase2/integration`, fast-forward
 ---
 
 ## 7. Final merge / release note
-- Per user instruction ("in the end commit to main branch"), the stabilized integration work is to be merged to `main` at the end of this stabilization pass. No `v1.6.0` tag is created without explicit approval of the release tag.
-- This report is saved at workspace root as `Chimera-Stabilization-Chat-Summary.md` and included in `docs/phase2-stabilization-session-report.md` on the branch.
+- Per explicit user instruction ("commit to main branch ... was remaining apart from ios run"), stabilized `phase2/integration` was **fast-forward merged to `main` and pushed to `origin/main`** (first at `03849f2` once core CI + 5/6 lab groups and receipts were green, then a final fast-forward adding the now-green iOS Simulator receipt and updated reports). No `v1.6.0` tag was created.
+- Core CI run `51819556452` passed on Python 3.10/3.11/3.12, and full campaign run `51819530953` passed all 6 lab groups plus `matrix-report`.
+- This report is saved at workspace root as `Chimera-Stabilization-Chat-Summary.md` and included in `docs/phase2-stabilization-session-report.md` on `main` and `phase2/integration`.

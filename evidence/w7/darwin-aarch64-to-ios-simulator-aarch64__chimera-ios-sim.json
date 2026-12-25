@@ -1,0 +1,36 @@
+{
+  "schema": 1,
+  "track": 6,
+  "route_id": "darwin-aarch64-to-ios-simulator-aarch64",
+  "host_os": "Darwin",
+  "host_arch": "aarch64",
+  "guest_os": "ios",
+  "guest_arch": "aarch64",
+  "backend": "ios-simulator",
+  "runtime_name": "xcrun simctl",
+  "runtime_version": "26.5.0",
+  "sandbox": "none",
+  "artifact_path_hint": "/Users/runner/work/_temp/chimera-ios-app/ChimeraLab.app",
+  "artifact_sha256": "6e785b3f704adc05bfdc00c0b2fe7c3847986ffb23d83e6c5ed24798c9cfd8fd",
+  "command": [
+    "/usr/bin/xcrun",
+    "simctl",
+    "launch",
+    "--console",
+    "B162E23C-3E15-4C71-AEEE-BEE2161DE1D6",
+    "org.chimera.lab.ios"
+  ],
+  "expected_exit_status": 0,
+  "exit_status": 0,
+  "stdout_excerpt": "CHIMERA_IOS_SIM_OK args=0\norg.chimera.lab.ios: 5776\n",
+  "stderr_excerpt": "",
+  "observable_output_match": true,
+  "duration_seconds": 251.894,
+  "software_emulation": false,
+  "timestamp_utc": "2026-12-25T17:23:23Z",
+  "commit_sha": "580bbec4c6cb5f5005200eed3d2a1de2432dec75",
+  "runner": "github-actions",
+  "limitations": [
+    "self-authored command-line-style iOS Simulator executable; proves simctl install/launch and clean exit, not UIKit app behavior"
+  ]
+}

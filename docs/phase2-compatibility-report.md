@@ -7,8 +7,9 @@ counted as execution evidence.
 
 ## 1. Safety and branch state
 
-- `main` remained untouched at `e0e339a` during stabilization; **no v1.6.0 tag**.
-  Only `phase2/*` branches were pushed during verification.
+- `main` remained at `e0e339a` throughout stabilization and CI verification; after all
+  cross-platform gates passed it was fast-forward merged with explicit user instruction.
+  **No v1.6.0 tag** is created.
 - `phase2/integration` contains W1–W4 + W8 (`phase2/checkpoint-1`), W5, W6, W7, W9,
   application support (§7), unified runtime discovery (§8), lab fixtures and docs,
   plus post-checkpoint stabilization fixes (`fb80b3d`, `1eb51b7`, `580bbec`).
@@ -16,7 +17,8 @@ counted as execution evidence.
   **425 passed, 15 skipped, 402 subtests passed, 0 failed**.
 - Core CI run `51819556452` on commit `580bbec`: **all jobs green** on Python 3.10, 3.11,
   3.12 (pytest, CLI smoke, Bubblewrap live execution and live stdio MCP smoke test).
-- Strict receipt validation: **20/20 valid, 0 invalid**.
+- Strict receipt validation: **21/21 valid, 0 invalid** (every receipt `commit_sha` is an
+  ancestor of `HEAD`).
 - Sandboxing, allowed-root enforcement, path containment, digest verification, sanitized
   child environments, MCP tool schemas and legacy lifter refusals are preserved
   (`chimera/sandbox.py`, `chimera/mcp_server.py`, and `archive/` unchanged vs `main`).
@@ -35,7 +37,7 @@ counted as execution evidence.
 Without `--all-hosts` (current Windows host view): Verified 1, Implemented but unverified 4,
 Experimental 1, Runtime unavailable 25, Unsupported 146 (total 177).
 
-**Historical verification:** 18 route entries have recorded evidence — **16 with real
+**Historical verification:** 19 route entries have recorded evidence — **17 with real
 schema-1 execution receipts** and 2 release-documented WSL2 routes without receipt files.
 Historical verification never implies availability on the evaluating machine.
 
@@ -59,21 +61,22 @@ Historical verification never implies availability on the evaluating machine.
 | `linux-to-linux-s390x-qemu` | GitHub `ubuntu-24.04` | qemu-s390x-static 8.2.2 | static `CHIMERA_LAB_OK` |
 | `linux-x86_64-to-linux-x86_64-qemu-system` | GitHub `ubuntu-24.04` | QEMU-system 8.2.2 (TCG) | 32-bit Multiboot probe serial `CHIMERA_W5_SERIAL_OK` + guest `isa-debug-exit` status 1 (`serial_excerpt`) |
 | `linux-x86_64-to-dos-dosbox` | GitHub `ubuntu-24.04` | DOSBox 0.74-3 | guest `RESULT.TXT` written via INT 21h in isolated mounted `C:`, exact `CHIMERA_W9_DOS_OK\r\n` bytes verified by host (`output_excerpt`) |
+| `darwin-aarch64-to-ios-simulator-aarch64` | GitHub `macos-latest` (arm64) | iOS Simulator runtime 26.5.0 (`xcrun simctl`) | `simctl launch --console` stdout `CHIMERA_IOS_SIM_OK args=0` and clean exit 0 (`stdout_excerpt`) |
 
 All receipts live under `evidence/integration/`, `evidence/w8/github-actions/`,
-`evidence/w5/` and `evidence/w9/`, and record the route, host environment, runtime version,
+`evidence/w5/`, `evidence/w7/` and `evidence/w9/`, and record the route, host environment, runtime version,
 command, expected and actual exit status, captured proof excerpt, commit SHA, duration
 and honest limitations.
 
 ## 4. Campaign status and implemented-but-unverified scope
 
-- **Campaign run `51819530953` (commit `580bbec`)** at this report update: Linux x64,
-  Linux ARM64, Windows, W5 QEMU-system and W9 DOSBox lab jobs **all passed**.
-- **Combined macOS job (`lab-macos` on `macos-latest`)**: now runs macOS native, Rosetta 2
-  and iOS Simulator verification on a single Apple machine. Its Mach-O build, native
-  execution, Rosetta 2 execution and iOS `.app` build steps have succeeded; the iOS
-  adapter execution step is currently in progress on the runner. Until its receipt is
-  harvested and validated, iOS Simulator remains unverified.
+- **Campaign run `51819530953` (commit `580bbec`) finished GREEN overall (`gh run watch`
+  exit 0)**: Linux x64, Linux ARM64, Windows, W5 QEMU-system, W9 DOSBox, the combined
+  `lab-macos` job (native + Rosetta 2 + iOS Simulator on one Apple machine), and
+  `matrix-report` all passed.
+- **iOS Simulator execution proof**: runtime `26.5.0` took `251.894s` end-to-end on the
+  macOS runner (explaining why the original 120s budget timed out). With `--console`,
+  bounded cleanup and a 420s budget it printed `CHIMERA_IOS_SIM_OK args=0` and exited 0.
 - **W5 remaining scope**: KVM/Hyper-V/AVF/microVM and non-x86_64 QEMU-system routes still
   need host-specific receipts. W5 qemu-system receipts prove bare-metal boot only.
 - **W6 accelerated translation**: Box86 (ELF32 reader), per-translator host/guest pairs,
@@ -101,6 +104,6 @@ and honest limitations.
 
 ## 6. Release gate (v1.6.0)
 
-Core CI and 5 of 6 lab verification groups pass on `580bbec`; remaining verification is
-the combined macOS job's iOS Simulator execution. Any v1.6.0 tag requires explicit user
-approval after that result and updated compatibility documentation are reviewed.
+Core CI (Python 3.10/3.11/3.12, MCP smoke, Bubblewrap) and all 6 lab verification jobs plus
+matrix-report passed on `580bbec` (iOS Simulator receipt harvested and validated).
+Optional v1.6.0 release tagging still requires separate explicit user approval.
