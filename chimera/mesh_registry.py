@@ -21,8 +21,10 @@ import shutil
 import subprocess
 import sys
 
+from . import __version__
+
 SCHEMA = 1
-CHIMERA_VERSION = "1.5.0"
+CHIMERA_VERSION = __version__
 STATUSES = ("Verified", "Implemented but unverified", "Experimental", "Runtime unavailable", "Unsupported")
 STATIC_STATUSES = ("Implemented but unverified", "Experimental", "Unsupported")
 ROUTE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{2,120}$")

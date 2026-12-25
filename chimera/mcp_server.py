@@ -17,8 +17,10 @@ import sys
 import threading
 import time
 
+from . import __version__
+
 SUPPORTED_PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26")
-INFO = {"name": "chimera", "version": "1.5.0"}
+INFO = {"name": "chimera", "version": __version__}
 CAPABILITIES = {"tools": {"listChanged": False}}
 INSTRUCTIONS = (
     "Inspect or explain first. A plan is not execution evidence. Run requires an exact "

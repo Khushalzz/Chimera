@@ -13,7 +13,7 @@
   "artifact_path_hint": "hostname.exe",
   "artifact_sha256": "7bf6bdd266f2fa3d3634c4f1fb21ece653642fd1b852ed1ced80d597cce3acdb",
   "command": [
-    "C:\\Users\\Ketamania\\.workbuddy-ai\\binaries\\python\\versions\\3.13.12\\python.exe",
+    "<USER_PYTHON>/python.exe",
     "-m",
     "chimera",
     "run",
@@ -25,7 +25,9 @@
   ],
   "expected_exit_status": 0,
   "exit_status": 0,
-  "stdout_excerpt": "DESKTOP-AG0FA15\r\n",
+  "stdout_excerpt": "<HOST>\r\n",
+  "original_stdout_sha256": "2cff371d12ef6b313820166d31ad56016d211490a6b20cc924c04f6b7eaf15c9",
+  "privacy_redactions": ["Personal Python path replaced with <USER_PYTHON>; stdout hostname replaced with <HOST>. Original stdout digest retained. Execution fields, artifact hash and evidence commit unchanged. This placeholder is not literal guest output."],
   "stderr_excerpt": "",
   "observable_output_match": true,
   "duration_seconds": 0.427,
@@ -37,6 +39,6 @@
     "Windows OS-provided console binary; oracle is direct execution of the same binary; unsandboxed"
   ],
   "commands_that_reproduce": [
-    "C:\\Users\\Ketamania\\.workbuddy-ai\\binaries\\python\\versions\\3.13.12\\python.exe -m chimera run C:\\WINDOWS\\System32\\hostname.exe --trust-input --timeout 30.0 --"
+    "<USER_PYTHON>/python.exe -m chimera run C:\\WINDOWS\\System32\\hostname.exe --trust-input --timeout 30.0 --"
   ]
 }

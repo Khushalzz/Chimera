@@ -35,7 +35,7 @@ Dynamic cross-libc check (exercises `-L <sysroot>` and `PT_INTERP` validation): 
 
 ## Build & run status on THIS workstation (2026-12-25, Windows 11 `win32`)
 
-- Python: `3.13.12` (`C:\Users\Ketamania\.workbuddy-ai\binaries\python\versions\3.13.12`).
+- Python: `3.13.12` (user-local installation; personal installation path omitted).
 - Cross compilers on Windows PATH (`gcc-*-linux-gnu-gcc`, `clang`, `zig`, `i686-linux-gnu-gcc`): **none found**; Windows `gcc` absent from PATH as well (not probed further because WSL is blocked).
 - Native Windows `qemu-*` binaries on PATH: **none found**.
 - WSL2 (`wsl.exe -l -q`): **blocked by host sandbox Program Blacklist** (`/c/WINDOWS/system32/wsl.exe: Permission denied`, `PROGRAM BLOCKED BY SECURITY POLICY`, non-bypassable per runtime policy; we did not attempt any workaround).

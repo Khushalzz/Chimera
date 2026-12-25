@@ -3,7 +3,7 @@
     "chimera": {
       "command": "uvx",
       "args": [
-        "--from", "git+https://github.com/Khushalzz/Chimera",
+        "--from", "git+https://github.com/Khushalzz/Chimera@v1.6.0",
         "chimera-mcp",
         "--allow-root", "/path/to/approved/artifacts"
       ]

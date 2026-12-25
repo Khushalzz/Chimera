@@ -36,6 +36,7 @@ jobs:
       - name: CLI smoke tests
         run: |
           chimera --help
+          chimera --version
           chimera inspect /bin/ls
           chimera explain /bin/ls -- --version
           chimera run /usr/bin/true --trust-input --sandbox bwrap
@@ -64,7 +65,7 @@ jobs:
 
           init = rpc({"jsonrpc": "2.0", "id": 1, "method": "initialize",
                       "params": {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "ci", "version": "1.0"}}})
-          assert init["result"]["serverInfo"]["name"] == "chimera"
+          assert init["result"]["serverInfo"] == {"name": "chimera", "version": "1.6.0"}
           rpc({"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}})
           tools = rpc({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})["result"]["tools"]
           assert [t["name"] for t in tools] == ["inspect", "explain", "run", "setup"]

@@ -1,4 +1,20 @@
-# Features beyond the bootstrap
+# Chimera roadmap
+
+## External runtime mesh: future work, not release claims
+
+v1.6.0 is the Python-based Universal External Runtime Mesh release. This list is
+planning only; no next phase has started.
+
+- Add receipt-backed verification on ARM hosts for Box64/Box86/FEX and on RISC-V hosts for felix86.
+- Verify WASI workloads and explicitly scoped BSD/illumos/Solaris guest-image routes on suitable hosts.
+- Broaden real application testing separately from instructional fixtures and VM boot probes.
+- Improve platform-specific runtime discovery and operator-facing installation guidance without automatic installation or fallback.
+- Retain deterministic routing, explicit trust, evidence provenance and fail-closed sandbox policies.
+
+## Archived translation research (historical, outside the released core)
+
+The original research ideas below refer to `archive/lifter-research/`, not new v1.6.0
+runtime guarantees. No Rust migration or lifter redevelopment is part of this release.
 
 1. Compatibility inspector (initial version implemented): reports ELF segments, target plan and first unsupported reachable instruction, using static checks rather than running the guest.
 2. Differential validation laboratory: compare native guest behavior and translated behavior, with defined register/flag state and first-divergence reporting. Start with synthetic deterministic instruction sequences; expand only supported semantics.

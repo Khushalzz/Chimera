@@ -1,1 +1,3 @@
-"""CHIMERA experimental x86-64 ELF AOT translator."""
+"""Chimera deterministic cross-platform execution orchestration engine."""
+
+__version__ = "1.6.0"

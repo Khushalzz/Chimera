@@ -1,4 +1,8 @@
-# Chimera Phase 2 — Compatibility Report (pre-release checkpoint)
+# Chimera v1.6.0 — Compatibility Report
+
+Release documentation is based on the completed Phase 2 campaign; the final metadata
+and documentation commit is validated by core CI before tagging. See
+[release notes](release-v1.6.0.md) for the release validation results.
 
 Generated from `python -m chimera capabilities --matrix --all-hosts` and strict receipt
 validation on `phase2/integration`. Current-host capability and historical verification
@@ -9,11 +13,11 @@ counted as execution evidence.
 
 - `main` remained at `e0e339a` throughout stabilization and CI verification; after all
   cross-platform gates passed it was fast-forward merged with explicit user instruction.
-  **No v1.6.0 tag** is created.
+  The subsequent v1.6.0 publication is separately authorized and gated by final core CI.
 - `phase2/integration` contains W1–W4 + W8 (`phase2/checkpoint-1`), W5, W6, W7, W9,
   application support (§7), unified runtime discovery (§8), lab fixtures and docs,
   plus post-checkpoint stabilization fixes (`fb80b3d`, `1eb51b7`, `580bbec`).
-- Full local Windows suite: **440 tests, OK (15 skipped)**; isolated `pytest -q`:
+- Stabilization baseline local Windows suite: **440 tests, OK (15 skipped)**; isolated `pytest -q`:
   **425 passed, 15 skipped, 402 subtests passed, 0 failed**.
 - Core CI run `51819556452` on commit `580bbec`: **all jobs green** on Python 3.10, 3.11,
   3.12 (pytest, CLI smoke, Bubblewrap live execution and live stdio MCP smoke test).
@@ -106,4 +110,6 @@ and honest limitations.
 
 Core CI (Python 3.10/3.11/3.12, MCP smoke, Bubblewrap) and all 6 lab verification jobs plus
 matrix-report passed on `580bbec` (iOS Simulator receipt harvested and validated).
-Optional v1.6.0 release tagging still requires separate explicit user approval.
+The release prompt explicitly authorizes v1.6.0 publication after final local validation
+and core CI on the release commit. Expensive unchanged runtime jobs are not repeated;
+the completed campaign remains the cross-platform execution evidence.

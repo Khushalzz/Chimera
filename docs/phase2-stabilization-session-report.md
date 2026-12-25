@@ -2,8 +2,8 @@
 
 Date: 2026-12-25  
 Repository: `https://github.com/Khushalzz/Chimera` (`origin`)  
-Workspace root: `C:\Users\Ketamania\WorkBuddy AI\spaces\2026_12_25_17-39-09\`  
-Active integration worktree: `C:\Users\Ketamania\WorkBuddy AI\spaces\2026_12_25_17-39-09\worktrees\integration\` (branch `phase2/integration`)
+Workspace root: `<workspace>/`
+Active integration worktree: `<workspace>/worktrees\integration\` (branch `phase2/integration`)
 
 ---
 
@@ -11,7 +11,7 @@ Active integration worktree: `C:\Users\Ketamania\WorkBuddy AI\spaces\2026_12_25_
 
 The missing WorkBuddy conversation's files, commits and Git worktrees were **all intact** in the original space directory; nothing was cloned fresh, reset, discarded or deleted during recovery.
 
-### Located items (all under `C:\Users\Ketamania\WorkBuddy AI\spaces\2026_12_25_17-39-09\`)
+### Located items (all under `<workspace>/`)
 - `Chimera\` — main checkout on `main` @ `e0e339a` (clean, equal to `origin/main`).
 - `worktrees\integration\` — `phase2/integration`.
 - `worktrees\checkpoint1\` — `phase2/checkpoint-1` @ `b0e7a63` (clean, unchanged).
@@ -35,7 +35,7 @@ The missing WorkBuddy conversation's files, commits and Git worktrees were **all
 ## 2. Backup of the four uncommitted changes (Step 1)
 
 - Patch saved **outside** the Git worktree at:
-  `C:\Users\Ketamania\WorkBuddy AI\spaces\2026_12_25_17-39-09\recovery-backups\integration-uncommitted-before-stabilization-2026-12-25.patch`
+  `<workspace>/recovery-backups\integration-uncommitted-before-stabilization-2026-12-25.patch`
 - Size: **5,067 bytes**; SHA-256: `cbf9083e3ddd1e34ce73ad9852f754b630611df7882af06f18cd705644a837be`.
 - Verified with `git apply --check --reverse` against the live modified worktree (`REVERSE_APPLY_CHECK_OK`).
 
@@ -136,7 +136,7 @@ In `.github/workflows/phase2-lab.yml`:
   - **Total: 177**
   - (Current Windows non-all-hosts view: Verified 1, Implemented but unverified 4, Experimental 1, Runtime unavailable 25, Unsupported 146.)
 - Downloaded campaign artifacts saved locally under:
-  `C:\Users\Ketamania\WorkBuddy AI\spaces\2026_12_25_17-39-09\ci-dl-final\`
+  `<workspace>/ci-dl-final\`
 
 ---
 
@@ -155,7 +155,7 @@ On `phase2/integration` (all pushed to `origin/phase2/integration`, fast-forward
 - Receipt validation rejects mocked/simulated evidence, requires matching exit status and non-empty proof excerpts, and `compute_status` rejects receipts whose `commit_sha` is not an ancestor of `HEAD`. No fabricated or skipped-gate receipts were committed.
 
 ### Remaining honest limitations (not claimed verified)
-- iOS Simulator receipt pending the active `lab-macos` execution (only claimed Verified once harvested and validated).
+- iOS Simulator receipt was harvested after `lab-macos` passed; this proves the self-authored CLI fixture, not arbitrary iOS app compatibility.
 - W6 Box64/Box86/FEX/felix86 need ARM64/RISC-V hardware for live receipts (not present on this host/CI matrix beyond basic routes).
 - WASM/WASI (`wasmtime`/`wasmer`) and BSD/illumos/Solaris guest-image routes remain unverified.
 - Physical iOS device routes remain Experimental (require paired device + provisioning profile).

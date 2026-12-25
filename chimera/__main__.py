@@ -12,6 +12,8 @@ import subprocess
 import sys
 import tempfile
 
+from . import __version__
+
 MACHINES = {"x86_64": 62, "aarch64": 183, "riscv64": 243}
 
 
@@ -146,8 +148,9 @@ def translate(
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="chimera",
-        description="Chimera v1.5 — Binary-first local execution orchestrator and stdio MCP server.",
+        description=f"Chimera v{__version__} — Deterministic cross-platform execution orchestration engine and stdio MCP server.",
     )
+    parser.add_argument("--version", action="version", version=f"chimera {__version__}")
     sub = parser.add_subparsers(dest="command", metavar="<command>")
     sub.add_parser("inspect", aliases=["probe"], add_help=False, help="Inspect binary format and architecture metadata")
     sub.add_parser("explain", add_help=False, help="Plan and explain deterministic execution routing without launching")
@@ -163,6 +166,8 @@ def _build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     parser = _build_parser()
+    if argv == ["--version"]:
+        parser.parse_args(argv)
     if not argv or argv[0] in ("-h", "--help"):
         parser.print_help()
         return 0

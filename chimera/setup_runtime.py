@@ -403,7 +403,7 @@ def unpack_payload(stream, root, links):
 def finish_links(root, links):
     # Create hardlinks only to regular real files. No extraction through symlinks.
     # Compare canonical paths: on Windows the temp root may use an 8.3 short name
-    # (e.g. KETAMA~1) while resolve() returns the long path, which would make every
+    # (e.g. USERNA~1) while resolve() returns the long path, which would make every
     # legitimate in-root link look like an escape.
     resolved_root = root.resolve()
     for rel, (sym, link, normalized) in links.items():

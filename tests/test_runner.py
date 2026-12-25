@@ -59,4 +59,27 @@ class TestRunner(unittest.TestCase):
         self.assert_guest_result(self.runner('run',src,'qemu','--trust-input'))
     def test_qemu_aarch64_real_libc(self):self.check_qemu('aarch64')
     def test_qemu_riscv64_real_libc(self):self.check_qemu('riscv64')
+class TestReleaseMetadata(unittest.TestCase):
+    def test_cli_version_matches_package(self):
+        from chimera import __version__
+        proc = run([sys.executable, '-m', 'chimera', '--version'])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stdout.decode().strip(), 'chimera ' + __version__)
+
+    def test_package_registry_and_mcp_version_agree(self):
+        from chimera import __version__
+        from chimera.mesh_registry import CHIMERA_VERSION
+        from chimera.mcp_server import INFO
+        self.assertEqual(__version__, '1.6.0')
+        self.assertEqual(CHIMERA_VERSION, __version__)
+        self.assertEqual(INFO['version'], __version__)
+        self.assertIn('version = "' + __version__ + '"', (ROOT / 'pyproject.toml').read_text())
+
+    def test_cli_help_describes_current_release(self):
+        from chimera import __version__
+        proc = run([sys.executable, '-m', 'chimera', '--help'])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn(('Chimera v' + __version__).encode(), proc.stdout)
+        self.assertIn(b'--version', proc.stdout)
+
 if __name__=='__main__':unittest.main()
