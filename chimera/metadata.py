@@ -14,7 +14,7 @@ class BinaryMetadata:
     bits:int|None
     endian:str|None
 
-ELF_MACHINES={3:('x86',32),40:('arm',32),62:('x86_64',64),183:('aarch64',64),243:('riscv',None)}
+ELF_MACHINES={3:('x86',32),8:('mips',None),20:('ppc',32),21:('ppc64',64),22:('s390x',64),40:('arm',32),62:('x86_64',64),183:('aarch64',64),243:('riscv',None),258:('loongarch64',64)}
 PE_MACHINES={0x14c:('x86',32),0x8664:('x86_64',64),0x1c4:('arm',32),0xaa64:('aarch64',64),0x5064:('riscv64',64)}
 MACH_CPUS={7:('x86',32),0x01000007:('x86_64',64),12:('arm',32),0x0100000c:('aarch64',64),18:('ppc',32),0x01000012:('ppc64',64)}
 APK_ARCHES={'armeabi':'arm','armeabi-v7a':'arm','arm64-v8a':'aarch64','x86':'x86','x86_64':'x86_64','riscv64':'riscv64'}
@@ -37,6 +37,8 @@ def _elf(f,size,ident):
     arch,expected=ELF_MACHINES.get(machine,(f'unknown-elf-{machine}',None))
     if expected and expected!=bits:raise MetadataError('ELF architecture/class mismatch')
     if machine==243:arch+=str(bits)
+    elif machine==8:arch={(32,'little'):'mipsel',(32,'big'):'mips',(64,'little'):'mips64el',(64,'big'):'mips64'}[(bits,endian)]
+    elif machine==21 and endian=='little':arch='ppc64le'
     abi={0:'System V (OS unspecified)',3:'GNU/Linux hint',9:'FreeBSD hint'}.get(ident[7],f'ELF OSABI {ident[7]}')
     return BinaryMetadata('ELF',(arch,),abi,{1:'relocatable',2:'executable',3:'shared object or PIE',4:'core dump'}[kind],bits,endian)
 

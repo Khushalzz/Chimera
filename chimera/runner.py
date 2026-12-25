@@ -137,13 +137,21 @@ def make_plan(
             report['input'] = str(src)
             plan_wine(report, src, guest_args, platform.system())
             return report
-        if platform.system() != 'Linux' or host not in ARCH.values():
-            raise ValueError('requires Linux on x86_64, aarch64 or riscv64')
+        if platform.system() != 'Linux' or (backend != 'qemu' and host not in ARCH.values()):
+            raise ValueError('requires Linux on x86_64, aarch64 or riscv64 (or any Linux host for qemu backend)')
         src = Path(path).resolve(strict=True)
         if not src.is_file():
             raise ValueError('input must be a regular file')
         report['input'] = str(src)
-        report.update(elf_metadata(src))
+        multiarch_info = None
+        try:
+            report.update(elf_metadata(src))
+        except ValueError:
+            if backend != 'qemu':
+                raise
+            from .qemu_multiarch import elf_precheck
+            multiarch_info = elf_precheck(src)
+            report.update({k: multiarch_info[k] for k in ('guest_arch', 'interpreter', 'elf_type')})
         guest = report['guest_arch']
         if allow_linux_runtime and (guest != 'x86_64' or report['elf_type'] != 'ET_EXEC' or report['interpreter'] is not None):
             raise ValueError('--linux-runtime requires static x86-64 ET_EXEC')
@@ -168,6 +176,14 @@ def make_plan(
                 raise ValueError('input is not executable')
             report['command'] = [str(src), *guest_args]
             reason = 'native ISA/header checks passed; loader and dependencies not verified'
+        elif backend == 'qemu' and multiarch_info is not None:
+            from .qemu_multiarch import plan_qemu_linux
+            sub = plan_qemu_linux(src, None, guest_args=tuple(guest_args), sysroot=sysroot)
+            if not sub['admitted']:
+                raise ValueError(sub['reason'])
+            report['sysroot'] = sub.get('sysroot')
+            report['command'] = sub['command']
+            reason = sub['reason']
         elif backend == 'qemu':
             from .runtime_registry import runtime_tool
             exe = runtime_tool(QEMU[guest]) or runtime_tool(QEMU[guest] + '-static')

@@ -79,5 +79,24 @@ class SetupTests(unittest.TestCase):
                 runtime_tool("qemu-aarch64")
 
 
+    def test_extended_qemu_profile_pins(self):
+        from chimera.runtime_registry import NAMES
+        for expected in ("qemu-s390x", "qemu-mips64el", "qemu-mips64el-static", "qemu-ppc64el", "qemu-loongarch64", "qemu-i386"):
+            self.assertIn(expected, NAMES)
+        with tempfile.TemporaryDirectory() as td, patch("pathlib.Path.home", return_value=Path(td)):
+            root = Path(td) / ".chimera/runtimes"
+            root.mkdir(parents=True)
+            tool = root / "qemu-s390x-static"
+            tool.write_bytes(b"pinned-qemu-bytes")
+            tool.chmod(0o755)
+            profile = {"schema": 1, "tools": {"qemu-s390x": {"path": str(tool),
+                       "sha256": hashlib.sha256(b"pinned-qemu-bytes").hexdigest()}}}
+            (root / "profile.json").write_text(json.dumps(profile))
+            self.assertEqual(runtime_tool("qemu-s390x"), str(tool.resolve()))
+            tool.write_bytes(b"tampered")
+            with self.assertRaises(ValueError):
+                runtime_tool("qemu-s390x")
+
+
 if __name__ == "__main__":
     unittest.main()

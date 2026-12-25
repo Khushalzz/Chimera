@@ -38,4 +38,21 @@ class MetadataTests(unittest.TestCase):
         for bad in (zipped(False),zipped(True)[:-1],b'hello'):
             with self.subTest(bad=bad[:16]):
                 with self.assertRaises(MetadataError):self.classify(bad)
+    def test_new_elf_machines_endian_and_class(self):
+        cases=[(8,64,'>', 'mips64'),(8,64,'<','mips64el'),(8,32,'>','mips'),(8,32,'<','mipsel'),
+               (20,32,'>','ppc'),(21,64,'>','ppc64'),(21,64,'<','ppc64le'),(22,64,'>','s390x'),(258,64,'<','loongarch64')]
+        for machine,bits,p,arch in cases:
+            with self.subTest(arch=arch):
+                ident=b'\x7fELF'+bytes([1 if bits==32 else 2,1 if p=='<' else 2,1])+bytes(9)
+                e=struct.pack(p+('16sHHIIIIIHHHHHH' if bits==32 else '16sHHIQQQIHHHHHH'),ident,2,machine,1,0,0,0,0,52 if bits==32 else 64,32 if bits==32 else 56,0,40 if bits==32 else 64,0,0)
+                m=self.classify(e)
+                self.assertEqual((m.architectures,m.bits,m.endian),((arch,),bits,'big' if p=='>' else 'little'))
+                with self.assertRaises(MetadataError):self.classify(e[:-1])
+        # EM_PPC requires ELFCLASS32, EM_LOONGARCH requires ELFCLASS64
+        bad32=b'\x7fELF\x01\x02\x01'+bytes(9)
+        bad32=struct.pack('>16sHHIIIIIHHHHHH',bad32,2,21,1,0,0,0,0,52,32,0,40,0,0)
+        with self.assertRaises(MetadataError):self.classify(bad32)
+        bad64=b'\x7fELF\x02\x02\x01'+bytes(9)
+        bad64=struct.pack('>16sHHIQQQIHHHHHH',bad64,2,3,1,0,0,0,0,64,56,0,64,0,0)
+        with self.assertRaises(MetadataError):self.classify(bad64)
 if __name__=='__main__':unittest.main()
