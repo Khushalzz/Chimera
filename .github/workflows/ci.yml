@@ -22,7 +22,12 @@ jobs:
           python-version: ${{ matrix.python-version }}
 
       - name: Install Bubblewrap
-        run: sudo apt-get update && sudo apt-get install -y bubblewrap
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap apparmor-profiles
+          # Load Ubuntu's specific restricted Bubblewrap profile on the ephemeral runner.
+          # Keep AppArmor and the network namespace enabled; the live preflight must pass.
+          sudo apparmor_parser -r /usr/share/apparmor/extra-profiles/bwrap-userns-restrict
 
       - name: Install Chimera (zero-dep core + dev test runner)
         run: python -m pip install --upgrade pip && pip install -e ".[dev]"
