@@ -382,8 +382,13 @@ def lower(ins,facts,returns=(),*,allow_read=False,allow_vector=False,allow_linux
             if ops[1].type!=X86_OP_REG:err('only MOVD r32 to XMM supported')
             scalar,_=read(ops[1],32);v=b.vector();b.ops.append(ir.VMovD(v,scalar))
         elif mn=='pxor':
-            check(2);dst=xmm(ops[0]);a,c=vr(ops[0]),vr(ops[1]);v=b.vector()
-            b.ops.append(ir.VXor(v,a,c))
+            check(2);dst=xmm(ops[0]);src=xmm(ops[1])
+            if dst==src:
+                # Exact legacy register-only zero idiom has no input dependence.
+                v=b.vector();b.ops.append(ir.VConst(v,bytes(16)))
+            else:
+                a,c=vr(ops[0]),vr(ops[1]);v=b.vector()
+                b.ops.append(ir.VXor(v,a,c))
         elif mn=='punpcklbw':
             check(2);dst=xmm(ops[0]);a,c=vr(ops[0]),vr(ops[1]);v=b.vector()
             b.ops.append(ir.VUnpackLo8(v,a,c))

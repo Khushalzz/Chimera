@@ -13,11 +13,11 @@ from test_x86_vector_lifter import image
 
 class OwnedPXor(unittest.TestCase):
     def test_strict_admission(self):
-        code='b801000000 660f6ec0 660fefc0'
+        code='b801000000 660f6ec0 660f6ec8 660fefc1'
         with self.assertRaises(Unsupported):lift_image(image(code))
         p=lift_image(image(code),allow_vector=True)
         self.assertTrue(any(type(x) is ir.VXor for b in p.blocks for x in b.effects))
-        for bad in ('660fefc0','660fefc1','660fef00','c5f9efc0','66660fefc0'):
+        for bad in ('660fefc1','660fef00','c5f9efc0','66660fefc0','0fefc0'):
             with self.subTest(bad=bad),self.assertRaises(Unsupported):
                 lift_image(image(bad),allow_vector=True)
 

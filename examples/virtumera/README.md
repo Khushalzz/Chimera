@@ -110,6 +110,17 @@ readelf -h "$D/virtumera-arm-to-x86"
 python -m unittest discover -s tests -p test_virtumera.py -v
 ```
 
+If the GNU cross compiler is absent, the pinned Zig Python package from
+`requirements-cross.txt` can build the same original ARM guest. Replace only
+the GNU cross compiler invocation above with:
+
+```sh
+python -m ziglang cc -target aarch64-linux-musl -nostdlib -static -no-pie \
+  -Wl,-T,examples/virtumera/virtumera_arm.ld,--build-id=none,-s,-e,_start \
+  examples/virtumera/virtumera_arm.S -o "$D/virtumera-arm-original"
+```
+
+Continue with the same readelf, QEMU, translation and native x86 commands.
 The test can also use CHIMERA's configured Zig cross compiler. It compares the
 original ARM under QEMU-user, typed-IR reference evaluation and the translated
 native x86 executable against the complete independently calculated replay.
