@@ -759,22 +759,27 @@ def _extract_ipa(path: Path, dest: Path) -> Path:
             if not target.is_relative_to(dest_resolved):
                 raise ValueError(f"zip-slip path refused: {info.filename!r}")
         written = 0
-        for info in infos:
-            name = _safe_member_name(info.filename)
-            target = dest / name
-            if info.is_dir():
-                target.mkdir(parents=True, exist_ok=True)
-                continue
-            target.parent.mkdir(parents=True, exist_ok=True)
-            with archive.open(info) as source, target.open("wb") as sink:
-                while True:
-                    chunk = source.read(1024 * 1024)
-                    if not chunk:
-                        break
-                    written += len(chunk)
-                    if written > MAX_IPA_UNCOMPRESSED:
-                        raise ValueError("zip archive exceeds bounded uncompressed size")
-                    sink.write(chunk)
+        try:
+            for info in infos:
+                name = _safe_member_name(info.filename)
+                target = dest / name
+                if info.is_dir():
+                    target.mkdir(parents=True, exist_ok=True)
+                    continue
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with archive.open(info) as source, target.open("wb") as sink:
+                    while True:
+                        chunk = source.read(1024 * 1024)
+                        if not chunk:
+                            break
+                        written += len(chunk)
+                        if written > MAX_IPA_UNCOMPRESSED:
+                            raise ValueError("zip archive exceeds bounded uncompressed size")
+                        sink.write(chunk)
+        except (OSError, zipfile.BadZipFile, RuntimeError, EOFError) as exc:
+            # Conflicting entries (file used as a directory), corrupt streams and
+            # CRC failures become a clean fail-closed refusal, never a partial install.
+            raise ValueError(f"IPA extraction failed: {exc}") from exc
         app_root, _app_name = _ipa_app_root(infos)
         bundle = dest / app_root
         if not bundle.is_dir():
