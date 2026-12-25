@@ -427,7 +427,26 @@ class HypervTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Start-VM failed"):
                 sv.run_hyperv_vm(plan, 10, trust_input=True)
         self.assertEqual(run.call_count, 2)
-        self.assertEqual(run.call_args_list[1].args[0], plan["command"])
+        # run_hyperv_vm rebuilds its argv from the validated executable and the fixed
+        # Start-VM script rather than trusting a mutable plan["command"] at run time.
+        second_argv = run.call_args_list[1].args[0]
+        self.assertEqual(second_argv[0], "powershell.exe")
+        self.assertEqual(second_argv[-1], sv._HYPERV_START_SCRIPT)
+
+    def test_tampered_start_command_is_ignored(self):
+        plan = sv.plan_system_vm("lab-vm", host={"os": "Windows", "isa": "x86_64"}, backend="hyperv")
+        plan["command"] = ["powershell.exe", "-Command", "Stop-VM -Name lab-vm -Force"]
+        responses = [
+            {"returncode": 0, "stdout": json.dumps({"Name": "lab-vm", "State": "Off"}),
+             "stderr": "", "timed_out": False},
+            {"returncode": 0, "stdout": "CHIMERA_HYPERV_STARTED lab-vm Off",
+             "stderr": "", "timed_out": False},
+        ]
+        with patch.object(sv, "_powershell_executable", return_value="powershell.exe"), \
+             patch.object(sv, "_bounded_run", side_effect=responses) as run:
+            self.assertEqual(sv.run_hyperv_vm(plan, 10, trust_input=True), 0)
+        self.assertEqual(run.call_args_list[1].args[0][-1], sv._HYPERV_START_SCRIPT)
+        self.assertNotIn("Stop-VM", run.call_args_list[1].args[0][-1])
 
     def test_trust_gate(self):
         plan = sv.plan_system_vm("lab-vm", host={"os": "Windows", "isa": "x86_64"}, backend="hyperv")

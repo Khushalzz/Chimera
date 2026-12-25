@@ -38,6 +38,7 @@ from pathlib import Path
 import platform
 import re
 import shutil
+import signal
 import stat
 import struct
 import subprocess
@@ -368,12 +369,16 @@ def select_acceleration(*, host_os, host_arch, guest_arch, requested="auto", bac
             if probe.get("status") == "ready":
                 return "kvm", "auto: /dev/kvm answered KVM_GET_API_VERSION=12"
         elif kind == "whpx":
-            probe = whpx_readiness(host_os)
-            if probe.get("status") == "present-unverified":
-                return "whpx", "auto: " + str(probe.get("reason"))
+            # winhvplatform.dll presence does not prove WHPX is enabled. Auto mode never
+            # selects WHPX; the operator must request accel="whpx" explicitly.
+            continue
         else:
             return "hvf", "auto: " + hvf_readiness(host_os, host_arch, guest_arch)["reason"]
-    return "tcg", "auto: no hardware acceleration available for this host/guest pair; software emulation planned before launch"
+    detail = ""
+    if host_os == "Windows" and host_arch == guest_arch:
+        detail = "; WHPX enablement is unverified, request accel='whpx' explicitly to use it"
+    return "tcg", ("auto: no verified hardware acceleration available for this host/guest pair; "
+                   "software emulation planned before launch" + detail)
 
 
 # ------------------------------------------------------------- command render
@@ -391,6 +396,38 @@ def _drive_args(plan) -> list[str]:
             "-device", f"{attach},drive=hd0"]
 
 
+def _validate_qemu_plan_fields(plan):
+    """Re-validate plan fields at render/run time; never trust a mutated plan dict."""
+    if plan.get("backend") not in QEMU_BACKENDS:
+        raise ValueError("not a QEMU-system plan")
+    if plan.get("backend") == "kvm-vm" and plan.get("acceleration") != "kvm":
+        raise ValueError("kvm-vm plan must record acceleration 'kvm'")
+    if plan.get("acceleration") not in ACCELERATIONS:
+        raise ValueError("plan acceleration is invalid")
+    machine = plan.get("machine")
+    if not isinstance(machine, str) or not MACHINE_RE.fullmatch(machine):
+        raise ValueError("plan machine is invalid")
+    _check_int(plan.get("memory_mib"), MIN_MEMORY_MIB, MAX_MEMORY_MIB, "memory_mib")
+    _check_int(plan.get("cpus"), 1, MAX_CPUS, "cpus")
+    runtime_path = plan.get("runtime_path")
+    if not isinstance(runtime_path, str) or not runtime_path or "\0" in runtime_path:
+        raise ValueError("plan runtime_path is invalid")
+    _validate_append(plan.get("append"))
+    for key in ("image", "kernel", "initrd"):
+        value = plan.get(key)
+        if value is not None:
+            if not isinstance(value, str) or not value:
+                raise ValueError(f"plan {key} path is invalid")
+            _check_path_text(value, key)
+    if plan.get("image") is not None:
+        if plan.get("image_format") not in ("raw", "qcow2", "iso"):
+            raise ValueError("plan image_format is invalid")
+        if plan.get("attach") not in DRIVE_ATTACH.values():
+            raise ValueError("plan disk attachment is invalid")
+    if plan.get("debug_exit") and plan.get("guest_arch") not in X86_TARGETS:
+        raise ValueError("isa-debug-exit is an x86-only device")
+
+
 def render_qemu_command(plan, serial_log=None) -> list[str]:
     """Render the QEMU argv for an admitted plan.
 
@@ -398,8 +435,7 @@ def render_qemu_command(plan, serial_log=None) -> list[str]:
     used inside a plan; ``run``/``execute`` pass a run-scoped log path so guest
     serial output is captured to a bounded file and never touches host stdio.
     """
-    if plan.get("backend") not in QEMU_BACKENDS:
-        raise ValueError("not a QEMU-system plan")
+    _validate_qemu_plan_fields(plan)
     command = [
         plan["runtime_path"],
         "-machine", plan["machine"],
@@ -687,7 +723,7 @@ def hyperv_capabilities(*, probe=False, timeout=HYPERV_TIMEOUT) -> dict:
         return report
     result = _bounded_run([exe, "-NoProfile", "-NonInteractive", "-Command",
                            "(Get-Service -Name vmms -ErrorAction Stop).Status.ToString()"],
-                          timeout=timeout, output_limit=HYPERV_OUTPUT_LIMIT)
+                          timeout=timeout, env=_sanitized_env(), output_limit=HYPERV_OUTPUT_LIMIT)
     report["probed"] = True
     report["vmms"] = result
     if result["timed_out"]:
@@ -833,7 +869,6 @@ def _plan_avf(target_or_image, host, *, image, kernel, initrd, append, guest_arg
             machine="VZVirtualMachineConfiguration",
             serial_capture="helper-file",
             expect_guest_shutdown=True,
-            command=render_avf_command(plan, None, None),
             limitations=[
                 "Requires a macOS host, a locally compiled helper signed with the "
                 "com.apple.security.virtualization entitlement, and operator-supplied kernel/initrd or image.",
@@ -846,6 +881,7 @@ def _plan_avf(target_or_image, host, *, image, kernel, initrd, append, guest_arg
             reason="Apple Virtualization Framework launch planned with a SHA-256 verified helper; "
                    "no VM was created or started while planning",
         )
+        plan["command"] = render_avf_command(plan, None, None)
     except (OSError, ValueError, RuntimeError) as exc:
         plan.update(admitted=False, command=None, reason=str(exc))
     return plan
@@ -855,7 +891,21 @@ def render_avf_command(plan, serial_log=None, stop_file=None) -> list[str]:
     """Render the AVF helper argv (run-scoped paths are added by the runner)."""
     if plan.get("backend") != "apple-avf":
         raise ValueError("not an apple-avf plan")
-    command = [plan["runtime_path"], "--memory-mib", str(plan["memory_mib"]), "--cpus", str(plan["cpus"])]
+    helper = plan.get("runtime_path")
+    if not isinstance(helper, str) or not helper or "\0" in helper:
+        raise ValueError("apple-avf plan has no verified helper path")
+    _check_int(plan.get("memory_mib"), MIN_MEMORY_MIB, MAX_MEMORY_MIB, "memory_mib")
+    _check_int(plan.get("cpus"), 1, MAX_CPUS, "cpus")
+    _validate_append(plan.get("append"))
+    if (plan.get("kernel") is None) == (plan.get("image") is None):
+        raise ValueError("apple-avf plan requires exactly one of kernel or image")
+    for key in ("kernel", "initrd", "image"):
+        value = plan.get(key)
+        if value is not None:
+            if not isinstance(value, str) or not value:
+                raise ValueError(f"apple-avf plan {key} path is invalid")
+            _check_path_text(value, key)
+    command = [helper, "--memory-mib", str(plan["memory_mib"]), "--cpus", str(plan["cpus"])]
     if plan.get("kernel"):
         command += ["--kernel", plan["kernel"]]
         if plan.get("initrd"):
@@ -910,9 +960,10 @@ def plan_system_vm(target_or_image=None, host=None, *, backend="qemu-system", im
 
 # ------------------------------------------------------------------ execution
 def _drain(stream, buffer, limit):
+    read = getattr(stream, "read1", stream.read)
     try:
         while True:
-            chunk = stream.read(1024)
+            chunk = read(1024)
             if not chunk:
                 break
             if len(buffer) < limit:
@@ -921,13 +972,19 @@ def _drain(stream, buffer, limit):
         pass
 
 
+def _popen_extra():
+    """Start children in their own session on POSIX so the whole process group can be killed."""
+    return {"start_new_session": True} if os.name == "posix" else {}
+
+
 def _bounded_run(argv, *, timeout, env=None, cwd=None, output_limit=MAX_STREAM_BYTES) -> dict:
     """Run one bounded, non-interactive child with ``shell=False``."""
     if not isinstance(argv, (list, tuple)) or not argv or any(
             not isinstance(x, str) or not x or "\0" in x for x in argv):
         raise ValueError("command must be a non-empty argv list of strings")
     proc = subprocess.Popen(list(argv), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                            stderr=subprocess.PIPE, shell=False, env=env, cwd=cwd)
+                            stderr=subprocess.PIPE, shell=False, env=env, cwd=cwd,
+                            **_popen_extra())
     out, err = bytearray(), bytearray()
     threads = [threading.Thread(target=_drain, args=(proc.stdout, out, output_limit), daemon=True),
                threading.Thread(target=_drain, args=(proc.stderr, err, output_limit), daemon=True)]
@@ -939,8 +996,7 @@ def _bounded_run(argv, *, timeout, env=None, cwd=None, output_limit=MAX_STREAM_B
             code = proc.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
             timed_out = True
-            proc.kill()
-            code = proc.wait(timeout=TERMINATE_GRACE_SECONDS)
+            code = _terminate(proc)
     finally:
         for thread in threads:
             thread.join(timeout=1.0)
@@ -961,7 +1017,8 @@ def _bounded_run(argv, *, timeout, env=None, cwd=None, output_limit=MAX_STREAM_B
 def probe_runtime_version(exe, *, timeout=VERSION_PROBE_TIMEOUT) -> str:
     """Bounded ``--version`` probe. This is discovery, never execution evidence."""
     try:
-        result = _bounded_run([str(exe), "--version"], timeout=timeout, output_limit=VERSION_OUTPUT_LIMIT)
+        result = _bounded_run([str(exe), "--version"], timeout=timeout, env=_sanitized_env(),
+                              output_limit=VERSION_OUTPUT_LIMIT)
     except (OSError, ValueError) as exc:
         return f"unprobed ({exc})"
     if result["timed_out"] or result["returncode"] != 0:
@@ -981,7 +1038,18 @@ def _child_status(code):
     return code if code is not None and code >= 0 else 128 - (code or 0)
 
 
+def _kill_group(pid, sig):
+    if os.name == "posix" and isinstance(pid, int) and pid > 0 and hasattr(os, "killpg"):
+        try:
+            os.killpg(pid, sig)
+        except OSError:
+            pass
+
+
 def _terminate(proc):
+    """Terminate the child and its whole process group, escalating to SIGKILL after a grace period."""
+    pid = getattr(proc, "pid", None)
+    _kill_group(pid, signal.SIGTERM)
     try:
         proc.terminate()
     except OSError:
@@ -989,6 +1057,7 @@ def _terminate(proc):
     try:
         return proc.wait(timeout=TERMINATE_GRACE_SECONDS)
     except subprocess.TimeoutExpired:
+        _kill_group(pid, signal.SIGKILL)
         try:
             proc.kill()
         except OSError:
@@ -997,6 +1066,32 @@ def _terminate(proc):
             return proc.wait(timeout=TERMINATE_GRACE_SECONDS)
         except subprocess.TimeoutExpired:
             return None
+
+
+def _read_serial_chunk(serial_log, run_dir, offset, limit):
+    """Read a bounded serial-log chunk, refusing symlinks or paths outside the run directory."""
+    if limit <= 0:
+        return b""
+    path = Path(serial_log)
+    try:
+        info = path.lstat()
+    except OSError:
+        return b""
+    if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
+        return b""
+    try:
+        resolved = path.resolve(strict=True)
+        root = Path(run_dir).resolve()
+    except OSError:
+        return b""
+    if resolved.parent != root:
+        return b""
+    try:
+        with resolved.open("rb") as stream:
+            stream.seek(offset)
+            return stream.read(min(limit, MAX_SERIAL_BYTES))
+    except OSError:
+        return b""
 
 
 def execute_system_vm(plan, timeout, *, trust_input=False, keep_run_dir=False) -> dict:
@@ -1025,7 +1120,11 @@ def execute_system_vm(plan, timeout, *, trust_input=False, keep_run_dir=False) -
 
     run_dir = Path(tempfile.mkdtemp(prefix="chimera-w5-"))
     serial_log = run_dir / "serial.log"
-    argv = render_qemu_command(plan, str(serial_log))
+    try:
+        argv = render_qemu_command(plan, str(serial_log))
+    except Exception:
+        shutil.rmtree(run_dir, ignore_errors=True)
+        raise
     env = _sanitized_env()
     started = time.monotonic()
     deadline = started + float(timeout)
@@ -1063,7 +1162,8 @@ def execute_system_vm(plan, timeout, *, trust_input=False, keep_run_dir=False) -
     proc = None
     try:
         proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                stderr=subprocess.PIPE, shell=False, env=env, cwd=str(run_dir))
+                                stderr=subprocess.PIPE, shell=False, env=env, cwd=str(run_dir),
+                                **_popen_extra())
         out, err = bytearray(), bytearray()
         threads = [threading.Thread(target=_drain, args=(proc.stdout, out, MAX_STREAM_BYTES), daemon=True),
                    threading.Thread(target=_drain, args=(proc.stderr, err, MAX_STREAM_BYTES), daemon=True)]
@@ -1073,15 +1173,11 @@ def execute_system_vm(plan, timeout, *, trust_input=False, keep_run_dir=False) -
         while True:
             code = proc.poll()
             if serial_offset < MAX_SERIAL_BYTES:
-                try:
-                    with serial_log.open("rb") as stream:
-                        stream.seek(serial_offset)
-                        chunk = stream.read(MAX_SERIAL_BYTES - serial_offset)
-                    if chunk:
-                        serial.extend(chunk)
-                        serial_offset += len(chunk)
-                except OSError:
-                    pass
+                chunk = _read_serial_chunk(serial_log, run_dir, serial_offset,
+                                           MAX_SERIAL_BYTES - serial_offset)
+                if chunk:
+                    serial.extend(chunk)
+                    serial_offset += len(chunk)
             if marker_bytes and not observed["marker_observed"] and marker_bytes in bytes(serial):
                 observed["marker_observed"] = True
                 grace_deadline = time.monotonic() + float(plan.get("marker_grace_seconds") or 0.0)
@@ -1105,8 +1201,11 @@ def execute_system_vm(plan, timeout, *, trust_input=False, keep_run_dir=False) -
         observed["guest_exit_observed"] = not terminated_by_host
         if not terminated_by_host:
             observed["termination_reason"] = "guest-exit"
-        if plan.get("debug_exit") and not terminated_by_host:
-            observed["guest_initiated_exit"] = observed["exit_status"] == plan.get("expected_exit_status")
+        if not terminated_by_host:
+            if plan.get("debug_exit"):
+                observed["guest_initiated_exit"] = observed["exit_status"] == plan.get("expected_exit_status")
+            elif plan.get("expect_guest_shutdown"):
+                observed["guest_initiated_exit"] = observed["exit_status"] == 0
         observed["stdout_excerpt"] = bytes(out).decode("utf-8", errors="replace")[:4096]
         observed["stderr_excerpt"] = bytes(err).decode("utf-8", errors="replace")[:4096]
     finally:
@@ -1119,13 +1218,9 @@ def execute_system_vm(plan, timeout, *, trust_input=False, keep_run_dir=False) -
                         stream.close()
                     except OSError:
                         pass
-        try:
-            with serial_log.open("rb") as stream:
-                rest = stream.read(MAX_SERIAL_BYTES - serial_offset)
-            if rest:
-                serial.extend(rest)
-        except OSError:
-            pass
+        rest = _read_serial_chunk(serial_log, run_dir, serial_offset, MAX_SERIAL_BYTES - serial_offset)
+        if rest:
+            serial.extend(rest)
         observed["serial_excerpt"] = bytes(serial).decode("utf-8", errors="replace")[:4096]
         observed["serial_bytes"] = len(serial)
         observed["duration_seconds"] = round(time.monotonic() - started, 3)
@@ -1158,10 +1253,13 @@ def run_hyperv_vm(plan, timeout, *, trust_input=False) -> int:
     if not isinstance(plan, dict) or not plan.get("admitted") or plan.get("backend") != "hyperv":
         raise ValueError((plan or {}).get("reason") if isinstance(plan, dict) else None
                          or "Hyper-V plan unavailable")
+    name = plan.get("vm_name")
+    if not isinstance(name, str) or not HYPERV_NAME_RE.fullmatch(name):
+        raise ValueError("Hyper-V plan vm_name is invalid")
     exe = _powershell_executable()
     if exe is None:
         raise ValueError("powershell.exe not found on PATH; Hyper-V adapter unavailable")
-    env = _sanitized_env({HYPERV_NAME_ENV: plan["vm_name"]})
+    env = _sanitized_env({HYPERV_NAME_ENV: name})
     state = _bounded_run([exe, "-NoProfile", "-NonInteractive", "-Command", _HYPERV_STATE_SCRIPT],
                          timeout=min(float(timeout), HYPERV_TIMEOUT), env=env,
                          output_limit=HYPERV_OUTPUT_LIMIT)
@@ -1176,16 +1274,19 @@ def run_hyperv_vm(plan, timeout, *, trust_input=False) -> int:
     except ValueError as exc:
         raise ValueError(f"unparsable Hyper-V state response: {exc}") from exc
     if not isinstance(info, dict) or str(info.get("State", "")).lower() != "off":
-        raise ValueError(f"VM {plan['vm_name']!r} is not Off (state={info.get('State')!r}); "
+        raise ValueError(f"VM {name!r} is not Off (state={info.get('State')!r}); "
                          "Chimera never starts or stops a VM that is not currently Off")
-    started = _bounded_run(plan["command"], timeout=min(float(timeout), HYPERV_TIMEOUT), env=env,
+    if str(info.get("Name", name)) != name:
+        raise ValueError("Hyper-V state response did not match the planned VM name")
+    start_argv = [exe, "-NoProfile", "-NonInteractive", "-Command", _HYPERV_START_SCRIPT]
+    started = _bounded_run(start_argv, timeout=min(float(timeout), HYPERV_TIMEOUT), env=env,
                            output_limit=HYPERV_OUTPUT_LIMIT)
     if started["timed_out"]:
         print("chimera: Start-VM timed out; VM state is unknown and is never force-stopped", file=sys.stderr)
         return 124
     if started["returncode"] != 0:
         raise ValueError("Start-VM failed: " + (started["stderr"].strip() or "unknown error"))
-    print(started["stdout"].strip() or f"CHIMERA_HYPERV_STARTED {plan['vm_name']}")
+    print(started["stdout"].strip() or f"CHIMERA_HYPERV_STARTED {name}")
     return 0
 
 
@@ -1203,7 +1304,11 @@ def run_avf_vm(plan, timeout, *, trust_input=False, keep_run_dir=False) -> int:
     run_dir = Path(tempfile.mkdtemp(prefix="chimera-w5-avf-"))
     serial_log = run_dir / "serial.log"
     stop_file = run_dir / "stop"
-    argv = render_avf_command(plan, str(serial_log), str(stop_file))
+    try:
+        argv = render_avf_command(plan, str(serial_log), str(stop_file))
+    except Exception:
+        shutil.rmtree(run_dir, ignore_errors=True)
+        raise
     env = _sanitized_env()
     started = time.monotonic()
     deadline = started + float(timeout)
@@ -1214,7 +1319,8 @@ def run_avf_vm(plan, timeout, *, trust_input=False, keep_run_dir=False) -> int:
     grace_deadline = None
     try:
         proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                stderr=subprocess.PIPE, shell=False, env=env, cwd=str(run_dir))
+                                stderr=subprocess.PIPE, shell=False, env=env, cwd=str(run_dir),
+                                **_popen_extra())
         out, err = bytearray(), bytearray()
         threads = [threading.Thread(target=_drain, args=(proc.stdout, out, MAX_STREAM_BYTES), daemon=True),
                    threading.Thread(target=_drain, args=(proc.stderr, err, MAX_STREAM_BYTES), daemon=True)]
@@ -1224,15 +1330,10 @@ def run_avf_vm(plan, timeout, *, trust_input=False, keep_run_dir=False) -> int:
         while True:
             code = proc.poll()
             if offset < MAX_SERIAL_BYTES:
-                try:
-                    with serial_log.open("rb") as stream:
-                        stream.seek(offset)
-                        chunk = stream.read(MAX_SERIAL_BYTES - offset)
-                    if chunk:
-                        serial.extend(chunk)
-                        offset += len(chunk)
-                except OSError:
-                    pass
+                chunk = _read_serial_chunk(serial_log, run_dir, offset, MAX_SERIAL_BYTES - offset)
+                if chunk:
+                    serial.extend(chunk)
+                    offset += len(chunk)
             if marker_bytes and grace_deadline is None and marker_bytes in bytes(serial):
                 grace_deadline = time.monotonic() + float(plan.get("marker_grace_seconds") or 0.0)
             if code is not None:
@@ -1241,7 +1342,8 @@ def run_avf_vm(plan, timeout, *, trust_input=False, keep_run_dir=False) -> int:
             if grace_deadline is not None and now >= grace_deadline:
                 # Ask the helper to stop the VM gracefully; never claim a guest exit.
                 try:
-                    stop_file.write_text("stop\n", encoding="utf-8")
+                    with stop_file.open("x", encoding="utf-8") as handle:
+                        handle.write("stop\n")
                 except OSError:
                     pass
                 terminated_by_host = True
