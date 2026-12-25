@@ -156,6 +156,7 @@ def _build_parser() -> argparse.ArgumentParser:
     sub.add_parser("setup", add_help=False, help="Plan or install optional Ubuntu Noble QEMU-user runtime")
     sub.add_parser("mcp", add_help=False, help="Start the local stdio Model Context Protocol (MCP) server")
     sub.add_parser("register-binfmt", add_help=False, help="Dry-run or inspect Linux binfmt_misc registration policy")
+    sub.add_parser("capabilities", add_help=False, help="Show the unified runtime compatibility matrix (--matrix)")
     return parser
 
 
@@ -178,6 +179,9 @@ def main(argv: list[str] | None = None) -> int:
     if cmd == "register-binfmt":
         from .binfmt import main as binfmt_main
         return binfmt_main(rest)
+    if cmd == "capabilities":
+        from .mesh_registry import main as mesh_main
+        return mesh_main(rest)
     if cmd in ("run", "explain", "plan"):
         options = argv[:argv.index("--")] if "--" in argv else argv
         explicit = any(a == "--backend" or a.startswith("--backend=") for a in options)
@@ -186,7 +190,7 @@ def main(argv: list[str] | None = None) -> int:
             return route_main(argv)
         from .runner import main as runner_main
         return runner_main(argv)
-    parser.error(f"unknown command: {cmd!r} (choose from inspect, probe, explain, run, plan, setup, mcp, register-binfmt)")
+    parser.error(f"unknown command: {cmd!r} (choose from inspect, probe, explain, run, plan, setup, mcp, register-binfmt, capabilities)")
     return 2
 
 
