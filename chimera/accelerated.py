@@ -77,6 +77,7 @@ _MACHINES = {3: ("x86", 32), 40: ("arm", 32), 62: ("x86_64", 64),
 
 _ISA_VERSION = re.compile(r"\d+p\d+$")
 _ISA_HEAD = re.compile(r"(?:[a-z](?:\d+p\d+)?)+")
+_ISA_HEAD_TOKEN = re.compile(r"[a-z](?:\d+p\d+)?")
 _ISA_TOKEN = re.compile(r"[a-z][a-z0-9]*")
 _DIGEST = re.compile(r"[0-9a-f]{64}")
 _BLOCKED_ENV = ("LD_PRELOAD", "LD_LIBRARY_PATH", "LD_AUDIT", "LD_DEBUG")
@@ -131,6 +132,10 @@ def _riscv_isa_flags(value: str) -> set[str] | None:
     (>= 6.9) separate *every* extension with ``_`` and version every single
     letter, e.g. ``rv64i2p1_m2p0_a2p1_f2p2_d2p2_c2p0_v1p0_zba1p0_zbb1p0``;
     older kernels emit ``rv64imafdcv`` or ``rv64imafdc_zba_zbb_zbs``.
+
+    The ``g`` shorthand expands to ``imafd``; ``g`` itself is kept in the
+    returned set as the canonical token the kernel reported, so subset checks
+    against either ``g`` or its expansion behave consistently.
     """
     text = value.lower().strip()
     if not text.startswith("rv64"):
@@ -139,7 +144,10 @@ def _riscv_isa_flags(value: str) -> set[str] | None:
     head = tokens[0][4:]
     if not head or not _ISA_HEAD.fullmatch(head):
         raise ValueError(f"unparsable RISC-V base ISA string: {text}")
-    flags = set(re.findall(r"[a-z]", head))
+    # Split the head into single-letter extensions with their optional
+    # ``<major>p<minor>`` version suffix before dropping the suffix, otherwise
+    # the ``p`` of ``i2p1`` leaks in as a bogus extension.
+    flags = {_ISA_VERSION.sub("", token) for token in _ISA_HEAD_TOKEN.findall(head)}
     for token in tokens[1:]:
         core = _ISA_VERSION.sub("", token)
         if not _ISA_TOKEN.fullmatch(core):

@@ -150,11 +150,23 @@ class W6Box86Tests(W6Fixture):
         self.register("box64", binary=elf64("aarch64"), rootfs=self.root, dynarec=True)
         results = self.preflight(host, self.target, ("fp", "asimd", "crc32"))
         by_backend = {r.backend: r for r in results}
-        for name in ("fex", "box64", "felix86"):
+        for name in ("fex", "box64"):
             self.assertEqual(by_backend[name].status, "incompatible", name)
             self.assertIsNone(by_backend[name].command, name)
             self.assertIn("64-bit little-endian x86_64 guests only", by_backend[name].reason)
+        # felix86 on aarch64 is refused for the host ISA before the guest ABI
+        # is considered; on its supported RISC-V host it reaches the guest check.
+        self.assertEqual(by_backend["felix86"].status, "incompatible")
+        self.assertIn("upstream felix86 supports only riscv64", by_backend["felix86"].reason)
         self.assertEqual(by_backend["box86"].status, "missing")
+        riscv = HostSpec("Linux", "riscv64", "test", 4096, {})
+        self.register("felix86", binary=elf64("riscv64"), rootfs=self.root,
+                      rvv_version="1.0", vlen_bits=128)
+        results = self.preflight(riscv, self.target,
+                                 tuple(set("imafdcv") | {"zba", "zbb", "zbs"}))
+        felix = next(r for r in results if r.backend == "felix86")
+        self.assertEqual(felix.status, "incompatible")
+        self.assertIn("64-bit little-endian x86_64 guests only", felix.reason)
 
     def test_box86_translator_must_be_a_32_bit_arm_executable(self):
         self.register("box86", binary=elf64("aarch64"), rootfs=self.root,
@@ -181,11 +193,19 @@ class W6Box86Tests(W6Fixture):
 
     def test_attestation_must_be_observed_on_the_host(self):
         self.register("box86", binary=elf32("arm"), rootfs=self.root, dynarec=True,
-                      host_cpu_features=["vfp", "not-a-real-feature"])
+                      host_cpu_features=["vfp", "asimd"])
         box86 = next(r for r in self.preflight(self.arm_host, self.target, self.features)
                      if r.backend == "box86")
         self.assertEqual(box86.status, "unverified")
         self.assertIn("not all observed", box86.reason)
+
+    def test_malformed_attestation_token_is_refused_before_subset_check(self):
+        self.register("box86", binary=elf32("arm"), rootfs=self.root, dynarec=True,
+                      host_cpu_features=["vfp", "not-a-real-feature"])
+        box86 = next(r for r in self.preflight(self.arm_host, self.target, self.features)
+                     if r.backend == "box86")
+        self.assertEqual(box86.status, "unverified")
+        self.assertIn("need registered host_cpu_features attestation", box86.reason)
 
     def test_aarch64_host_needs_registered_armhf_userspace(self):
         host = HostSpec("Linux", "aarch64", "test", 4096, {})
@@ -203,8 +223,10 @@ class W6Box86Tests(W6Fixture):
         self.assertEqual(box86.status, "available")
 
     def test_box86_rejects_64_bit_rootfs_loader(self):
-        root64, _ = self.build_rootfs(bits=64, loader=X86_64_LOADER)
-        self.register("box86", binary=elf32("arm"), rootfs=root64, dynarec=True,
+        # The 32-bit guest is inside its registered rootfs, but the rootfs
+        # /usr/bin/env is a 64-bit ELF, so the ABI-specific rootfs check refuses it.
+        self.write(self.root / "usr/bin/env", elf64("x86_64", X86_64_LOADER))
+        self.register("box86", binary=elf32("arm"), rootfs=self.root, dynarec=True,
                       host_cpu_features=["vfp"])
         box86 = next(r for r in self.preflight(self.arm_host, self.target, self.features)
                      if r.backend == "box86")
@@ -248,8 +270,14 @@ class W6RiscvIsaTests(unittest.TestCase):
                          set("imafdc") | {"zicbom", "zicboz"})
 
     def test_g_shorthand_is_expanded(self):
+        # ``g`` expands to imafd and stays in the set as the canonical token
+        # the kernel reported (see _riscv_isa_flags docstring).
         self.assertEqual(accelerated._riscv_isa_flags("rv64gc"),
-                         set("imafdc") - {"c"} | {"c"} | set("imafd"))
+                         {"g", "c", "i", "m", "a", "f", "d"})
+        self.assertEqual(accelerated._riscv_isa_flags("rv64g"),
+                         {"g", "i", "m", "a", "f", "d"})
+        self.assertEqual(accelerated._riscv_isa_flags("rv64i2p1_g2p0"),
+                         {"g", "i", "m", "a", "f", "d"})
 
     def test_non_rv64_and_malformed_strings(self):
         self.assertIsNone(accelerated._riscv_isa_flags("rv32imac"))
