@@ -1,5 +1,5 @@
 """Route tests use inert metadata only. No synthetic executable is launched."""
-from contextlib import redirect_stdout, redirect_stderr
+from contextlib import contextmanager, nullcontext, redirect_stdout, redirect_stderr
 import io
 import json
 import os
@@ -12,6 +12,37 @@ from unittest.mock import patch
 
 from chimera.__main__ import main
 from chimera.runner import execute, make_plan
+from chimera.wine_prefix import Prefix, app_identity
+
+
+@contextmanager
+def _nonposix_prefix_session(plan, deadline, *, fresh=False):
+    """Non-POSIX unit double for flock/uid/mode gates; keeps identity verification.
+
+    Only used when os.name != 'posix' (NTFS cannot represent POSIX uid/mode bits
+    and Python on Windows lacks fcntl). On POSIX the real prefix_session with
+    fcntl.flock and owner/mode checks runs unmodified.
+    """
+    identity = app_identity(plan)
+    with tempfile.TemporaryDirectory(prefix="w4-unit-prefix-") as tmp:
+        root = Path(tmp)
+        prefix_dir = root / "prefix"
+        prefix_dir.mkdir()
+        session = Prefix(prefix_dir, identity, root / "state.json", True)
+
+        def mark_ready():
+            session.state.write_text(json.dumps({
+                "identity": session.identity, "status": "ready",
+                "winearch": session.identity.get("winearch", "win64")}), encoding="utf-8")
+            session.cold = False
+
+        def invalidate():
+            session.state.write_text(json.dumps({
+                "identity": session.identity, "status": "needs_recovery"}), encoding="utf-8")
+
+        session.mark_ready = mark_ready
+        session.invalidate = invalidate
+        yield session
 
 
 class WineTests(unittest.TestCase):
@@ -119,11 +150,13 @@ class WineTests(unittest.TestCase):
                 (prefix/'user.reg').write_text('mock')
             return subprocess.CompletedProcess([], next(codes))
         spawn.side_effect = simulated
-        with patch.dict(os.environ, WINEPREFIX="unrelated", WINEPATH="other",
-                        CHIMERA_TEST_SECRET="sensitive", LD_PRELOAD="untrusted",
-                        LD_LIBRARY_PATH="untrusted", WSL_INTEROP="untrusted",
-                        VK_DRIVER_FILES="untrusted", DXVK_CONFIG_FILE="untrusted",
-                        DISPLAY=":99"):
+        session_guard = (patch("chimera.wine.prefix_session", new=_nonposix_prefix_session)
+                         if os.name != "posix" else nullcontext())
+        with session_guard, patch.dict(os.environ, WINEPREFIX="unrelated", WINEPATH="other",
+                                       CHIMERA_TEST_SECRET="sensitive", LD_PRELOAD="untrusted",
+                                       LD_LIBRARY_PATH="untrusted", WSL_INTEROP="untrusted",
+                                       VK_DRIVER_FILES="untrusted", DXVK_CONFIG_FILE="untrusted",
+                                       DISPLAY=":99"):
             self.assertEqual(main(["run", str(self.exe), "--trust-input", "--fresh-prefix", "--", *args]), 7)
         setup, guest, stop, wait = spawn.call_args_list
         self.assertEqual(guest.args[0], [str(self.tool_dir / "wine64"), str(self.exe.resolve()), *args])
@@ -155,13 +188,16 @@ class WineTests(unittest.TestCase):
             if isinstance(result, BaseException): raise result
             return result
         spawn.side_effect = simulated
-        with redirect_stderr(io.StringIO()):
-            self.assertEqual(execute(self.exe, "wine", trust_input=True, fresh_prefix=True), 124)
-        self.assertEqual(spawn.call_count, 4)
-        spawn.reset_mock()
-        spawn.side_effect = [subprocess.CompletedProcess([], 1), ok, ok]
-        with self.assertRaisesRegex(RuntimeError, "initialization failed"):
-            execute(self.exe, "wine", trust_input=True, fresh_prefix=True)
-        self.assertEqual(spawn.call_count, 3)
+        session_guard = (patch("chimera.wine.prefix_session", new=_nonposix_prefix_session)
+                         if os.name != "posix" else nullcontext())
+        with session_guard:
+            with redirect_stderr(io.StringIO()):
+                self.assertEqual(execute(self.exe, "wine", trust_input=True, fresh_prefix=True), 124)
+            self.assertEqual(spawn.call_count, 4)
+            spawn.reset_mock()
+            spawn.side_effect = [subprocess.CompletedProcess([], 1), ok, ok]
+            with self.assertRaisesRegex(RuntimeError, "initialization failed"):
+                execute(self.exe, "wine", trust_input=True, fresh_prefix=True)
+            self.assertEqual(spawn.call_count, 3)
         for call in spawn.call_args_list:
             self.assertNotIn(str(self.exe.resolve()), call.args[0])

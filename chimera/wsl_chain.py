@@ -134,3 +134,46 @@ def plan_chain(prefix, target, info, host_isa, args):
         command.extend(("-L", root))
     command.extend((str(source), *args))
     return command, root
+
+
+# --- Additive helpers for Track 4 WSL mesh chains (plan_chain above unchanged) ---
+
+DISTRO_QEMU_NAMES = {
+    "x86_64": "qemu-x86_64", "x86": "qemu-i386", "i386": "qemu-i386",
+    "aarch64": "qemu-aarch64", "arm": "qemu-arm",
+    "riscv64": "qemu-riscv64", "riscv": "qemu-riscv64",
+}
+
+
+def resolve_path(prefix, path) -> str:
+    """Validated canonical POSIX path inside the selected WSL distribution."""
+    return str(_resolve(prefix, path))
+
+
+def metadata_call(prefix, tool, *args) -> str:
+    """Bounded system-utility call (/usr/bin/<tool>, 10s timeout, <=16 KiB stdout)."""
+    return _metadata(prefix, tool, *args)
+
+
+def find_distro_tool(prefix, anchor, command_name, host_isa, *, static_suffix=True) -> str | None:
+    """Locate a native-to-distro tool in /usr/bin or the digest-pinned profile.
+
+    Never trusts host Windows binaries or unpinned guest PATH entries.
+    """
+    if "/" in command_name or "\\" in command_name or not command_name:
+        raise ValueError("invalid WSL tool name")
+    candidates = [command_name] + ([command_name + "-static"] if static_suffix else [])
+    for candidate in candidates:
+        posix = "/usr/bin/" + candidate
+        mapped = Path(anchor) / "usr" / "bin" / candidate
+        try:
+            if mapped.is_file() and elf_metadata(mapped)["guest_arch"] == host_isa:
+                resolved = str(_resolve(prefix, posix))
+                if resolved == posix or resolved.startswith("/usr/bin/"):
+                    return resolved
+        except (OSError, ValueError):
+            continue
+    try:
+        return _profile_emulator(prefix, anchor, command_name, host_isa)
+    except (OSError, ValueError):
+        return None

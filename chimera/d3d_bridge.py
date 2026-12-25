@@ -32,7 +32,13 @@ def _read_regular(path: Path, limit: int) -> bytes:
     return data
 
 
-def _pe64_dll(data: bytes) -> None:
+PE_ARCH_PARAMS = {"x64": (0x8664, 0x20B, "PE32+"), "x32": (0x14C, 0x10B, "PE32")}
+
+
+def _pe_dll(data: bytes, dll_arch: str = "x64") -> None:
+    if dll_arch not in PE_ARCH_PARAMS:
+        raise ValueError("unsupported DXVK DLL architecture")
+    want_machine, want_magic, label = PE_ARCH_PARAMS[dll_arch]
     if len(data) < 64 or data[:2] != b"MZ":
         raise ValueError("DXVK member is not PE")
     off = struct.unpack_from("<I", data, 0x3c)[0]
@@ -40,16 +46,22 @@ def _pe64_dll(data: bytes) -> None:
         raise ValueError("DXVK member has invalid PE header")
     machine, = struct.unpack_from("<H", data, off + 4)
     characteristics, magic = struct.unpack_from("<HH", data, off + 22)
-    if machine != 0x8664 or magic != 0x20b or not characteristics & 0x2000:
-        raise ValueError("DXVK member is not an x64 PE32+ DLL")
+    if machine != want_machine or magic != want_magic or not characteristics & 0x2000:
+        raise ValueError(f"DXVK member is not a matching {label} DLL for {dll_arch}")
 
 
-def verified_dlls(archive: Path) -> dict[str, bytes]:
+def _pe64_dll(data: bytes) -> None:
+    _pe_dll(data, "x64")
+
+
+def verified_dlls(archive: Path, *, dll_arch: str = "x64") -> dict[str, bytes]:
+    if dll_arch not in PE_ARCH_PARAMS:
+        raise ValueError("DXVK dll_arch must be 'x64' or 'x32'")
     data = _read_regular(archive, MAX_ARCHIVE)
     if hashlib.sha256(data).hexdigest() != ARCHIVE_SHA256:
         raise ValueError("DXVK package digest mismatch; use the pinned official release")
     result = {}
-    names = {f"dxvk-{VERSION}/x64/{dll}": dll for dll in DLLS}
+    names = {f"dxvk-{VERSION}/{dll_arch}/{dll}": dll for dll in DLLS}
     # Read only the two exact vetted members, never extract archive paths or links.
     with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tf:
         for member in tf:
@@ -64,10 +76,10 @@ def verified_dlls(archive: Path) -> dict[str, bytes]:
             raw = stream.read(MAX_DLL + 1)
             if len(raw) != member.size:
                 raise ValueError("DXVK DLL member size mismatch")
-            _pe64_dll(raw)
+            _pe_dll(raw, dll_arch)
             result[dll] = raw
     if set(result) != set(DLLS):
-        raise ValueError("official DXVK archive is missing required x64 DLLs")
+        raise ValueError(f"official DXVK archive is missing required {dll_arch} DLLs")
     return result
 
 
@@ -104,7 +116,7 @@ def local_display() -> dict:
     return {}
 
 
-def plan_d3d(src: Path, args, artifact=None) -> dict | None:
+def plan_d3d(src: Path, args, artifact=None, *, guest_arch: str | None = None) -> dict | None:
     if artifact is None:
         artifact = inspect_artifact(src)
     direct = set(artifact.graphics_apis or ())
@@ -112,8 +124,15 @@ def plan_d3d(src: Path, args, artifact=None) -> dict | None:
     profile = _texconv_profile(src, args)
     if not d3d and not profile:
         return None
+    # DXVK bridges Direct3D 11 only. Non-D3D11 imports (D3D8/9/10/12, or mixed
+    # D3D11+D3D12 where DXVK cannot serve all graphics imports) are left to the
+    # caller's VKD3D or diagnostic-only policy instead of raising an error.
     if any(a != "Direct3D 11" for a in d3d):
-        raise ValueError("only D3D11/DXVK is implemented; D3D8/9/10/12 bridge unavailable")
+        return None
+    arch = guest_arch or (artifact.architectures[0] if getattr(artifact, "architectures", None) else "x86_64")
+    dll_arch = {"x86_64": "x64", "x86": "x32"}.get(arch)
+    if dll_arch is None:
+        return None
     evidence = "direct PE D3D11 import" if d3d else "exact official DirectXTex dec2026 BC6H/BC7 DirectCompute profile (dynamic D3D11 load)"
     requested = os.environ.get("CHIMERA_DXVK_ARCHIVE")
     if not requested:
@@ -124,7 +143,7 @@ def plan_d3d(src: Path, args, artifact=None) -> dict | None:
     if not archive.is_file():
         raise ValueError("pinned official DXVK archive missing; provision it before running Direct3D 11")
     archive = archive.resolve(strict=True)
-    dlls = verified_dlls(archive)
+    dlls = verified_dlls(archive, dll_arch=dll_arch)
     display = local_display()
     if not display:
         raise ValueError("DXVK through Wine requires a verified local X11/WSLg socket; no guest launched")
@@ -151,10 +170,13 @@ def plan_d3d(src: Path, args, artifact=None) -> dict | None:
         raise ValueError("selected Vulkan device does not report Vulkan 1.3 or higher")
     return {
         "bridge": "dxvk", "version": VERSION, "api": "Direct3D 11",
+        "dll_arch": dll_arch, "guest_arch": arch,
         "evidence": evidence, "archive": str(archive), "archive_sha256": ARCHIVE_SHA256,
         "official_release": ARCHIVE_URL, "license": "zlib/libpng",
         "dll_sha256": {k: hashlib.sha256(v).hexdigest() for k, v in dlls.items()},
-        "placement": "fresh Wine prefix drive_c/windows/system32 only",
+        "placement": f"fresh Wine prefix drive_c/windows/system32 only ({dll_arch} native DLLs)",
+        "dll_arch_limitations": (["32-bit DXVK x32 DLLs placed in system32; Wine's SysWOW64 redirection and builtin override behavior are unverified until runtime DXVK log inspection"]
+                                 if dll_arch == "x32" else []),
         "dll_override": "d3d11,dxgi=n", "fallback_after_launch": False,
         "vulkan": gpu, "child_env_overrides": preflight["child_env_overrides"],
         "display_environment": display,
@@ -165,7 +187,8 @@ def plan_d3d(src: Path, args, artifact=None) -> dict | None:
 
 def stage_d3d(prefix: Path, bridge: dict, env: dict) -> Path:
     """Recheck the package after planning, replace only DLL entries in this prefix."""
-    dlls = verified_dlls(Path(bridge["archive"]))
+    dll_arch = bridge.get("dll_arch", "x64")
+    dlls = verified_dlls(Path(bridge["archive"]), dll_arch=dll_arch)
     if {k: hashlib.sha256(v).hexdigest() for k, v in dlls.items()} != bridge["dll_sha256"]:
         raise ValueError("DXVK DLL digest changed after planning")
     system32 = (prefix / "drive_c/windows/system32").resolve(strict=True)

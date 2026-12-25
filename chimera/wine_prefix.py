@@ -99,8 +99,11 @@ def managed_wine_runtime():
 
 
 def app_identity(plan):
-    """Identity includes original app bytes, local DLLs, cwd and runtime version/pins."""
-    app = canonical_file(plan["command"][1])
+    """Identity includes app bytes, local DLLs, cwd, winearch and runtime version/pins."""
+    app = canonical_file(plan.get("app_path") or plan["command"][1])
+    winearch = plan.get("winearch", "win64")
+    if winearch not in ("win64", "win32"):
+        raise ValueError("unsupported Wine prefix architecture")
     cwd = Path(plan["cwd"]).resolve(strict=True)
     dependencies = []
     dirs = tuple(dict.fromkeys((app.parent, cwd)))
@@ -125,14 +128,30 @@ def app_identity(plan):
         check = managed_wine_runtime()
         if check != managed:
             raise ValueError("managed Wine runtime changed after planning")
+    translator = None
+    if plan.get("translator"):
+        tpath = canonical_file(plan["translator"]["path"])
+        digest = sha256(tpath)
+        if plan["translator"].get("sha256") and digest != plan["translator"]["sha256"]:
+            raise ValueError("Wine CPU translator digest changed after planning")
+        translator = {"path": str(tpath), "sha256": digest,
+                      "name": plan["translator"].get("name", "external")}
     identity = {"schema": VERSION, "app": {"path": str(app), "sha256": sha256(app)},
+                "winearch": winearch,
                 "cwd": str(cwd), "app_local_dlls": dependencies, "runtime": tools,
                 "runtime_version": managed["version"] if managed else "external-loader-bytes",
                 "runtime_pins": managed["files"] if managed else None,
+                "translator": translator,
                 "bridge": plan.get("d3d_bridge"),
+                "vkd3d_bridge": plan.get("vkd3d_bridge"),
                 "scope": "app-local DLL content fingerprints; not full dynamic dependencies or sandbox"}
     key = hashlib.sha256(json.dumps(identity, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     return {"key": key, "identity": identity}
+
+
+def _state_record(identity, status):
+    return {"identity": identity, "status": status,
+            "winearch": identity.get("winearch", "win64")}
 
 
 def atom_state(path, value):
@@ -170,11 +189,11 @@ class Prefix:
 
     def mark_ready(self):
         validate_registry(self.path)
-        atom_state(self.state, {"identity": self.identity, "status": "ready"})
+        atom_state(self.state, _state_record(self.identity, "ready"))
         self.cold = False
 
     def invalidate(self):
-        atom_state(self.state, {"identity": self.identity, "status": "needs_recovery"})
+        atom_state(self.state, _state_record(self.identity, "needs_recovery"))
 
 
 def _fresh(base, identity):
@@ -182,7 +201,7 @@ def _fresh(base, identity):
     path = Path(holder.name) / "prefix"
     owner_dir(path, create=True)
     state = path.parent / "state.json"
-    atom_state(state, {"identity": identity, "status": "initializing"})
+    atom_state(state, _state_record(identity, "initializing"))
     return holder, Prefix(path, identity, state, True)
 
 
@@ -193,7 +212,7 @@ def _persistent(base, identity):
     if not holder.exists() and not holder.is_symlink():
         owner_dir(holder, create=True)
         owner_dir(prefix, create=True)
-        atom_state(state, {"identity": identity, "status": "initializing"})
+        atom_state(state, _state_record(identity, "initializing"))
         return Prefix(prefix, identity, state, True)
     owner_dir(holder)
     owner_dir(prefix)
@@ -218,7 +237,7 @@ def prefix_session(plan, deadline, *, fresh=False):
     base = owner_dir(owner_dir(home / ".chimera", create=True) / "prefixes", create=True)
     # D3D stages prefix-local DLLs and logs; isolate each bridge run until repeat
     # staging has explicit reuse semantics. Plain Wine gets durable reuse.
-    if fresh or plan.get("d3d_bridge"):
+    if fresh or plan.get("d3d_bridge") or plan.get("vkd3d_bridge"):
         holder, session = _fresh(base, identity)
         with holder:
             yield session

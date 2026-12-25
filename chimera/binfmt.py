@@ -49,7 +49,8 @@ def rules_for_host(isa,wrapper,kind="all"):
                 rules.append(Rule(f"chimera-elf-{guest}-{tag}",magic,bytes(mask),wrapper))
     if kind in ("all","pe") and isa=="x86_64":
         # e_lfanew is variable: the kernel can only match the exact DOS
-        # magic. Full PE32+ console admission is required in the dispatcher.
+        # magic. A single MZ rule avoids self-overlap; the dispatcher enforces
+        # exact PE32+ (x86_64) or PE32 (i386) console admission and allowlist.
         rules.append(Rule("chimera-pe-x64",b"MZ",b"\xff\xff",wrapper))
     if not rules:raise ValueError("no supported rules for this host/selection")
     return tuple(rules)
@@ -262,8 +263,8 @@ def dispatch(policy,argv):
             meta=elf_metadata(target)
             if meta["guest_arch"]==host_isa():raise ValueError("native ELF never routed by binfmt")
             if meta["interpreter"] and e["sysroot"] is None:raise ValueError("explicitly approved sysroot required")
-        elif info.format!="PE" or info.architectures!=("x86_64",) or info.kind!="executable" or info.abi!="Windows console hint" or info.bits!=64 or host_isa()!="x86_64":
-            raise ValueError("transparent Wine supports x86_64 PE32+ console EXEs only")
+        elif info.format!="PE" or (info.architectures,info.bits) not in ((("x86_64",),64),(("x86",),32)) or info.kind!="executable" or info.abi!="Windows console hint" or host_isa()!="x86_64":
+            raise ValueError("transparent Wine supports x86_64 PE32+ or x86 PE32 console EXEs only on x86_64 Linux")
         elif not Path.cwd().resolve(strict=True).is_relative_to(managed_path(e["root"],directory=True)):
             raise ValueError("transparent Wine requires cwd inside the reviewed managed app root")
         plan=plan_execution(target,guest_args=tuple(argv[1:]),sysroot=e["sysroot"])
