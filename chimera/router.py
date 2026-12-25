@@ -33,13 +33,21 @@ class ExecutionPlan:
     executes_guest: bool = False
     wine: dict | None = None
     gpu: dict | None = None
+    android: dict | None = None
+    cpu: dict | None = None
 
     def to_dict(self):
         report = asdict(self)
         wine = report.pop("wine")
+        cpu = report.pop("cpu")
+        if cpu:
+            report.update(cpu=cpu, translation_origin="external",
+                          child_env_overrides=cpu["child_env_overrides"])
         if wine:
             report.update(wine)
         report.update(admitted=self.backend is not None, requires_trust=True)
+        if not self.android:
+            report.pop("android")
         if self.gpu:
             report["child_env_overrides"] = self.gpu["preflight"]["child_env_overrides"]
         else:
@@ -106,12 +114,12 @@ def route(target: TargetSpec, host: HostSpec, *, guest_args=(), sysroot=None):
                 backend = "native"
             else:
                 decisions.append(Candidate("native", "incompatible", "different CPU architectures"))
-                if guest == "x86_64" and host.isa in ("aarch64", "riscv64"):
-                    if host.isa == "aarch64":
-                        pending("fex", "FEXInterpreter")
-                    else:
-                        pending("felix86", "felix86")
-                    pending("box64", "box64")
+                from .accelerated import preflight_translators
+                for attempt in preflight_translators(host, target, guest_args=guest_args, sysroot=sysroot):
+                    if attempt.command:
+                        sysroot = attempt.rootfs
+                        return replace(choose(attempt.backend, attempt.command, attempt.reason), cpu=attempt.to_dict())
+                    decisions.append(Candidate(attempt.backend, attempt.status, attempt.reason))
                 backend = "qemu"
                 qemu = "qemu-" + guest
                 if guest not in ("x86_64", "aarch64", "riscv64"):
@@ -168,9 +176,14 @@ def route(target: TargetSpec, host: HostSpec, *, guest_args=(), sysroot=None):
             return reject("macos", "requires an executable with macOS platform metadata")
         if host.os == "Linux" and matching:
             pending("darling", "darling")
-    elif target.format == "APK" and host.os == "Linux":
-        pending("atl", "android-translation-layer")
-        pending("waydroid", "waydroid")
+    elif target.format == "APK":
+        from .android_local import plan_android
+        android = plan_android(target, host, guest_args=guest_args, sysroot=sysroot)
+        return ExecutionPlan(target, host, android["backend"],
+                             tuple(android["command"]) if android["command"] else None,
+                             android["reason"],
+                             tuple(Candidate(**candidate) for candidate in android["candidates"]),
+                             android=android)
     return reject("auto", f"no verified {target.format} route on {host.os}/{host.isa}")
 
 
@@ -193,6 +206,8 @@ def main(argv):
         parser.add_argument("--trust-input", action="store_true",
                             help="Trust the target, runtime and libraries. Execution is unsandboxed.")
         parser.add_argument("--timeout", type=float, default=30)
+        parser.add_argument("--allow-install", action="store_true",
+                            help="Authorize fresh local Android app data; no global install")
     opt = parser.parse_args(argv[1:])
     try:
         if argv[0] == "run" and not opt.trust_input:
@@ -205,9 +220,18 @@ def main(argv):
             raise ValueError(plan.reason)
         if not math.isfinite(opt.timeout) or opt.timeout <= 0:
             raise ValueError("timeout must be positive and finite")
+        if opt.allow_install and not plan.android:
+            raise ValueError("--allow-install is only for local Android")
+        if plan.android:
+            from .android_local import run_android
+            return run_android(plan.android, opt.timeout, trust_input=opt.trust_input,
+                               allow_install=opt.allow_install)
         if plan.wine:
             from .wine import run_wine
             return run_wine(plan.wine, opt.timeout)
+        if plan.cpu:
+            from .accelerated import run_accelerated
+            return run_accelerated(plan.cpu, opt.timeout)
         return _child_status(list(plan.command), opt.timeout, qemu=plan.backend in ("qemu", "wsl2+qemu"),
                              gpu=bool(plan.gpu),
                              child_env_overrides=plan.gpu["preflight"]["child_env_overrides"] if plan.gpu else None)

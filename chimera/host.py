@@ -51,7 +51,7 @@ def probe_host(target=None) -> HostSpec:
             arch = target.architectures[0]
             names.update(("qemu-" + arch, "qemu-" + arch + "-static"))
             if arch == "x86_64":
-                names.update(("box64", "FEXInterpreter", "felix86"))
+                names.update(("box64", "FEX", "FEXInterpreter", "felix86"))
         if target.format == "PE" and os.name != "nt":
             names.update(("wine", "wine64", "hangover-wine", "wine-hangover", "umu-run"))
         if target.format == "Mach-O":

@@ -105,6 +105,9 @@ def translate(source: Path, output: Path, target: str, *, opt_verify: bool = Fal
 
 def main(argv: list[str] | None = None) -> int:
     argv=list(sys.argv[1:] if argv is None else argv)
+    if argv and argv[0]=='setup':
+        from .setup_runtime import main as setup_main
+        return setup_main(argv[1:])
     if argv and argv[0]=='superopt':
         from .superopt import main as superopt_main
         return superopt_main(argv[1:])

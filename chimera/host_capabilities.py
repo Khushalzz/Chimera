@@ -29,7 +29,8 @@ VERSION_OUTPUT_LIMIT = 4096
 # translator. A listed command is only a candidate; PATH resolves aliases,
 # wrappers and unrelated programs too. None means no version invocation here.
 BACKEND_COMMANDS = {
-    "fex": (("FEXInterpreter", "user_translator", ("--version",)),
+    "fex": (("FEX", "user_translator", ("--version",)),
+            ("FEXInterpreter", "user_translator_alias", ("--version",)),
             ("FEXLoader", "loader", None), ("FEXServer", "helper", None),
             ("FEXConfig", "configuration", None)),
     "box64": (("box64", "user_translator", ("--version",)),
@@ -107,7 +108,8 @@ def _sysctl_int(name: str) -> int | None:
 
 def _which(name: str) -> str | None:
     try:
-        path = shutil.which(name)
+        from .runtime_registry import runtime_tool
+        path = runtime_tool(name)
         return os.path.abspath(path) if path else None
     except (OSError, ValueError):
         return None

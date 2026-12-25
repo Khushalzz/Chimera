@@ -341,7 +341,14 @@ def _apk(path: Path, aapt2: str | Path | None) -> dict:
     if any(a not in APK_ARCHES for a in native_abis):
         warnings.append("APK has unrecognized native ABI directory names")
     if aapt2 is None:
-        warnings.append("APK manifest/package not decoded; provide explicit trusted aapt2 path")
+        try:
+            from .android_manifest import read_manifest
+            manifest = read_manifest(path)
+            details["manifest"] = manifest
+            details["package_source"] = manifest["source"]
+            result["package_name"] = manifest["package"]
+        except (OSError, ValueError) as exc:
+            warnings.append(f"APK manifest/package not decoded: {exc}")
     else:
         try:
             tool = Path(aapt2).resolve(strict=True)

@@ -114,7 +114,8 @@ def make_plan(path: Path, backend: str, *, sysroot: Path|None=None, guest_args: 
             report['command']=[str(src),*guest_args]
             reason='native ISA/header checks passed; loader and dependencies not verified'
         elif backend=='qemu':
-            exe=shutil.which(QEMU[guest]) or shutil.which(QEMU[guest]+'-static')
+            from .runtime_registry import runtime_tool
+            exe=runtime_tool(QEMU[guest]) or runtime_tool(QEMU[guest]+'-static')
             if not exe: raise ValueError(f'{QEMU[guest]} not installed; install QEMU user-mode manually')
             if not os.access(src,os.X_OK): raise ValueError('input is not executable')
             command=[str(Path(exe).resolve())]; root=None

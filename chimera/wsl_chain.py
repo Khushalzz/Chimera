@@ -31,12 +31,59 @@ def _resolve(prefix, path):
     return result
 
 
+def _profile_emulator(prefix, anchor, name, host_isa):
+    """Use the selected WSL user's setup profile, never the Windows user's."""
+    from .setup_runtime import unique_json
+
+    uid = _metadata(prefix, "id", "-u").strip()
+    if not uid.isdecimal():
+        raise ValueError("invalid WSL2 user ID")
+    fields = _metadata(prefix, "getent", "passwd", uid).strip().split(":")
+    if len(fields) != 7 or fields[2] != uid or not fields[5].startswith("/"):
+        raise ValueError("cannot determine selected WSL2 user's home")
+    home = _resolve(prefix, fields[5])
+    root = home / ".chimera" / "runtimes"
+    profile = root / "profile.json"
+    mapped = Path(anchor).joinpath(*profile.parts[1:])
+    if not mapped.exists():
+        return None
+    if _resolve(prefix, profile) != profile or not mapped.is_file():
+        raise ValueError("WSL2 runtime profile must be a local regular file")
+    with mapped.open("rb") as stream:
+        data = stream.read(1048577)
+    if len(data) > 1048576:
+        raise ValueError("oversized WSL2 runtime profile")
+    obj = unique_json(data)
+    if not isinstance(obj, dict) or obj.get("schema") != 1 or not isinstance(obj.get("tools"), dict):
+        raise ValueError("invalid WSL2 runtime profile schema")
+    if name not in obj["tools"]:
+        return None
+    row = obj["tools"][name]
+    if not isinstance(row, dict) or not all(isinstance(row.get(k), str) and row[k]
+                                            for k in ("path", "sha256", "version", "manifest")):
+        raise ValueError("invalid WSL2 QEMU profile entry")
+    for key in ("manifest", "path"):
+        if not PurePosixPath(row[key]).is_absolute() or not _resolve(prefix, row[key]).is_relative_to(root):
+            raise ValueError("WSL2 runtime path outside managed directory")
+    exe = _resolve(prefix, row["path"])
+    if not exe.is_relative_to(root) or elf_metadata(Path(anchor).joinpath(*exe.parts[1:]))["guest_arch"] != host_isa:
+        raise ValueError("WSL2 QEMU executable outside runtime root or incompatible ISA")
+    _metadata(prefix, "test", "-x", str(exe))
+    digest = _metadata(prefix, "sha256sum", "--", str(exe)).split(" ", 1)[0]
+    if len(digest) != 64 or digest != row["sha256"]:
+        raise ValueError("WSL2 QEMU digest mismatch")
+    return str(exe)
+
+
 def _emulator(prefix, anchor, isa, host_isa):
     name = QEMU[isa]
     for command in (name, name + "-static"):
         candidate = Path(anchor) / "usr" / "bin" / command
         if candidate.is_file() and elf_metadata(candidate)["guest_arch"] == host_isa:
             return "/usr/bin/" + command
+    managed = _profile_emulator(prefix, anchor, name, host_isa)
+    if managed:
+        return managed
     # Optional local installation outside /usr/bin. Check its digest *inside*
     # the requested distro. Do not select untrusted executables from guest PATH.
     registry = Path(__file__).resolve().parents[1] / "build" / "wsl-qemu.json"
