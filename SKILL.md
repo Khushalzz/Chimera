@@ -49,7 +49,7 @@ invoke `chimera-mcp` directly as `command`.
 - Omit `--allow-executable` for planning-only mode (`inspect`, `explain`, dry-run `run`, `setup --plan`).
 - `--allow-root` may be repeated; filesystem root `/` is refused.
 - Approved executables are SHA-256 hashed at startup and re-verified before execution.
-- On Linux, MCP `run` uses Bubblewrap (`bwrap --unshare-all --die-with-parent --new-session --clearenv`) by default when `bwrap` is installed; pass `--unsandboxed` at server startup only when explicitly opting out.
+- MCP `run` requires a supported non-graphics native Linux ELF or QEMU-user route with Bubblewrap (`bwrap --unshare-all --die-with-parent --new-session --clearenv`) by default. Other routes or missing `bwrap` are refused; pass `--unsandboxed` at server startup only with explicit user approval to opt out.
 
 ## Workflow and tool fields
 

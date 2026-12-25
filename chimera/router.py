@@ -235,7 +235,7 @@ def main(argv):
     parser.add_argument("--sysroot", type=Path)
     if argv[0] == "run":
         parser.add_argument("--trust-input", action="store_true",
-                            help="Trust the target, runtime and libraries. Execution is unsandboxed.")
+                            help="Trust the target, runtime and libraries. Without --sandbox=bwrap execution is unsandboxed.")
         parser.add_argument("--timeout", type=float, default=None)
         parser.add_argument("--fresh-prefix", action="store_true", help="Use a disposable owner-private Wine prefix")
         parser.add_argument("--allow-install", action="store_true",
@@ -247,7 +247,7 @@ def main(argv):
     opt = parser.parse_args(argv[1:])
     try:
         if argv[0] == "run" and not opt.trust_input:
-            raise ValueError("run requires --trust-input. Execution is unsandboxed")
+            raise ValueError("run requires --trust-input")
         plan = plan_execution(opt.input, guest_args=args, sysroot=opt.sysroot)
         if argv[0] == "explain":
             print(json.dumps(plan.to_dict(), indent=2))
@@ -262,6 +262,14 @@ def main(argv):
             raise ValueError("timeout must be positive and finite")
         if opt.allow_install and not plan.android:
             raise ValueError("--allow-install is only for local Android")
+        if opt.unsandboxed and opt.sandbox != "none":
+            raise ValueError("--unsandboxed conflicts with --sandbox=bwrap")
+        sandbox = opt.sandbox
+        if sandbox == "bwrap" and (
+            plan.host.os != "Linux" or plan.backend not in ("native", "qemu")
+            or plan.wine or plan.cpu or plan.android or plan.platform_adapter or plan.gpu
+        ):
+            raise ValueError("bwrap sandbox supports non-graphics native Linux ELF and QEMU-user routes only; select --unsandboxed explicitly to run without isolation")
         if plan.android:
             from .android_local import run_android
             return run_android(plan.android, opt.timeout, trust_input=opt.trust_input,
@@ -279,7 +287,6 @@ def main(argv):
         if plan.cpu:
             from .accelerated import run_accelerated
             return run_accelerated(plan.cpu, opt.timeout)
-        sandbox = "none" if opt.unsandboxed else opt.sandbox
         return _child_status(list(plan.command), opt.timeout, qemu=plan.backend in ("qemu", "wsl2+qemu"),
                              gpu=bool(plan.gpu and not plan.gpu.get("diagnostic_only")),
                              child_env_overrides=plan.gpu["preflight"]["child_env_overrides"] if plan.gpu else None,

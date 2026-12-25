@@ -23,7 +23,8 @@ CAPABILITIES = {"tools": {"listChanged": False}}
 INSTRUCTIONS = (
     "Inspect or explain first. A plan is not execution evidence. Run requires an exact "
     "launch-time allowlisted executable, execute=true, trust_input=true, and the user's "
-    "approval of the actual arguments. Setup defaults to a plan; apply is offline only "
+    "approval of the actual arguments. Execution defaults to required Bubblewrap on supported Linux routes; "
+    "other routes require explicit --unsandboxed at server startup. Setup defaults to a plan; apply is offline only "
     "and needs launch-time permission and trust_sources=true."
 )
 MAX_LINE = 256 * 1024
@@ -68,6 +69,8 @@ RUN_OUTPUT_SCHEMA = {
         "timed_out": {"type": "boolean"},
         "output_limited": {"type": "boolean"},
         "complete_capture": {"type": "boolean"},
+        "sandbox_requested": {"type": "string"},
+        "sandbox": {"type": "string", "description": "Selected sandbox on success; unconfirmed on unsuccessful capture"},
         "stdout": {"type": "string"},
         "stderr": {"type": "string"},
         "stdout_base64": {"type": "string"},
@@ -201,8 +204,10 @@ def child_environment():
 
 def capture(module, argv, *, timeout, cwd):
     """Fixed child entry point, separate bounded pipes, no shell or MCP stdin."""
-    # Omit -I so --user and uvx site-packages remain importable while child_environment() strips PYTHONPATH/LD_PRELOAD.
-    command = [sys.executable, "-B", "-c", BOOTSTRAP, str(PACKAGE_ROOT), module, *argv]
+    # Isolate startup from working directory, PYTHON* settings and user site startup hooks.
+    # BOOTSTRAP adds the exact already-loaded Chimera package root after Python startup,
+    # including user-site and editable installs; no ambient import path is required.
+    command = [sys.executable, "-I", "-B", "-c", BOOTSTRAP, str(PACKAGE_ROOT), module, *argv]
     proc = subprocess.Popen(
         command,
         stdin=subprocess.DEVNULL,
@@ -336,7 +341,9 @@ class LocalTools:
                 if hasattr(os, "geteuid") and os.geteuid() == 0:
                     raise ValueError("root MCP execution refused")
                 from .sandbox import bwrap_available
-                use_bwrap = (not self.unsandboxed) and bool(bwrap_available())
+                use_bwrap = not self.unsandboxed
+                if use_bwrap and not bwrap_available():
+                    raise ValueError("default MCP execution requires Linux Bubblewrap; install bwrap or explicitly restart with --unsandboxed")
                 cmd += ["--trust-input", "--timeout", str(timeout)]
                 if use_bwrap:
                     cmd += ["--sandbox", "bwrap"]
@@ -350,7 +357,8 @@ class LocalTools:
                 "mode": "run",
                 "target": str(p),
                 "run_requested": True,
-                "sandbox": "bwrap" if use_bwrap else "none",
+                "sandbox_requested": "bwrap" if use_bwrap else "none",
+                "sandbox": ("bwrap" if out["exit_status"] == 0 and out["complete_capture"] else "unconfirmed") if use_bwrap else "none",
                 "evidence": "observed local CLI result",
                 **out,
             }, bool(out["exit_status"] != 0 or not out["complete_capture"])
@@ -554,7 +562,7 @@ def main(argv=None):
     )
     p.add_argument("--allow-setup", action="store_true", help="permit explicitly authorized offline user-local setup")
     p.add_argument("--workdir", help="fixed local working directory for trusted CLI children")
-    p.add_argument("--unsandboxed", action="store_true", help="explicitly disable default Linux bwrap sandboxing")
+    p.add_argument("--unsandboxed", action="store_true", help="explicitly permit unsandboxed execution (required on non-Linux or without bwrap)")
     o = p.parse_args(argv)
     try:
         return serve(LocalTools(o.allow_root, o.allow_executable, o.allow_setup, o.workdir, unsandboxed=o.unsandboxed))

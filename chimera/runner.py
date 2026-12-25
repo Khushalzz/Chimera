@@ -289,7 +289,11 @@ def execute(
     sandbox: str = 'none',
 ) -> int:
     if not trust_input:
-        raise ValueError('run requires --trust-input; execution is not sandboxed')
+        raise ValueError('run requires --trust-input')
+    if sandbox not in ('none', 'bwrap'):
+        raise ValueError(f'unsupported sandbox mode: {sandbox}')
+    if sandbox == 'bwrap' and (platform.system() != 'Linux' or backend not in ('native', 'qemu')):
+        raise ValueError('bwrap sandbox supports native Linux ELF and QEMU-user routes only; use --unsandboxed explicitly to run without isolation')
     if fresh_prefix and backend != 'wine':
         raise ValueError('--fresh-prefix is only for Wine')
     if timeout is None:
@@ -349,7 +353,7 @@ def main(argv=None) -> int:
         p.add_argument('--allow-vector', action='store_true', help='Explicit legacy x86 vector mode (AOT/DBT only)')
         p.add_argument('--linux-runtime', action='store_true', help='Explicit bounded virtual Linux runtime (AOT/DBT only)')
         if action == 'run':
-            p.add_argument('--trust-input', action='store_true', help='I trust this program and dependencies; not sandboxed')
+            p.add_argument('--trust-input', action='store_true', help='I trust this program and dependencies; without --sandbox=bwrap execution is unsandboxed')
             p.add_argument('--timeout', type=float, default=None)
             p.add_argument('--fresh-prefix', action='store_true', help='Use disposable owner-private Wine prefix')
             p.add_argument('--sandbox', choices=('none', 'bwrap'), default='none', help='Linux Bubblewrap sandbox mode')
@@ -374,11 +378,14 @@ def main(argv=None) -> int:
         print(json.dumps(report, indent=2))
         return 0 if report['admitted'] else 1
     try:
+        if args.unsandboxed and args.sandbox != 'none':
+            raise ValueError('--unsandboxed conflicts with --sandbox=bwrap')
         return execute(
             args.input, args.backend, trust_input=args.trust_input, sysroot=args.sysroot,
             guest_args=guest_args, timeout=args.timeout, guest_entry=args.guest_entry,
             stdin=stdin, shared_engine=args.shared_engine, allow_vector=args.allow_vector,
             allow_linux_runtime=args.linux_runtime, fresh_prefix=args.fresh_prefix,
+            sandbox=args.sandbox,
         )
     except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as exc:
         print(f'chimera: {exc}', file=sys.stderr)

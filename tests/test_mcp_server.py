@@ -197,7 +197,9 @@ class McpServerTests(unittest.TestCase):
         if not bwrap_available():
             self.skipTest("bwrap not installed")
         cat = str(Path(shutil.which("cat") or "/bin/cat").resolve())
-        secret_file = Path.home() / ".chimera_sandbox_audit_secret"
+        fd, secret_name = tempfile.mkstemp(prefix=".chimera_sandbox_audit_secret-", dir=Path.home())
+        os.close(fd)
+        secret_file = Path(secret_name)
         secret_file.write_text("TOP_SECRET_HOME_TOKEN", encoding="utf-8")
         try:
             proc = _start_mcp("--allow-root", str(Path(cat).parent), "--allow-executable", cat)
@@ -216,7 +218,9 @@ class McpServerTests(unittest.TestCase):
                     },
                 })["result"]
                 sc = res["structuredContent"]
-                self.assertEqual(sc["sandbox"], "bwrap")
+                self.assertEqual(sc["sandbox_requested"], "bwrap")
+                self.assertEqual(sc["sandbox"], "unconfirmed")
+                self.assertIn("No such file or directory", sc["stderr"])
                 self.assertTrue(res["isError"])
                 self.assertNotEqual(sc["exit_status"], 0)
                 self.assertNotIn("TOP_SECRET_HOME_TOKEN", sc["stdout"])

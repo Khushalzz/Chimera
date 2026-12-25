@@ -109,6 +109,8 @@ def wrap_bwrap(
         if exe.is_absolute() and exe.exists():
             bind_ro(exe)
     bind_ro(target_path)
+    if sysroot is not None and sysroot.resolve() == Path("/"):
+        raise ValueError("sandbox sysroot cannot expose the host filesystem root")
     bind_ro(sysroot)
     for extra in extra_ro_binds:
         bind_ro(extra)

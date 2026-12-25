@@ -38,7 +38,7 @@ chimera run /bin/echo --trust-input --sandbox=bwrap -- "hello from sandbox"
 - `inspect` (alias `probe`): Offline format/ISA/ABI metadata. Never executes the binary.
 - `explain`: Deterministic route selection and dependency hints. Never launches the guest.
 - `run`: Executes one selected backend. Requires `--trust-input` and strips sensitive host environment variables (`HOME`, `WSL_INTEROP`, `WSLENV`, `DISPLAY`, `WAYLAND_DISPLAY`, `XDG_RUNTIME_DIR`, `APPDATA`, `LOCALAPPDATA`, and caller secrets) by default.
-  - On Linux, pass `--sandbox=bwrap` to isolate the guest with Bubblewrap (`--unshare-all --die-with-parent --new-session --clearenv`, read-only system binds, fresh `--tmpfs /tmp`, no `$HOME`, no network).
+  - On Linux, pass `--sandbox=bwrap` for non-graphics native ELF and QEMU-user routes to isolate the guest with Bubblewrap (`--unshare-all --die-with-parent --new-session --clearenv`, read-only system binds, fresh `--tmpfs /tmp`, no `$HOME`, no network).
 - `plan`: Explicit `--backend` dry-run planning.
 - `mcp` (or `chimera-mcp`): Local stdio MCP server.
 - `setup`: Optional Ubuntu 24.04 (Noble) host helper for user-local `qemu-user-static` + minimal ARM64/RV64 SQLite rootfs.
@@ -83,7 +83,7 @@ See [SKILL.md](SKILL.md) for the full agent workflow.
 |---|---|
 | `inspect` | Offline binary metadata (`format`, `architectures`, `dependencies`, `graphics_apis`). No guest execution. |
 | `explain` | Deterministic route plan without launching the guest. |
-| `run` | Plans by default. Actual execution requires startup `--allow-executable` (SHA-256 verified before launch), `execute: true`, and `trust_input: true`. **Sandboxed with `bwrap` by default on Linux** when `bwrap` is installed (pass `--unsandboxed` at server startup to opt out). |
+| `run` | Plans by default. Actual execution requires startup `--allow-executable` (SHA-256 verified before launch), `execute: true`, and `trust_input: true`. **Requires a supported Linux route with `bwrap` by default**, otherwise execution is refused. Pass `--unsandboxed` at server startup only to explicitly opt out, including on non-Linux hosts. Plans do not require a sandbox. |
 | `setup` | Prints the optional Ubuntu Noble runtime plan by default (accepts `arguments: null`). Offline apply requires `--allow-setup`, `execute: true`, and `trust_sources: true`. |
 
 ## Optional Ubuntu Noble runtime helper (`chimera setup`)

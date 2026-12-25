@@ -8,7 +8,7 @@ on:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     strategy:
       matrix:
         python-version: ["3.10", "3.11", "3.12"]
@@ -32,6 +32,7 @@ jobs:
           chimera --help
           chimera inspect /bin/ls
           chimera explain /bin/ls -- --version
+          chimera run /usr/bin/true --trust-input --sandbox bwrap
 
       - name: Run unit and integration test suite
         run: pytest -q
@@ -70,6 +71,10 @@ jobs:
           ]:
               res = rpc({"jsonrpc": "2.0", "id": tid, "method": "tools/call", "params": {"name": name, "arguments": args}})["result"]
               assert not res["isError"], f"{name} failed: {res}"
+              if name == "run":
+                  observed = res["structuredContent"]
+                  assert observed["sandbox_requested"] == "bwrap" and observed["sandbox"] == "bwrap", observed
+                  assert observed["exit_status"] == 0 and observed["stdout"] == "ci-ok\n", observed
           proc.stdin.close()
           assert proc.wait(timeout=5) == 0
           print("CI_MCP_SMOKE_OK")
