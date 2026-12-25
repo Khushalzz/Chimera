@@ -47,7 +47,8 @@ class AndroidLocalTests(unittest.TestCase):
     def test_missing_engines(self):
         target=SimpleNamespace(path="placeholder.apk",distro=None,native_abis=())
         host=SimpleNamespace(os="Linux",isa="x86_64",tools={},wsl2=())
-        with patch("chimera.android_local.read_manifest",return_value=manifest_fields(manifest())), \
+        with patch("chimera.android_local._plan_adb_route",return_value=None), \
+             patch("chimera.android_local.read_manifest",return_value=manifest_fields(manifest())), \
              patch("chimera.android_local._which",return_value=None), \
              patch("chimera.android_local._binder_nodes",return_value=[]), \
              patch("chimera.android_local._probe") as probe:
@@ -60,7 +61,8 @@ class AndroidLocalTests(unittest.TestCase):
         target=SimpleNamespace(path="placeholder.apk",distro=None,native_abis=())
         host=SimpleNamespace(os="Linux",isa="x86_64",tools={},wsl2=())
         outputs=["Session: RUNNING\nContainer: RUNNING","34","x86_64","Name: Other\npackageName: org.example.other"]
-        with patch("chimera.android_local.read_manifest",return_value=manifest_fields(manifest())), \
+        with patch("chimera.android_local._plan_adb_route",return_value=None), \
+             patch("chimera.android_local.read_manifest",return_value=manifest_fields(manifest())), \
              patch("chimera.android_local._which",side_effect=lambda n,p:"/usr/bin/waydroid" if n=="waydroid" else None), \
              patch("chimera.android_local._binder_nodes",return_value=["/dev/binder"]), \
              patch("chimera.android_local._probe",side_effect=outputs) as probe:
@@ -74,7 +76,8 @@ class AndroidLocalTests(unittest.TestCase):
         target=SimpleNamespace(path="placeholder.apk",distro=None,native_abis=())
         host=SimpleNamespace(os="Linux",isa="x86_64",tools={},wsl2=())
         outputs=["Session: RUNNING\nContainer: RUNNING","34","x86_64","Name: Existing\npackageName: org.example.app"]
-        with patch("chimera.android_local.read_manifest",return_value=manifest_fields(manifest())), \
+        with patch("chimera.android_local._plan_adb_route",return_value=None), \
+             patch("chimera.android_local.read_manifest",return_value=manifest_fields(manifest())), \
              patch("chimera.android_local._which",side_effect=lambda n,p:"/usr/bin/waydroid" if n=="waydroid" else None), \
              patch("chimera.android_local._binder_nodes",return_value=["/dev/binder"]), \
              patch("chimera.android_local._probe",side_effect=outputs):

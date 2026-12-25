@@ -102,7 +102,7 @@ def read_manifest(path: Path):
     try:
         from pyaxmlparser.axmlprinter import AXMLPrinter
     except ImportError as exc:
-        raise ValueError("APK manifest parser unavailable; install requirements-android.txt in your environment") from exc
+        raise ValueError('APK manifest parser unavailable; install with pip install -e ".[android]" (pyaxmlparser)') from exc
     with zipfile.ZipFile(path) as z:
         entry = z.getinfo("AndroidManifest.xml")
         if not 8 <= entry.file_size <= 1024 * 1024:
