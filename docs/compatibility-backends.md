@@ -8,7 +8,7 @@ Goal: take an existing binary, not source, and execute/package it on a different
 |---|---|---|
 | Linux ELF x86-64 | Native, limited AOT; QEMU-user if installed | Self-authored C, dynamic guest sysroot, cross-host validation |
 | Linux AArch64 or RV64 | Native if matching, external QEMU-user | Real ARM64 and RV64 hosts; x86 input on ARM |
-| Windows PE | Metadata only | Self-built Win32 console PE under matching-ISA Wine; then Wine plus external Box64/FEX/Hangover |
+| Windows PE | x86-64 console EXE via Wine on Linux x86-64, verified with 7-Zip 25.00 | Additional dependencies and cross-ISA routing |
 | Mach-O | Metadata only | Same-OS/ISA demo on a real Apple host; Rosetta is proprietary and not redistributable |
 | Android APK | Metadata only | Owned DEX-only app, then x86 JNI, then arm64 JNI on a compatible Android runtime |
 

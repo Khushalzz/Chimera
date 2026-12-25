@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import argparse
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 import json
 import math
 from pathlib import Path
@@ -31,6 +31,18 @@ class ExecutionPlan:
     candidates: tuple[Candidate, ...]
     sysroot: str | None = None
     executes_guest: bool = False
+    wine: dict | None = None
+    gpu: dict | None = None
+
+    def to_dict(self):
+        report = asdict(self)
+        wine = report.pop("wine")
+        if wine:
+            report.update(wine)
+        report.update(admitted=self.backend is not None, requires_trust=True)
+        if not self.gpu:
+            report.pop("gpu")
+        return report
 
 
 def route(target: TargetSpec, host: HostSpec, *, guest_args=(), sysroot=None):
@@ -124,6 +136,11 @@ def route(target: TargetSpec, host: HostSpec, *, guest_args=(), sysroot=None):
             if not matching or src.suffix.lower() != ".exe" or target.distro or sysroot:
                 return reject("native", "need a local matching-ISA .exe without a sysroot")
             return choose("native", (str(src), *guest_args), "local Windows executable, dependencies unverified")
+        if host.os == "Linux" and matching and host.isa == "x86_64":
+            plan = make_plan(src, "wine", sysroot=sysroot, guest_args=guest_args)
+            if not plan["admitted"]:
+                return reject("wine", plan["reason"], "missing" if "on PATH" in plan["reason"] else "incompatible")
+            return replace(choose("wine", plan["command"], plan["reason"]), wine=plan)
         if host.os in ("Linux", "Darwin"):
             if host.isa == "aarch64" and "x86_64" in target.architectures:
                 pending("hangover", "hangover-wine", "wine-hangover")
@@ -157,20 +174,27 @@ def main(argv):
     parser.add_argument("input", type=Path)
     parser.add_argument("--sysroot", type=Path)
     if argv[0] == "run":
-        parser.add_argument("--trust-input", action="store_true", required=True,
+        parser.add_argument("--trust-input", action="store_true",
                             help="Trust the target, runtime and libraries. Execution is unsandboxed.")
         parser.add_argument("--timeout", type=float, default=30)
     opt = parser.parse_args(argv[1:])
     try:
+        if argv[0] == "run" and not opt.trust_input:
+            raise ValueError("run requires --trust-input. Execution is unsandboxed")
         plan = plan_execution(opt.input, guest_args=args, sysroot=opt.sysroot)
         if argv[0] == "explain":
-            print(json.dumps(asdict(plan), indent=2))
+            print(json.dumps(plan.to_dict(), indent=2))
             return 0 if plan.backend else 1
         if not plan.command:
             raise ValueError(plan.reason)
         if not math.isfinite(opt.timeout) or opt.timeout <= 0:
             raise ValueError("timeout must be positive and finite")
-        return _child_status(list(plan.command), opt.timeout, qemu=plan.backend == "qemu")
+        if plan.wine:
+            from .wine import run_wine
+            return run_wine(plan.wine, opt.timeout)
+        return _child_status(list(plan.command), opt.timeout, qemu=plan.backend == "qemu",
+                             gpu=bool(plan.gpu),
+                             child_env_overrides=plan.gpu["child_env_overrides"] if plan.gpu else None)
     except (OSError, ValueError, RuntimeError) as exc:
         print(f"chimera: {exc}", file=sys.stderr)
         return 1

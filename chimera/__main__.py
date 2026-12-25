@@ -116,10 +116,10 @@ def main(argv: list[str] | None = None) -> int:
         return metadata_main(argv[1:])
     options = argv[:argv.index('--')] if '--' in argv else argv
     explicit = any(a == '--backend' or a.startswith('--backend=') for a in options)
-    if argv and (argv[0] == 'explain' or (argv[0] == 'run' and not explicit)):
+    if argv and argv[0] in ('run','explain') and not explicit:
         from .router import main as route_main
         return route_main(argv)
-    if argv and argv[0] in ('plan','run'):
+    if argv and argv[0] in ('plan','run','explain'):
         from .runner import main as runner_main
         return runner_main(argv)
     parser = argparse.ArgumentParser(description="AOT translate a supported x86-64 ELF to a native ELF")
