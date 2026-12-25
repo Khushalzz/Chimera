@@ -1,4 +1,6 @@
+"""Chimera CLI entrypoint with explicit subcommands."""
 from __future__ import annotations
+
 import argparse
 import importlib.util
 import os
@@ -9,7 +11,6 @@ import struct
 import subprocess
 import sys
 import tempfile
-from .elf import load_supported_elf
 
 MACHINES = {"x86_64": 62, "aarch64": 183, "riscv64": 243}
 
@@ -63,23 +64,57 @@ def verify_target(path: Path, target: str) -> None:
             raise ValueError("Target entry point is outside executable segments")
 
 
-def translate(source: Path, output: Path, target: str, *, opt_verify: bool = False, freestanding: bool = False, dynamic_calls: bool = False, guest_argv: tuple[bytes,...] | None = None, allow_vector: bool = False, allow_linux_runtime: bool = False) -> None:
-    from .lift import emit_c
+def translate(
+    source: Path,
+    output: Path,
+    target: str,
+    *,
+    opt_verify: bool = False,
+    freestanding: bool = False,
+    dynamic_calls: bool = False,
+    guest_argv: tuple[bytes, ...] | None = None,
+    allow_vector: bool = False,
+    allow_linux_runtime: bool = False,
+) -> None:
+    try:
+        from .elf import load_supported_elf
+        from .lift import emit_c
+    except ImportError as exc:
+        raise RuntimeError(
+            "Legacy AOT translator is archived in archive/lifter-research/ and requires optional research dependencies."
+        ) from exc
     if source.resolve() == output.resolve() or (output.exists() and source.samefile(output)):
         raise ValueError("Input and output must be different files")
     if output.exists():
         raise ValueError("Output exists; choose a new output path")
-    image = load_supported_elf(source,allow_tls_metadata=True) if allow_linux_runtime and guest_argv is not None else load_supported_elf(source)
-    if allow_linux_runtime and (freestanding or dynamic_calls or opt_verify): raise ValueError("virtual Linux runtime AOT opt-in does not support freestanding, dynamic calls or optimizer proof yet")
-    if allow_vector and (freestanding or dynamic_calls or opt_verify): raise ValueError("vector AOT opt-in does not support freestanding, dynamic calls or optimization proof yet")
-    if freestanding and target!="aarch64": raise ValueError("freestanding output bridge requires AArch64 target")
+    image = (
+        load_supported_elf(source, allow_tls_metadata=True)
+        if allow_linux_runtime and guest_argv is not None
+        else load_supported_elf(source)
+    )
+    if allow_linux_runtime and (freestanding or dynamic_calls or opt_verify):
+        raise ValueError("virtual Linux runtime AOT opt-in does not support freestanding, dynamic calls or optimizer proof yet")
+    if allow_vector and (freestanding or dynamic_calls or opt_verify):
+        raise ValueError("vector AOT opt-in does not support freestanding, dynamic calls or optimization proof yet")
+    if freestanding and target != "aarch64":
+        raise ValueError("freestanding output bridge requires AArch64 target")
     if guest_argv is None:
-        c_source = emit_c(image,opt_verify=opt_verify,freestanding=freestanding,dynamic_calls=dynamic_calls,allow_vector=allow_vector,allow_linux_runtime=allow_linux_runtime)
+        c_source = emit_c(
+            image,
+            opt_verify=opt_verify,
+            freestanding=freestanding,
+            dynamic_calls=dynamic_calls,
+            allow_vector=allow_vector,
+            allow_linux_runtime=allow_linux_runtime,
+        )
     else:
-        if opt_verify or freestanding or dynamic_calls: raise ValueError("guest entry cannot be combined with those translation options yet")
+        if opt_verify or freestanding or dynamic_calls:
+            raise ValueError("guest entry cannot be combined with those translation options yet")
         from .linux_guest_abi import lift_x86_process
         from .c_lowerer import emit_c as emit_ir_c
-        c_source=emit_ir_c(lift_x86_process(image,guest_argv,allow_vector=allow_vector,allow_linux_runtime=allow_linux_runtime))
+        c_source = emit_ir_c(
+            lift_x86_process(image, guest_argv, allow_vector=allow_vector, allow_linux_runtime=allow_linux_runtime)
+        )
     compiler = compiler_for(target)
     if not output.parent.is_dir():
         raise ValueError(f"Output directory does not exist: {output.parent}")
@@ -91,7 +126,12 @@ def translate(source: Path, output: Path, target: str, *, opt_verify: bool = Fal
         env.setdefault("ZIG_LOCAL_CACHE_DIR", str(work / "zig-local"))
         env.setdefault("ZIG_GLOBAL_CACHE_DIR", str(work / "zig-global"))
         cmd = compiler + ["-std=c11", "-O2", "-static"]
-        if freestanding: cmd += ["-ffreestanding", "-fno-builtin", "-fno-pie", "-no-pie", "-nostdlib", "-fno-stack-protector", "-fno-asynchronous-unwind-tables", "-fno-unwind-tables", "-Wl,-e,_start", "-Wl,--build-id=none", "-s"]
+        if freestanding:
+            cmd += [
+                "-ffreestanding", "-fno-builtin", "-fno-pie", "-no-pie", "-nostdlib",
+                "-fno-stack-protector", "-fno-asynchronous-unwind-tables", "-fno-unwind-tables",
+                "-Wl,-e,_start", "-Wl,--build-id=none", "-s",
+            ]
         cmd += [str(cfile), "-o", str(elf)]
         proc = subprocess.run(cmd, check=False, capture_output=True, text=True, env=env, timeout=180)
         if proc.returncode:
@@ -103,50 +143,52 @@ def translate(source: Path, output: Path, target: str, *, opt_verify: bool = Fal
         os.link(elf, output)
 
 
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="chimera",
+        description="Chimera v1.5 — Binary-first local execution orchestrator and stdio MCP server.",
+    )
+    sub = parser.add_subparsers(dest="command", metavar="<command>")
+    sub.add_parser("inspect", aliases=["probe"], add_help=False, help="Inspect binary format and architecture metadata")
+    sub.add_parser("explain", add_help=False, help="Plan and explain deterministic execution routing without launching")
+    sub.add_parser("run", add_help=False, help="Execute a trusted local binary through one selected backend")
+    sub.add_parser("plan", add_help=False, help="Plan execution for an explicit --backend without launching")
+    sub.add_parser("setup", add_help=False, help="Plan or install optional Ubuntu Noble QEMU-user runtime")
+    sub.add_parser("mcp", add_help=False, help="Start the local stdio Model Context Protocol (MCP) server")
+    sub.add_parser("register-binfmt", add_help=False, help="Dry-run or inspect Linux binfmt_misc registration policy")
+    return parser
+
+
 def main(argv: list[str] | None = None) -> int:
-    argv=list(sys.argv[1:] if argv is None else argv)
-    if argv and argv[0]=='mcp':
-        from .mcp_server import main as mcp_main
-        return mcp_main(argv[1:])
-    if argv and argv[0]=='setup':
-        from .setup_runtime import main as setup_main
-        return setup_main(argv[1:])
-    if argv and argv[0]=='superopt':
-        from .superopt import main as superopt_main
-        return superopt_main(argv[1:])
-    if argv and argv[0]=='leaf':
-        from .leaf import main as leaf_main
-        return leaf_main(argv[1:])
-    if argv and argv[0]=='register-binfmt':
-        from .binfmt import main as binfmt_main
-        return binfmt_main(argv[1:])
-    if argv and argv[0]=='probe':
+    argv = list(sys.argv[1:] if argv is None else argv)
+    parser = _build_parser()
+    if not argv or argv[0] in ("-h", "--help"):
+        parser.print_help()
+        return 0
+    cmd, rest = argv[0], argv[1:]
+    if cmd in ("inspect", "probe"):
         from .metadata import main as metadata_main
-        return metadata_main(argv[1:])
-    options = argv[:argv.index('--')] if '--' in argv else argv
-    explicit = any(a == '--backend' or a.startswith('--backend=') for a in options)
-    if argv and argv[0] in ('run','explain') and not explicit:
-        from .router import main as route_main
-        return route_main(argv)
-    if argv and argv[0] in ('plan','run','explain'):
+        return metadata_main(rest)
+    if cmd == "mcp":
+        from .mcp_server import main as mcp_main
+        return mcp_main(rest)
+    if cmd == "setup":
+        from .setup_runtime import main as setup_main
+        return setup_main(rest)
+    if cmd == "register-binfmt":
+        from .binfmt import main as binfmt_main
+        return binfmt_main(rest)
+    if cmd in ("run", "explain", "plan"):
+        options = argv[:argv.index("--")] if "--" in argv else argv
+        explicit = any(a == "--backend" or a.startswith("--backend=") for a in options)
+        if cmd in ("run", "explain") and not explicit:
+            from .router import main as route_main
+            return route_main(argv)
         from .runner import main as runner_main
         return runner_main(argv)
-    parser = argparse.ArgumentParser(description="AOT translate a supported x86-64 ELF to a native ELF")
-    parser.add_argument("input", type=Path)
-    parser.add_argument("--target", required=True, choices=MACHINES)
-    parser.add_argument("--output", "-o", required=True, type=Path)
-    parser.add_argument("--opt-verify",action="store_true",help="Enable independently proven local rewrites only")
-    parser.add_argument("--freestanding",action="store_true",help="Opt-in AArch64 libc-free output bridge")
-    parser.add_argument("--dynamic-calls",action="store_true",help="Opt-in checked bounded runtime return-site dispatch")
-    parser.add_argument("--allow-vector",action="store_true",help="Opt in to admitted legacy x86 vector AOT subset; no freestanding or optimizer proof")
-    parser.add_argument("--linux-runtime",action="store_true",help="Opt in to bounded modeled static x86 Linux runtime; no host syscall passthrough")
-    args = parser.parse_args(argv)
-    try:
-        translate(args.input, args.output, args.target,opt_verify=args.opt_verify,freestanding=args.freestanding,dynamic_calls=args.dynamic_calls,allow_vector=args.allow_vector,allow_linux_runtime=args.linux_runtime)
-    except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as exc:
-        print(f"chimera: {exc}", file=sys.stderr)
-        return 1
-    return 0
+    parser.error(f"unknown command: {cmd!r} (choose from inspect, probe, explain, run, plan, setup, mcp, register-binfmt)")
+    return 2
+
 
 if __name__ == "__main__":
     raise SystemExit(main())

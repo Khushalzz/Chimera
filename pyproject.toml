@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "chimera-exec"
+version = "1.5.0"
+description = "Binary-first local execution orchestrator and sandboxed stdio MCP server"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.optional-dependencies]
+inspect = ["pefile>=2024.8.26"]
+android = ["pyaxmlparser>=0.3.31"]
+dev = ["pytest>=8.0"]
+
+[project.scripts]
+chimera = "chimera.__main__:main"
+chimera-mcp = "chimera.mcp_server:main"
+
+[tool.setuptools.packages.find]
+include = ["chimera*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+norecursedirs = ["archive", ".git", "build", "dist", "deps", "qemu-local"]
