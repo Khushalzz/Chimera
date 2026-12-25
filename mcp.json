@@ -1,15 +1,12 @@
 {
   "mcpServers": {
     "chimera": {
-      "command": "/ABSOLUTE/PATH/TO/TRUSTED/PYTHON",
+      "command": "uvx",
       "args": [
-        "-B", "-m", "chimera", "mcp",
-        "--allow-root", "/ABSOLUTE/APPROVED/ARTIFACT/ROOT",
-        "--allow-executable", "/ABSOLUTE/APPROVED/ARTIFACT/ROOT/EXACT_EXECUTABLE"
-      ],
-      "env": {
-        "PYTHONPATH": "/ABSOLUTE/PATH/TO/CHIMERA/CHECKOUT"
-      }
+        "--from", "git+https://github.com/Khushalzz/Chimera",
+        "chimera-mcp",
+        "--allow-root", "/path/to/approved/artifacts"
+      ]
     }
   }
 }
