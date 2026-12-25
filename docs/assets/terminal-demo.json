@@ -1,0 +1,41 @@
+{
+  "release": "v1.5.0",
+  "commit": "8c1074b4ea738885945351bbffebe8d9423994c3",
+  "source": "Fresh live capture on Ubuntu WSL2 / x86_64. Animated replay, timing edited. Selected fields from actual JSON outputs; local paths anonymized. All three commands exited 0.",
+  "setup": "guest=\"$HOME/.chimera/runtimes/<managed-arm64-rootfs>/root/usr/bin/sqlite3\"  # replace placeholder with installed managed rootfs directory",
+  "commands": [
+    {
+      "command": "python3 -B -m chimera inspect \"$guest\"",
+      "exit": 0,
+      "selected_stdout": {
+        "format": "ELF",
+        "architectures": [
+          "aarch64"
+        ],
+        "bits": 64
+      }
+    },
+    {
+      "command": "python3 -B -m chimera explain \"$guest\"",
+      "exit": 0,
+      "selected_stdout": [
+        {
+          "host": {
+            "os": "Linux",
+            "isa": "x86_64"
+          },
+          "backend": "qemu"
+        },
+        {
+          "admitted": true,
+          "requires_trust": true
+        }
+      ]
+    },
+    {
+      "command": "python3 -B -m chimera run \"$guest\" --trust-input -- -batch -noheader -list :memory: 'SELECT sqlite_version(),42;'",
+      "exit": 0,
+      "stdout": "3.45.1|42\n"
+    }
+  ]
+}
