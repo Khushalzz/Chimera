@@ -15,6 +15,21 @@ from .runner import _child_status, elf_metadata, make_plan
 from .rootfs_discovery import discover_sysroot
 
 
+def _is_ios_target(path: Path) -> bool:
+    """Bound the iOS adapter to .ipa files and genuine iOS .app bundles."""
+    text = str(path).lower()
+    try:
+        if text.endswith(".ipa"):
+            return path.is_file()
+        if text.endswith(".app") and path.is_dir():
+            from .ios_backend import inspect_ios_artifact
+            summary = inspect_ios_artifact(path)
+            return bool({"ios-simulator", "ios-device"} & set(summary["platform_kinds"]))
+    except (OSError, ValueError):
+        return False
+    return False
+
+
 @dataclass(frozen=True)
 class Candidate:
     backend: str
@@ -254,6 +269,15 @@ def main(argv):
     parser = argparse.ArgumentParser(prog="chimera " + argv[0])
     parser.add_argument("input", type=Path)
     parser.add_argument("--sysroot", type=Path)
+    if argv[0] in ("explain", "run"):
+        parser.add_argument("--ios-device-udid", default=None,
+                            help="Explicit UDID of a paired/connected physical iOS device")
+        parser.add_argument("--ios-expect-exit", action="store_true",
+                            help="Attach to the iOS app console and wait for a clean exit")
+        parser.add_argument("--ios-expect-marker", default=None,
+                            help="Expected marker in captured iOS console output")
+        parser.add_argument("--ios-uninstall-after", action="store_true",
+                            help="Uninstall the iOS app after the run")
     if argv[0] == "run":
         parser.add_argument("--trust-input", action="store_true",
                             help="Trust the target, runtime and libraries. Without --sandbox=bwrap execution is unsandboxed.")
@@ -275,6 +299,35 @@ def main(argv):
     try:
         if argv[0] == "run" and not opt.trust_input:
             raise ValueError("run requires --trust-input")
+        if argv[0] in ("explain", "run") and _is_ios_target(opt.input):
+            from .ios_backend import plan_ios, run_ios
+            from .inspector import TargetSpec
+            ios_host = probe_host()
+            ios_plan = plan_ios(opt.input, ios_host, guest_args=args,
+                                device_udid=getattr(opt, "ios_device_udid", None),
+                                expect_exit=getattr(opt, "ios_expect_exit", False),
+                                expect_marker=getattr(opt, "ios_expect_marker", None),
+                                uninstall_after=getattr(opt, "ios_uninstall_after", False))
+            summary = ios_plan.get("artifact_summary") or {}
+            ios_target = TargetSpec(
+                format=ios_plan.get("format") or "IOS_APP",
+                architectures=tuple(summary.get("arches") or ("aarch64",)),
+                abi="iOS " + ", ".join(summary.get("platform_names") or []),
+                kind="executable", bits=64, endian="little", target_os="ios",
+                path=str(opt.input))
+            plan_obj = ExecutionPlan(
+                ios_target, ios_host,
+                ios_plan.get("backend") if ios_plan.get("admitted") else None,
+                tuple(ios_plan["command"]) if ios_plan.get("command") else None,
+                ios_plan.get("reason") or "", (), platform_adapter=ios_plan)
+            if argv[0] == "explain":
+                print(json.dumps(plan_obj.to_dict(), indent=2))
+                return 0 if plan_obj.backend else 1
+            if not plan_obj.command:
+                raise ValueError(plan_obj.reason)
+            if opt.timeout is None:
+                opt.timeout = 60
+            return run_ios(ios_plan, opt.timeout, trust_input=opt.trust_input)
         if argv[0] in ("explain", "run") and Path(opt.input).is_dir() and str(opt.input).lower().endswith(".app"):
             from .apple_runtimes import plan_macos_path, run_macos_plan
             from .inspector import TargetSpec
@@ -337,9 +390,9 @@ def main(argv):
             if plan.backend in ("darling", "mac-native", "rosetta-macos", "macos-lima", "macos-orbstack"):
                 from .apple_runtimes import run_macos_plan
                 return run_macos_plan(adapter, opt.timeout, trust_input=opt.trust_input)
-            if plan.backend in ("muvm", "libkrun"):
-                from .microvm_backend import run_microvm
-                return run_microvm(adapter, opt.timeout, trust_input=opt.trust_input)
+            if plan.backend in ("qemu-system", "kvm-vm", "hyperv", "apple-avf", "muvm", "libkrun"):
+                from .system_vm import dispatch_system_vm
+                return dispatch_system_vm(adapter, opt.timeout, trust_input=opt.trust_input)
         if plan.wine:
             from .wine import run_wine_mesh
             return run_wine_mesh(plan.wine, opt.timeout, trust_input=opt.trust_input, fresh_prefix=opt.fresh_prefix)

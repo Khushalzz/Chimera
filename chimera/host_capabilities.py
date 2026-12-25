@@ -35,6 +35,7 @@ BACKEND_COMMANDS = {
             ("FEXConfig", "configuration", None)),
     "box64": (("box64", "user_translator", ("--version",)),
               ("box32", "related_user_translator", ("--version",))),
+    "box86": (("box86", "user_translator", ("--version",)),),
     "felix86": (("felix86", "user_translator", ("--version",)),),
     "qemu": tuple((f"qemu-{isa}{suffix}", "user_emulator", ("--version",))
                   for isa in ("x86_64", "i386", "aarch64", "arm", "riscv64",
@@ -64,6 +65,7 @@ BACKEND_COMMANDS = {
 NOTES = {
     "fex": "A helper or configuration command is not evidence that a translator can execute guests.",
     "box64": "Box32 is identified as related tooling, not as Box64 capability.",
+    "box86": "Box86 runs 32-bit x86 guests on 32-bit ARM hosts; its presence does not establish a usable armhf rootfs.",
     "qemu": "User-mode and system-mode executable names are distinct; neither implies a guest ISO, kernel, or supported ABI.",
     "wine": "Wine presence does not identify a particular CPU translation layer.",
     "umu": "A launcher name does not prove Proton, a runtime image, or a working prefix.",
@@ -87,8 +89,9 @@ def normalize_isa(machine: str) -> str:
         return "x86"
     if key.startswith("armv7"):
         return "armv7"
-    if key in ("riscv64", "ppc64le", "s390x", "armv6l", "armv8l"):
-        return key
+    if key in ("riscv64", "ppc64le", "ppc64", "s390x", "mips64", "mips",
+               "loongarch64", "loong64", "armv6l", "armv8l"):
+        return "loongarch64" if key == "loong64" else key
     return "unknown"
 
 

@@ -60,6 +60,11 @@ QEMU_USER_NAMES = tuple(
                 "mips64", "mips64el", "mips", "mipsel", "s390x", "loongarch64")
     for suffix in ("", "-static")
 )
+QEMU_SYSTEM_NAMES = tuple(
+    f"qemu-system-{isa}"
+    for isa in ("x86_64", "i386", "aarch64", "arm", "riscv64", "ppc", "ppc64", "ppc64le",
+                "mips64", "mips64el", "mips", "mipsel", "s390x", "loongarch64")
+)
 
 # Known external runtime command tokens -> lookup names (first found wins).
 TOOL_TOKENS = {
@@ -89,6 +94,9 @@ TOOL_TOKENS = {
     "vulkaninfo": ("vulkaninfo",),
     "bwrap": ("bwrap",),
     "powershell": ("powershell.exe", "powershell", "pwsh"),
+    "wasmtime": ("wasmtime",),
+    "wasmer": ("wasmer",),
+    "dosbox": ("dosbox", "dosbox-x"),
 }
 
 
@@ -316,9 +324,8 @@ def probe_host_runtimes() -> dict:
     system = platform.system()
     isa = normalize_host_isa(platform.machine())
     tools: dict[str, str] = {}
-    for name in (*QEMU_USER_NAMES, *sorted({n for names in TOOL_TOKENS.values() for n in names}),
-                 "qemu-system-x86_64", "qemu-system-aarch64", "qemu-system-arm", "qemu-system-riscv64",
-                 "qemu-system-ppc64", "qemu-system-s390x", "qemu-system-loongarch64"):
+    for name in (*QEMU_USER_NAMES, *QEMU_SYSTEM_NAMES,
+                 *sorted({n for names in TOOL_TOKENS.values() for n in names})):
         found = shutil.which(name)
         if found:
             tools[name] = found
@@ -371,20 +378,31 @@ def runtime_availability(desc: dict, host: dict) -> tuple[bool, list[str]]:
         elif not host.get("rosetta_installed_hint"):
             missing.append("Rosetta 2 (/Library/Apple/usr/share/rosetta)")
         checked = True
-    if backend.startswith("qemu") or any(t.startswith("qemu-") or t == "qemu" for t in tokens):
+    if (backend.startswith("qemu") or backend == "kvm-vm"
+            or any(t.startswith("qemu-") or t == "qemu" for t in tokens)):
         qemu_names = [t for t in tokens if t.startswith("qemu-") and t in QEMU_USER_NAMES]
-        found = bool(host["tools"].get("qemu-system-x86_64") or host["tools"].get("qemu-system-aarch64"))
+        qemu_system_names = sorted({t for t in tokens
+                                    if t.startswith("qemu-system-") and t in QEMU_SYSTEM_NAMES})
         if qemu_names:
             ok = all((n in host["tools"]) or (n + "-static") in host["tools"] for n in qemu_names)
             if not ok:
                 missing.append(" or ".join(qemu_names))
+        elif qemu_system_names:
+            if not any(n in host["tools"] for n in qemu_system_names):
+                missing.append(" or ".join(qemu_system_names))
         elif any(t == "qemu" for t in tokens):
-            if not any(n in host["tools"] for n in QEMU_USER_NAMES) and not found:
+            if not any(n in host["tools"] for n in QEMU_USER_NAMES):
                 missing.append("qemu-user (qemu-<arch>)")
+        if backend == "kvm-vm" and host["os"] == "Linux" and host.get("kvm_device") is False:
+            missing.append("/dev/kvm")
+        checked = True
+    if backend == "hyperv" and host["os"] != "Windows":
+        missing.append("Windows host")
         checked = True
     for token in sorted(tokens):
-        if token in TOOL_TOKENS and token not in ("bwrap",):
-            names = TOOL_TOKENS[token]
+        lookup = "powershell" if token == "powershell.exe" else token
+        if lookup in TOOL_TOKENS and token not in ("bwrap",):
+            names = TOOL_TOKENS[lookup]
             if token in ("wine", "wine64", "wineserver"):
                 if host["os"] != "Linux" and not any(n in host["tools"] for n in names):
                     missing.append("/".join(names))
