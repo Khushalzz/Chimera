@@ -1,0 +1,34 @@
+{
+  "schema": 1,
+  "track": 8,
+  "route_id": "linux-x86_64-to-dos-dosbox",
+  "host_os": "Linux",
+  "host_arch": "x86_64",
+  "guest_os": "dos",
+  "guest_arch": "x86",
+  "backend": "dosbox",
+  "runtime_name": "dosbox",
+  "runtime_version": "DOSBox version 0.74-3, copyright 2002-2019 DOSBox Team.",
+  "sandbox": "none",
+  "artifact_path_hint": "/home/runner/work/_temp/dos/HELLO.COM",
+  "artifact_sha256": "26fee5160df2a37971c6f8fad264bf8fbc2afa03823ffb51e63007a461fcc778",
+  "command": [
+    "/usr/bin/dosbox",
+    "HELLO.COM",
+    "-exit",
+    "-noautoexec"
+  ],
+  "expected_exit_status": 0,
+  "exit_status": 0,
+  "observable_output_match": true,
+  "duration_seconds": 0.866,
+  "software_emulation": true,
+  "timestamp_utc": "2026-12-25T17:09:03Z",
+  "commit_sha": "580bbec4c6cb5f5005200eed3d2a1de2432dec75",
+  "runner": "github-actions",
+  "limitations": [
+    "self-authored minimal fixture; proves adapter launch and output, not full application compatibility",
+    "DOS INT 21h AH=09h console output targets guest VGA, not host stdout; guest wrote RESULT.TXT via INT 21h AH=3Ch/40h/3Eh into isolated mounted C: and the host verified its exact bytes and clean exit 0 (receipt command is the plan command; run_dos inserts -conf <run-scoped temp config> and runs in the artifact parent directory)"
+  ],
+  "output_excerpt": "CHIMERA_W9_DOS_OK\r\n"
+}
