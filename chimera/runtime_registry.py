@@ -7,7 +7,13 @@ from pathlib import Path
 import re
 import shutil
 
-NAMES = {"qemu-aarch64", "qemu-aarch64-static", "qemu-riscv64", "qemu-riscv64-static"}
+_QEMU_MANAGED_BASES = (
+    "qemu-aarch64", "qemu-riscv64", "qemu-x86_64", "qemu-i386", "qemu-arm",
+    "qemu-ppc", "qemu-ppc64", "qemu-ppc64el",
+    "qemu-mips64", "qemu-mips64el", "qemu-mips", "qemu-mipsel",
+    "qemu-s390x", "qemu-loongarch64",
+)
+NAMES = {base + suffix for base in _QEMU_MANAGED_BASES for suffix in ("", "-static")}
 
 
 def runtime_tool(name):
