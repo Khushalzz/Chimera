@@ -13,7 +13,7 @@ STDERR=b'fixture stderr\n'
 def run(argv,timeout=180): return subprocess.run([str(x) for x in argv],cwd=ROOT,capture_output=True,timeout=timeout)
 class TestRunner(unittest.TestCase):
     def setUp(self):
-        if HOST!='x86_64' or not shutil.which('gcc'): self.skipTest('requires x86-64 Linux GCC')
+        if platform.system()!='Linux' or HOST!='x86_64' or not shutil.which('gcc'): self.skipTest('requires x86-64 Linux GCC')
         self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup);self.work=Path(self.temp.name)
         self.src=self.work/'argv fixture.elf'
         p=run(['gcc','-std=c11','-O2','-static','-s',FIXTURE,'-o',self.src])

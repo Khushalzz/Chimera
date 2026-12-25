@@ -133,7 +133,10 @@ def run_artifact(entry: dict, *, evidence_dir: Path, sandbox: str, timeout: floa
     args = [PROBE_ARG]
     expected = expected_output(entry["arch_label"], args)
     cmd = [sys.executable, "-m", "chimera", "run", entry["path"], "--trust-input", "--timeout", str(timeout)]
-    if sandbox == "bwrap":
+    # bwrap is only admissible for non-graphics Linux native/QEMU ELF routes; Wine/PE, Mach-O and
+    # Windows-native routes are explicitly unsandboxed by design (router refuses bwrap for them).
+    use_bwrap = (sandbox == "bwrap" and entry["format"] == "ELF" and backend in ("native", "qemu"))
+    if use_bwrap:
         cmd += ["--sandbox", "bwrap"]
     cmd += ["--", *args]
     if dry:

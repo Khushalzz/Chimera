@@ -29,8 +29,10 @@ jobs:
           sudo dpkg --add-architecture i386 || true
           sudo apt-get update || true
           for pkg in gcc-multilib libc6-dev-i386 gcc-i686-linux-gnu libc6-dev-i386-cross \
-                     gcc-aarch64-linux-gnu gcc-arm-linux-gnueabihf gcc-riscv64-linux-gnu \
-                     gcc-powerpc64le-linux-gnu gcc-s390x-linux-gnu gcc-mips64-linux-gnuabi64 \
+                     gcc-aarch64-linux-gnu libc6-dev-arm64-cross gcc-arm-linux-gnueabihf libc6-dev-armhf-cross \
+                     gcc-riscv64-linux-gnu libc6-dev-riscv64-cross \
+                     gcc-powerpc64le-linux-gnu libc6-dev-ppc64el-cross gcc-s390x-linux-gnu libc6-dev-s390x-cross \
+                     gcc-mips64-linux-gnuabi64 libc6-dev-mips64-cross \
                      gcc-loongarch64-linux-gnu gcc-mingw-w64-x86-64 gcc-mingw-w64-i686 \
                      wine64 wine; do
             sudo apt-get install -y --no-install-recommends "$pkg" || echo "unavailable: $pkg"
@@ -107,7 +109,7 @@ jobs:
           if-no-files-found: warn
 
   lab-macos:
-    runs-on: macos-14
+    runs-on: macos-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
