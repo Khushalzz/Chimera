@@ -22,7 +22,7 @@ R16=('ax','bx','cx','dx','si','di','bp','sp',*(f'r{i}w' for i in range(8,16)))
 R8=('al','bl','cl','dl','sil','dil','bpl','spl',*(f'r{i}b' for i in range(8,16)))
 REGMAP={**{r:(r,64,0) for r in REGS},**{a:(r,32,0) for a,r in zip(R32,REGS)},**{a:(r,16,0) for a,r in zip(R16,REGS)},**{a:(r,8,0) for a,r in zip(R8,REGS)},**{a:(r,8,8) for a,r in zip(('ah','bh','ch','dh'),REGS[:4])}}
 XMM=tuple(f'xmm{i}' for i in range(16))
-VECTOR_FORMS={'pxor':(0x66,0xef),'pand':(0x66,0xdb),'por':(0x66,0xeb),'movd':(0x66,0x6e),'punpcklbw':(0x66,0x60),'pshuflw':(0xf2,0x70),'pshufd':(0x66,0x70),'movdqu':(0xf3,(0x6f,0x7f)),'movdqa':(0x66,(0x6f,0x7f)),'movups':(None,(0x10,0x11)),'movaps':(None,(0x28,0x29))}
+VECTOR_FORMS={'pxor':(0x66,0xef),'xorps':(None,0x57),'pand':(0x66,0xdb),'por':(0x66,0xeb),'movd':(0x66,0x6e),'punpcklbw':(0x66,0x60),'pshuflw':(0xf2,0x70),'pshufd':(0x66,0x70),'movdqu':(0xf3,(0x6f,0x7f)),'movdqa':(0x66,(0x6f,0x7f)),'movups':(None,(0x10,0x11)),'movaps':(None,(0x28,0x29))}
 LOGIC_FLAGS=frozenset(ir.FLAGS)-{'AF'}
 ALL_FLAGS=frozenset(ir.FLAGS)
 class Unsupported(ValueError):pass
@@ -381,7 +381,7 @@ def lower(ins,facts,returns=(),*,allow_read=False,allow_vector=False,allow_linux
             check(2);dst=xmm(ops[0])
             if ops[1].type!=X86_OP_REG:err('only MOVD r32 to XMM supported')
             scalar,_=read(ops[1],32);v=b.vector();b.ops.append(ir.VMovD(v,scalar))
-        elif mn=='pxor':
+        elif mn in ('pxor','xorps'):
             check(2);dst=xmm(ops[0]);src=xmm(ops[1])
             if dst==src:
                 # Exact legacy register-only zero idiom has no input dependence.
