@@ -95,13 +95,14 @@ def run_wine(plan, timeout, *, fresh_prefix=False):
         with prefix_session(plan, deadline, fresh=fresh_prefix or bool(bridge)) as session:
             prefix = str(session.path)
             managed = plan.get("managed_runtime")
-            env = {k: v for k, v in os.environ.items() if not k.startswith("WINE")}
+            # Do not forward arbitrary caller credentials or loader overrides.
+            # Preserve GUI transport for trusted local Wine/WSLg, then inject
+            # only the managed runtime's validated overrides and detected display.
+            from .sandbox import sanitized_env
+            env = sanitized_env(allow_gui=True)
             if managed:
-                env = {k: v for k, v in env.items()
-                       if k not in ("LD_PRELOAD", "LD_AUDIT", "LD_LIBRARY_PATH")}
                 env.update(managed["child_env_overrides"])
             if bridge or plan.get("child_env_overrides"):
-                env = {k: v for k, v in env.items() if not k.startswith(("VK_", "DXVK_"))}
                 env.update(VK_LOADER_LAYERS_DISABLE="~implicit~", **plan.get("child_env_overrides", {}))
             if plan.get("display_environment"):
                 env.update(plan["display_environment"])

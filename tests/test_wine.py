@@ -119,7 +119,11 @@ class WineTests(unittest.TestCase):
                 (prefix/'user.reg').write_text('mock')
             return subprocess.CompletedProcess([], next(codes))
         spawn.side_effect = simulated
-        with patch.dict(os.environ, WINEPREFIX="unrelated", WINEPATH="other"):
+        with patch.dict(os.environ, WINEPREFIX="unrelated", WINEPATH="other",
+                        CHIMERA_TEST_SECRET="sensitive", LD_PRELOAD="untrusted",
+                        LD_LIBRARY_PATH="untrusted", WSL_INTEROP="untrusted",
+                        VK_DRIVER_FILES="untrusted", DXVK_CONFIG_FILE="untrusted",
+                        DISPLAY=":99"):
             self.assertEqual(main(["run", str(self.exe), "--trust-input", "--fresh-prefix", "--", *args]), 7)
         setup, guest, stop, wait = spawn.call_args_list
         self.assertEqual(guest.args[0], [str(self.tool_dir / "wine64"), str(self.exe.resolve()), *args])
@@ -131,6 +135,10 @@ class WineTests(unittest.TestCase):
         for call in (setup, guest, stop, wait):
             self.assertEqual(call.kwargs["env"]["WINEPREFIX"], prefix)
             self.assertNotIn("WINEPATH", call.kwargs["env"])
+            for key in ("CHIMERA_TEST_SECRET", "LD_PRELOAD", "LD_LIBRARY_PATH",
+                        "WSL_INTEROP", "VK_DRIVER_FILES", "DXVK_CONFIG_FILE", "HOME"):
+                self.assertNotIn(key, call.kwargs["env"])
+            self.assertEqual(call.kwargs["env"]["DISPLAY"], ":99")
         self.assertEqual(stop.args[0], [str(self.tool_dir / "wineserver64"), "-k"])
         self.assertEqual(wait.args[0], [str(self.tool_dir / "wineserver64"), "-w"])
 
