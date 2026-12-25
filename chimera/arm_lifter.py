@@ -139,6 +139,15 @@ def lower(word,pc,ctx,facts):
         else:
             v,_=read(rd,8);b.ops.append(ir.Store(addr,v));f=facts
         return go(f,True)
+    # LDRH/STRH unsigned scaled imm12; no signed/indexed/writeback forms.
+    if word&0xff800000==0x79000000:
+        load=bool(word&(1<<22));disp=((word>>10)&0xfff)*2
+        base,_=read(rn,64,'sp');addr=b.binary('add',base,b.const(disp),64)
+        if load:
+            v=b.value(16);b.ops.append(ir.Load(v,addr));f=write(rd,v)
+        else:
+            v,_=read(rd,16);b.ops.append(ir.Store(addr,v));f=facts
+        return go(f,True)
     if word&0xbf800000==0xb9000000:
         width=64 if word&(1<<30) else 32;load=bool(word&(1<<22));disp=((word>>10)&0xfff)*(width//8)
         base,_=read(rn,64,'sp');addr=b.binary('add',base,b.const(disp),64)

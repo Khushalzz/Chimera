@@ -113,6 +113,15 @@ class ArmTests(unittest.TestCase):
         guest=ElfImage(BASE,(Segment(BASE,payload,len(payload),PF_R|PF_X),
                             Segment(0x500000,b'\xaa',1,PF_R)),183)
         r=ir_eval(lift_arm_image(guest));self.assertEqual(r.status,125);self.assertIsNotNone(r.fault)
+    def test_other_halfword_address_modes_rejected(self):
+        for word in (0x79800020,0x78001c20,0x78626820):
+            with self.subTest(word=hex(word)),self.assertRaises(ValueError):
+                lower(word,BASE,(),Facts(frozenset({'x0','x1','x2'})))
+        payload=raw(0xd2a00a01,0xd2800540,0x79000020,EXIT,SVC)
+        for data,flags in ((b'\xaa',PF_R|PF_W),(b'\xaa\xbb',PF_R)):
+            guest=ElfImage(BASE,(Segment(BASE,payload,len(payload),PF_R|PF_X),
+                                Segment(0x500000,data,len(data),flags)),183)
+            r=ir_eval(lift_arm_image(guest));self.assertEqual(r.status,125);self.assertIsNotNone(r.fault)
     def test_reject(self):
         for guest in [image(RET),image(0x94000000),image(0xd61f0000),image(0x8b010400,EXIT,SVC),image(0xd10023ff,EXIT,SVC),image(0xd2800008,SVC),image(0x8b090000,EXIT,SVC),image(RET,entry=BASE+1),image(0xd2800540,EXIT)]:
             with self.subTest(guest=guest),self.assertRaises(ValueError):lift_arm_image(guest)
@@ -138,7 +147,7 @@ class ArmTests(unittest.TestCase):
         cc=compiler_for('aarch64')
         with tempfile.TemporaryDirectory() as td:
             d=Path(td)
-            for name,ret,out in [('exit',42,b''),('width',42,b''),('loop',15,b''),('memory',42,b''),('write',42,b'ARM\n'),('nested',42,b'')]:
+            for name,ret,out in [('exit',42,b''),('width',42,b''),('loop',15,b''),('memory',42,b''),('write',42,b'ARM\n'),('nested',42,b''),('halfword',42,b'\x34\x12\xef\xbe')]:
                 src=d/('arm-'+name)
                 p=run([*cc,'-nostdlib','-static','-no-pie',f'-Wl,-T,{FIXTURES/"arm_layout.ld"},--build-id=none,-s,-e,_start',FIXTURES/f'arm_{name}.S','-o',src]);self.assertEqual(p.returncode,0,p.stderr)
                 verify_target(src,'aarch64')
