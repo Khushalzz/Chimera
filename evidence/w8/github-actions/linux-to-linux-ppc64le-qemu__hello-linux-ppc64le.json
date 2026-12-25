@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "track": 1,
+  "route_id": "linux-to-linux-ppc64le-qemu",
+  "host_os": "Linux",
+  "host_arch": "x86_64",
+  "guest_os": "linux",
+  "guest_arch": "ppc64le",
+  "backend": "qemu",
+  "runtime_name": "qemu-ppc64le-static",
+  "runtime_version": "qemu-ppc64le version 8.2.2 (Debian 1:8.2.2+ds-0ubuntu1.20)",
+  "sandbox": "bwrap",
+  "artifact_path_hint": "hello-linux-ppc64le",
+  "artifact_sha256": "515b79f0ac3125a5050469b7f0291f9e7fb6d89e647aed479f27460f2659652c",
+  "command": [
+    "/opt/hostedtoolcache/Python/3.12.16/x64/bin/python",
+    "-m",
+    "chimera",
+    "run",
+    "/home/runner/work/_temp/w8-artifacts/hello-linux-ppc64le",
+    "--trust-input",
+    "--timeout",
+    "30.0",
+    "--sandbox",
+    "bwrap",
+    "--",
+    "w8-probe"
+  ],
+  "expected_exit_status": 0,
+  "exit_status": 0,
+  "stdout_excerpt": "CHIMERA_LAB_OK arch=ppc64le args=1 hash=cf4cb16b89555717\n",
+  "stderr_excerpt": "",
+  "observable_output_match": true,
+  "duration_seconds": 0.069,
+  "software_emulation": true,
+  "timestamp_utc": "2026-12-25T14:47:04Z",
+  "commit_sha": "f6aa8fa89d9d5baee4f41b4f12a06c6be1c41cba",
+  "runner": "github-actions",
+  "limitations": [
+    "self-authored lab probe binary; proves CLI routing + real process launch + output; dependencies beyond static libc unverified",
+    "CPU emulated by QEMU-user (software_emulation=true)",
+    "executed inside bubblewrap (--unshare-all --clearenv)"
+  ],
+  "commands_that_reproduce": [
+    "/opt/hostedtoolcache/Python/3.12.16/x64/bin/python -m chimera run /home/runner/work/_temp/w8-artifacts/hello-linux-ppc64le --trust-input --timeout 30.0 --sandbox bwrap -- w8-probe"
+  ]
+}

@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "track": 1,
+  "route_id": "linux-to-linux-s390x-qemu",
+  "host_os": "Linux",
+  "host_arch": "x86_64",
+  "guest_os": "linux",
+  "guest_arch": "s390x",
+  "backend": "qemu",
+  "runtime_name": "qemu-s390x-static",
+  "runtime_version": "qemu-s390x version 8.2.2 (Debian 1:8.2.2+ds-0ubuntu1.20)",
+  "sandbox": "bwrap",
+  "artifact_path_hint": "hello-linux-s390x",
+  "artifact_sha256": "490168835b5d986fe84fb4781d59ec585454a278fec3a286eda9c8fe51975cfc",
+  "command": [
+    "/opt/hostedtoolcache/Python/3.12.16/x64/bin/python",
+    "-m",
+    "chimera",
+    "run",
+    "/home/runner/work/_temp/w8-artifacts/hello-linux-s390x",
+    "--trust-input",
+    "--timeout",
+    "30.0",
+    "--sandbox",
+    "bwrap",
+    "--",
+    "w8-probe"
+  ],
+  "expected_exit_status": 0,
+  "exit_status": 0,
+  "stdout_excerpt": "CHIMERA_LAB_OK arch=s390x args=1 hash=cf4cb16b89555717\n",
+  "stderr_excerpt": "",
+  "observable_output_match": true,
+  "duration_seconds": 0.067,
+  "software_emulation": true,
+  "timestamp_utc": "2026-12-25T14:47:04Z",
+  "commit_sha": "f6aa8fa89d9d5baee4f41b4f12a06c6be1c41cba",
+  "runner": "github-actions",
+  "limitations": [
+    "self-authored lab probe binary; proves CLI routing + real process launch + output; dependencies beyond static libc unverified",
+    "CPU emulated by QEMU-user (software_emulation=true)",
+    "executed inside bubblewrap (--unshare-all --clearenv)"
+  ],
+  "commands_that_reproduce": [
+    "/opt/hostedtoolcache/Python/3.12.16/x64/bin/python -m chimera run /home/runner/work/_temp/w8-artifacts/hello-linux-s390x --trust-input --timeout 30.0 --sandbox bwrap -- w8-probe"
+  ]
+}
