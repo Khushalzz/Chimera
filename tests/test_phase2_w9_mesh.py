@@ -307,13 +307,24 @@ class DosTests(unittest.TestCase):
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
         blob = mod.build_com()
-        self.assertEqual(len(blob), 60)
-        self.assertEqual(int.from_bytes(blob[5:7], "little"), 30)
-        self.assertEqual(blob[7:9], b"\xcd\x21")  # int 21h intact, not overwritten by immediate
-        self.assertEqual(int.from_bytes(blob[14:16], "little"), len(mod.RESULT_BYTES))
-        self.assertEqual(int.from_bytes(blob[17:19], "little"), 41)
-        self.assertEqual(blob[30:41], b"RESULT.TXT\x00")
-        self.assertEqual(blob[41:], b"CHIMERA_W9_DOS_OK\r\n")
+        self.assertEqual(len(blob), 69)
+        name_ptr = int.from_bytes(blob[5:7], "little")
+        data_ptr = int.from_bytes(blob[19:21], "little")
+        # DS points at the PSP (0x0000); code/data begin at segment offset 0x100.
+        self.assertEqual(name_ptr, 0x100 + 39)
+        self.assertEqual(data_ptr, 0x100 + 50)
+        self.assertEqual(name_ptr - 0x100, blob.index(b"RESULT.TXT\x00"))
+        self.assertEqual(data_ptr - 0x100, blob.index(b"CHIMERA_W9_DOS_OK\r\n"))
+        self.assertEqual(blob[7:9], b"\xcd\x21")
+        self.assertEqual(int.from_bytes(blob[16:18], "little"), len(mod.RESULT_BYTES))
+        # Both JC fail branches target file offset 34 (exit code 1 via AX=4C01h).
+        self.assertEqual(blob[9], 0x72)
+        self.assertEqual(11 + blob[10], 34)
+        self.assertEqual(blob[23], 0x72)
+        self.assertEqual(25 + blob[24], 34)
+        self.assertEqual(blob[34:39], bytes.fromhex("b8014ccd21"))
+        self.assertEqual(blob[39:50], b"RESULT.TXT\x00")
+        self.assertEqual(blob[50:], b"CHIMERA_W9_DOS_OK\r\n")
 
 
 class OsMeshTests(unittest.TestCase):

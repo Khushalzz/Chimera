@@ -382,6 +382,13 @@ class ExecuteTests(unittest.TestCase):
 
 
 class HypervTests(unittest.TestCase):
+    def setUp(self):
+        # Mock only runtime discovery so Hyper-V plan/run unit tests exercise their logic
+        # on non-Windows CI hosts without requiring a local powershell.exe binary.
+        patcher = patch.object(sv, "_powershell_executable", return_value="powershell.exe")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_non_windows_host_refused(self):
         plan = sv.plan_system_vm("vm", host={"os": "Linux", "isa": "x86_64"}, backend="hyperv")
         self.assertFalse(plan["admitted"])
@@ -482,6 +489,7 @@ class AvfTests(unittest.TestCase):
             kernel.write_bytes(b"kernel")
             helper = root / "avf-helper"
             helper.write_bytes(b"\xfe\xed\xfa\xcf" + b"\0" * 60)
+            helper.chmod(0o700)
             plan = sv.plan_system_vm(None, host={"os": "Darwin", "isa": "aarch64"},
                                      backend="apple-avf", kernel=kernel, append="console=hvc0",
                                      config={sv.AVF_ENV[0]: str(helper), sv.AVF_ENV[1]: "0" * 64})
@@ -492,6 +500,7 @@ class AvfTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             helper = Path(td) / "avf-helper"
             helper.write_bytes(b"helper-bytes")
+            helper.chmod(0o700)
             digest = sv.sha256_file(helper)
             self.assertEqual(sv.verified_helper_binary(helper, digest=digest, system="Linux"), helper.resolve())
             with self.assertRaisesRegex(ValueError, "checksum"):

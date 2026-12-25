@@ -23,5 +23,6 @@ chimera-mcp = "chimera.mcp_server:main"
 include = ["chimera*"]
 
 [tool.pytest.ini_options]
+pythonpath = ["."]
 testpaths = ["tests"]
 norecursedirs = ["archive", ".git", "build", "dist", "deps", "qemu-local"]

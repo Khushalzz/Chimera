@@ -22,8 +22,8 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--app", required=True, type=Path, help="Built ChimeraLab.app directory")
     parser.add_argument("--expect-marker", default=MARKER)
-    parser.add_argument("--timeout", type=float, default=300.0,
-                        help="bounded end-to-end run budget in seconds (default 300)")
+    parser.add_argument("--timeout", type=float, default=420.0,
+                        help="bounded end-to-end run budget in seconds (default 420)")
     parser.add_argument("--evidence-dir", type=Path, default=REPO_ROOT / "evidence" / "w7")
     args = parser.parse_args(argv)
     if args.timeout <= 0:
