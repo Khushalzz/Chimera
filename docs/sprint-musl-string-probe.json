@@ -1,0 +1,95 @@
+{
+  "schema": 1,
+  "source": "tests/fixtures/libc_string.c",
+  "source_sha256": "64c0111fcec8d6212901a298072af31e524599ce6813448918dbe9eb7385c832",
+  "cases": [
+    {
+      "argv": [
+        "hello"
+      ],
+      "expected": {
+        "status": 0,
+        "stdout_hex": "68656c6c6f",
+        "stderr_hex": ""
+      },
+      "native": {
+        "status": 0,
+        "stdout_hex": "68656c6c6f",
+        "stderr_hex": "",
+        "exact_parity": true
+      },
+      "qemu_original": {
+        "status": 0,
+        "stdout_hex": "68656c6c6f",
+        "stderr_hex": "",
+        "exact_parity": true
+      },
+      "admission": "rejected",
+      "first_reason": "0x10018ba call r14: indirect target not statically singleton-proven"
+    },
+    {
+      "argv": [
+        "world"
+      ],
+      "expected": {
+        "status": 3,
+        "stdout_hex": "776f726c64",
+        "stderr_hex": ""
+      },
+      "native": {
+        "status": 3,
+        "stdout_hex": "776f726c64",
+        "stderr_hex": "",
+        "exact_parity": true
+      },
+      "qemu_original": {
+        "status": 3,
+        "stdout_hex": "776f726c64",
+        "stderr_hex": "",
+        "exact_parity": true
+      },
+      "admission": "rejected",
+      "first_reason": "0x10018ba call r14: indirect target not statically singleton-proven"
+    },
+    {
+      "argv": [
+        ""
+      ],
+      "expected": {
+        "status": 3,
+        "stdout_hex": "",
+        "stderr_hex": ""
+      },
+      "native": {
+        "status": 3,
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "exact_parity": true
+      },
+      "qemu_original": {
+        "status": 3,
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "exact_parity": true
+      },
+      "admission": "rejected",
+      "first_reason": "0x10018ba call r14: indirect target not statically singleton-proven"
+    }
+  ],
+  "zig_version": "0.17.1",
+  "compiler_flags": [
+    "cc",
+    "-target",
+    "x86_64-linux-musl",
+    "-static",
+    "-O2",
+    "-s",
+    "-fno-pie",
+    "-no-pie",
+    "-fno-builtin-strcmp",
+    "-fno-builtin-strlen"
+  ],
+  "elf_sha256": "5a92e886364bf2c0dd77a8c1f57195a14f3e8df8fc74946b47b75f8375a2bd82",
+  "elf_size": 4696,
+  "complete_translated_parity": false
+}

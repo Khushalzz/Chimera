@@ -22,7 +22,7 @@ R16=('ax','bx','cx','dx','si','di','bp','sp',*(f'r{i}w' for i in range(8,16)))
 R8=('al','bl','cl','dl','sil','dil','bpl','spl',*(f'r{i}b' for i in range(8,16)))
 REGMAP={**{r:(r,64,0) for r in REGS},**{a:(r,32,0) for a,r in zip(R32,REGS)},**{a:(r,16,0) for a,r in zip(R16,REGS)},**{a:(r,8,0) for a,r in zip(R8,REGS)},**{a:(r,8,8) for a,r in zip(('ah','bh','ch','dh'),REGS[:4])}}
 XMM=tuple(f'xmm{i}' for i in range(16))
-VECTOR_FORMS={'pxor':(0x66,0xef),'pand':(0x66,0xdb),'por':(0x66,0xeb),'movd':(0x66,0x6e),'punpcklbw':(0x66,0x60),'pshuflw':(0xf2,0x70),'pshufd':(0x66,0x70),'movdqu':(0xf3,(0x6f,0x7f)),'movdqa':(0x66,(0x6f,0x7f)),'movups':(None,(0x10,0x11)),'movaps':(None,(0x28,0x29))}
+VECTOR_FORMS={'pxor':(0x66,0xef),'xorps':(None,0x57),'pand':(0x66,0xdb),'por':(0x66,0xeb),'movd':(0x66,0x6e),'punpcklbw':(0x66,0x60),'pshuflw':(0xf2,0x70),'pshufd':(0x66,0x70),'movdqu':(0xf3,(0x6f,0x7f)),'movdqa':(0x66,(0x6f,0x7f)),'movups':(None,(0x10,0x11)),'movaps':(None,(0x28,0x29))}
 LOGIC_FLAGS=frozenset(ir.FLAGS)-{'AF'}
 ALL_FLAGS=frozenset(ir.FLAGS)
 class Unsupported(ValueError):pass
@@ -39,6 +39,8 @@ class Facts:
     stack_values:tuple[tuple[int,int],...]=()
     stack_aliases:tuple[tuple[str,int],...]=()
     mmap_results:frozenset[str]=frozenset()
+    # Exact process-entry alignment residue; unavailable in legacy profile.
+    rsp_mod16:int|None=None
     def mmap_result(self,name):
         return self.track_constants and name in self.defined and name in self.mmap_results
     def stack_alias(self,name):
@@ -48,9 +50,10 @@ class Facts:
     # Retain only exact qwords, bound to active nonnegative offsets.
     def clear_stack(self):return replace(self,stack_values=())
     def shift_stack(self,delta):
-        if not self.track_constants or delta is None or abs(delta)>STACK_SIZE:return replace(self,stack_values=(),stack_aliases=())
+        if not self.track_constants or delta is None or abs(delta)>STACK_SIZE:return replace(self,stack_values=(),stack_aliases=(),rsp_mod16=None)
         return replace(self,stack_values=tuple((offset-delta,value) for offset,value in self.stack_values if 0<=offset-delta<=STACK_SIZE-8),
-                       stack_aliases=tuple((name,offset-delta) for name,offset in self.stack_aliases if -STACK_SIZE<=offset-delta<=STACK_SIZE))
+                       stack_aliases=tuple((name,offset-delta) for name,offset in self.stack_aliases if -STACK_SIZE<=offset-delta<=STACK_SIZE),
+                       rsp_mod16=None if self.rsp_mod16 is None else (self.rsp_mod16+delta)%16)
     def push_value(self,value):
         state=self.shift_stack(-8)
         if not self.track_constants or value is None:return state
@@ -69,14 +72,14 @@ class Facts:
         if r not in self.defined:return None
         if r=='rax':return self.rax
         return dict(self.constants).get(r) if self.track_constants and r!='rsp' else None
-    def with_vector(self,name):return Facts(self.defined,self.flags,self.rax,self.partial,self.vectors|{name},self.constants,self.track_constants,self.flag_values,self.stack_values,self.stack_aliases,self.mmap_results)
+    def with_vector(self,name):return Facts(self.defined,self.flags,self.rax,self.partial,self.vectors|{name},self.constants,self.track_constants,self.flag_values,self.stack_values,self.stack_aliases,self.mmap_results,self.rsp_mod16)
     def known(self,r):return MASK if r in self.defined else dict(self.partial).get(r,0)
     def has(self,r,w=64,lsb=0):
         m=ir.mask(w)<<lsb;return (self.known(r)&m)==m
     def with_flags(self,flags,values=()):
         known=frozenset(flags);values=dict(values)
         tracked=tuple((name,values[name]) for name in ir.FLAGS if self.track_constants and name in known and type(values.get(name)) is bool)
-        return Facts(self.defined,known,self.rax,self.partial,self.vectors,self.constants,self.track_constants,tracked,self.stack_values,self.stack_aliases,self.mmap_results)
+        return Facts(self.defined,known,self.rax,self.partial,self.vectors,self.constants,self.track_constants,tracked,self.stack_values,self.stack_aliases,self.mmap_results,self.rsp_mod16)
     def join(self,other):
         masks={r:self.known(r)&other.known(r) for r in REGS}
         full=frozenset(r for r,m in masks.items() if m==MASK);partial=tuple((r,m) for r,m in masks.items() if 0<m<MASK)
@@ -86,7 +89,7 @@ class Facts:
         values=tuple((name,self.flag_value(name)) for name in ir.FLAGS if track and name in flags and self.flag_value(name) is not None and self.flag_value(name)==other.flag_value(name))
         slots=tuple((offset,value) for offset,value in self.stack_values if track and (offset,value) in other.stack_values)
         aliases=tuple((name,offset) for name,offset in self.stack_aliases if track and name in full and (name,offset) in other.stack_aliases)
-        return Facts(full,flags,self.rax if 'rax' in full and self.rax==other.rax else None,partial,self.vectors&other.vectors,constants,track,values,slots,aliases,(self.mmap_results&other.mmap_results&full) if track else frozenset())
+        return Facts(full,flags,self.rax if 'rax' in full and self.rax==other.rax else None,partial,self.vectors&other.vectors,constants,track,values,slots,aliases,(self.mmap_results&other.mmap_results&full) if track else frozenset(),self.rsp_mod16 if track and 'rsp' in full and self.rsp_mod16==other.rsp_mod16 else None)
     def put(self,dst,constant=None,*,w=64,lsb=0,stack_delta=None,stack_alias=None,mmap_result=False):
         old=self.known(dst);field=ir.mask(w)<<lsb;new=MASK if w>=32 else old|field
         full=(self.defined|{dst}) if new==MASK else (self.defined-{dst})
@@ -105,10 +108,10 @@ class Facts:
             aliases[dst]=stack_alias
         mapped=self.mmap_results-{dst}
         if self.track_constants and dst!='rsp' and w==64 and lsb==0 and mmap_result:mapped=mapped|{dst}
-        result=Facts(full,self.flags,rax,tuple((r,parts[r]) for r in REGS if r in parts),self.vectors,tuple((r,constants[r]) for r in REGS if r in constants),self.track_constants,self.flag_values,self.stack_values,tuple((r,aliases[r]) for r in REGS if r in aliases),mapped)
+        result=Facts(full,self.flags,rax,tuple((r,parts[r]) for r in REGS if r in parts),self.vectors,tuple((r,constants[r]) for r in REGS if r in constants),self.track_constants,self.flag_values,self.stack_values,tuple((r,aliases[r]) for r in REGS if r in aliases),mapped,self.rsp_mod16)
         return result.shift_stack(stack_delta if w==64 and lsb==0 else None) if dst=='rsp' else result
     def forget(self,dst):
-        return Facts(self.defined-{dst},self.flags,None if dst=='rax' else self.rax,tuple((r,m) for r,m in self.partial if r!=dst),self.vectors,tuple((r,v) for r,v in self.constants if r!=dst),self.track_constants,self.flag_values,() if dst=='rsp' else self.stack_values,() if dst=='rsp' else tuple((r,a) for r,a in self.stack_aliases if r!=dst),self.mmap_results-{dst})
+        return Facts(self.defined-{dst},self.flags,None if dst=='rax' else self.rax,tuple((r,m) for r,m in self.partial if r!=dst),self.vectors,tuple((r,v) for r,v in self.constants if r!=dst),self.track_constants,self.flag_values,() if dst=='rsp' else self.stack_values,() if dst=='rsp' else tuple((r,a) for r,a in self.stack_aliases if r!=dst),self.mmap_results-{dst},None if dst=='rsp' else self.rsp_mod16)
 
 
 def mmap_store_disjoint(width):
@@ -286,7 +289,7 @@ def lower(ins,facts,returns=(),*,allow_read=False,allow_vector=False,allow_linux
         if base is None:return None
         # Existing exact RSP-relative indexed form may keep a bounded known
         # index. Derived aliases deliberately require no index at all.
-        if name!='rsp' and m.index:return None
+        if name!='rsp' and m.index and facts.rsp_mod16 is None:return None
         index=facts.value(ins.reg_name(m.index)) if m.index else 0
         if index is None:return None
         offset=base+m.disp+signed64(index)*m.scale
@@ -381,7 +384,7 @@ def lower(ins,facts,returns=(),*,allow_read=False,allow_vector=False,allow_linux
             check(2);dst=xmm(ops[0])
             if ops[1].type!=X86_OP_REG:err('only MOVD r32 to XMM supported')
             scalar,_=read(ops[1],32);v=b.vector();b.ops.append(ir.VMovD(v,scalar))
-        elif mn=='pxor':
+        elif mn in ('pxor','xorps'):
             check(2);dst=xmm(ops[0]);src=xmm(ops[1])
             if dst==src:
                 # Exact legacy register-only zero idiom has no input dependence.
@@ -460,7 +463,7 @@ def lower(ins,facts,returns=(),*,allow_read=False,allow_vector=False,allow_linux
             index=facts.value(ins.reg_name(m.index)) if m.index else 0
             if base is not None and index is not None:k=(base+index*m.scale+m.disp)&ir.mask(w)
         delta=relative_address(ops[1]) if dst=='rsp' and w==64 and m.base and ins.reg_name(m.base)=='rsp' else None
-        alias=relative_address(ops[1]) if dst!='rsp' and w==64 and not m.index else None
+        alias=relative_address(ops[1]) if dst!='rsp' and w==64 and (not m.index or facts.rsp_mod16 is not None) else None
         b.write(dst,v,lsb);return go(nxt,facts.put(dst,k,w=w,lsb=lsb,stack_delta=delta,stack_alias=alias))
     if mn in ('xor','add','sub','cmp','test','and','or'):
         check(2);w=ops[0].size*8
@@ -482,7 +485,20 @@ def lower(ins,facts,returns=(),*,allow_read=False,allow_vector=False,allow_linux
         a,av=read(ops[0],w);c,cv=read(ops[1],w);v=None
         if av is not None and cv is not None:v={'xor':lambda:av^cv,'add':lambda:av+cv,'sub':lambda:av-cv,'and':lambda:av&cv,'or':lambda:av|cv}[mn]()&ir.mask(w)
         delta=signed64(cv if mn=='add' else -cv) if dst=='rsp' and w==64 and cv is not None and mn in ('add','sub') else None
-        b.write(dst,b.binary(mn,a,c,w,True),lsb);return go(nxt,facts.put(dst,v,w=w,lsb=lsb,stack_delta=delta).with_flags(fs))
+        alias=None
+        # Only precise aligned process-entry facts: modulo-u64 arithmetic
+        # on two exact relative pointers cancels the common unknown RSP.
+        if allow_linux_runtime and facts.rsp_mod16 is not None and w==64 and lsb==0:
+            lhs=facts.stack_alias(dst)
+            rhs=facts.stack_alias(ins.reg_name(ops[1].reg)) if ops[1].type==X86_OP_REG else None
+            if lhs is not None:
+                if mn=='sub' and rhs is not None and dst!='rsp':v=(lhs-rhs)&MASK
+                elif mn in ('add','sub') and cv is not None and dst!='rsp':alias=lhs+signed64(cv if mn=='add' else -cv)
+                elif mn=='and' and cv==(MASK^15):
+                    aligned=lhs-((facts.rsp_mod16+lhs)%16)
+                    if dst=='rsp':delta=aligned
+                    else:alias=aligned
+        b.write(dst,b.binary(mn,a,c,w,True),lsb);return go(nxt,facts.put(dst,v,w=w,lsb=lsb,stack_delta=delta,stack_alias=alias).with_flags(fs))
     if mn in ('inc','dec'):
         check(1);dst,w,lsb=reg(ops[0])
         # Register-only FE /0,/1 (8-bit) or FF /0,/1 (16/32/64-bit).
@@ -597,7 +613,7 @@ def lift_x86_image(image,*,allow_read=False,linux_entry=False,allow_vector=False
     initial=(('rsp',STACK_TOP,MASK),)+tuple((r,0,MASK) for r in LINUX_ENTRY_ZERO if linux_entry)
     cap=Cs(CS_ARCH_X86,CS_MODE_64);cap.detail=True
     if any(s.vaddr<STACK_TOP and STACK_LO<s.vaddr+s.memsz for s in image.segments):raise Unsupported('ELF overlaps synthetic stack')
-    entry=(image.entry,());facts_at={entry:Facts(frozenset(r for r,_,_ in initial),rax=0 if linux_entry else None,constants=tuple((r,0) for r in LINUX_ENTRY_ZERO if r!='rax') if linux_entry and allow_linux_runtime else (),track_constants=allow_linux_runtime)};pending=deque([entry]);queued={entry}
+    entry=(image.entry,());facts_at={entry:Facts(frozenset(r for r,_,_ in initial),rax=0 if linux_entry else None,constants=tuple((r,0) for r in LINUX_ENTRY_ZERO if r!='rax') if linux_entry and allow_linux_runtime else (),track_constants=allow_linux_runtime,rsp_mod16=0 if allow_linux_runtime and linux_entry else None)};pending=deque([entry]);queued={entry}
     insns,owners,bodies={},{},{};has_memory=False
     while pending:
         node=pending.popleft();queued.remove(node);pc,returns=node
