@@ -481,6 +481,9 @@ def automatic_preflight() -> dict:
     dirs = _system_library_dirs(system, arch)
     configured = os.environ.get("CHIMERA_VERIFIED_VULKANINFO")
     if not configured:
+        durable = Path.home() / ".chimera" / "runtimes" / "wine-dxvk-9.0-2.6.2" / "local" / "usr" / "bin" / "vulkaninfo"
+        configured = str(durable) if durable.is_file() else None
+    if not configured:
         cached = Path(__file__).resolve().parents[1] / "build" / "vulkaninfo"
         configured = str(cached) if cached.is_file() else None
     extracted = Path(configured) if configured and _system_vulkaninfo(system, dirs) is None else None

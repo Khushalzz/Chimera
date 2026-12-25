@@ -167,14 +167,16 @@ def _child_status(cmd:list[str],timeout:float,*,qemu=False,gpu=False,child_env_o
         print('chimera: selected process timed out; no retry or fallback',file=sys.stderr); return 124
     return result.returncode if result.returncode>=0 else 128-result.returncode
 
-def execute(path:Path,backend:str,*,trust_input=False,sysroot=None,guest_args=(),timeout=30.0,guest_entry=False,stdin=None,shared_engine=False,allow_vector=False,allow_linux_runtime=False)->int:
+def execute(path:Path,backend:str,*,trust_input=False,sysroot=None,guest_args=(),timeout=None,guest_entry=False,stdin=None,shared_engine=False,allow_vector=False,allow_linux_runtime=False,fresh_prefix=False)->int:
     if not trust_input: raise ValueError('run requires --trust-input; execution is not sandboxed')
+    if fresh_prefix and backend!='wine': raise ValueError('--fresh-prefix is only for Wine')
+    if timeout is None: timeout=120.0 if backend=='wine' else 30.0
     if not math.isfinite(timeout) or timeout<=0: raise ValueError('timeout must be positive and finite')
     plan=make_plan(path,backend,sysroot=sysroot,guest_args=guest_args,guest_entry=guest_entry,stdin=stdin,shared_engine=shared_engine,allow_vector=allow_vector,allow_linux_runtime=allow_linux_runtime)
     if not plan['admitted']: raise ValueError(plan['reason'])
     if backend=='wine':
         from .wine import run_wine
-        return run_wine(plan,timeout)
+        return run_wine(plan,timeout,fresh_prefix=fresh_prefix)
     if backend=='dbt':
         from .dbt import execute as run_dbt
         result=run_dbt(_guest_program(Path(plan['input']),guest_args,guest_entry,allow_read=stdin is not None,allow_vector=allow_vector,allow_linux_runtime=allow_linux_runtime),timeout=timeout,stdin=stdin,shared_engine=plan['shared_engine'],allow_vectors=allow_vector,allow_linux_runtime=allow_linux_runtime)
@@ -200,7 +202,8 @@ def main(argv=None)->int:
         p.add_argument('--backend',required=action=='plan',choices=('native','aot','qemu','dbt','wine'));p.add_argument('--sysroot',type=Path);p.add_argument('--guest-entry',action='store_true',help='Opt in to bounded static x86-64 process entry with explicit arguments');p.add_argument('--stdin-text',default=None,help='Explicit bounded DBT stdin; not inherited host input');p.add_argument('--shared-engine',action='store_true',help='Opt in to run-local shared LLVM engine (DBT only)');p.add_argument('--allow-vector',action='store_true',help='Explicit legacy x86 vector mode (AOT/DBT only)');p.add_argument('--linux-runtime',action='store_true',help='Explicit bounded virtual Linux runtime (AOT/DBT only)')
         if action=='run':
             p.add_argument('--trust-input',action='store_true',help='I trust this program and dependencies; not sandboxed')
-            p.add_argument('--timeout',type=float,default=30.0)
+            p.add_argument('--timeout',type=float,default=None)
+            p.add_argument('--fresh-prefix',action='store_true',help='Use disposable owner-private Wine prefix')
     args=parser.parse_args(argv)
     if args.backend is None:
         from .metadata import classify_binary
@@ -215,7 +218,7 @@ def main(argv=None)->int:
     if args.action in ('plan','explain'):
         report=make_plan(args.input,args.backend,sysroot=args.sysroot,guest_args=guest_args,guest_entry=args.guest_entry,stdin=stdin,shared_engine=args.shared_engine,allow_vector=args.allow_vector,allow_linux_runtime=args.linux_runtime)
         print(json.dumps(report,indent=2));return 0 if report['admitted'] else 1
-    try: return execute(args.input,args.backend,trust_input=args.trust_input,sysroot=args.sysroot,guest_args=guest_args,timeout=args.timeout,guest_entry=args.guest_entry,stdin=stdin,shared_engine=args.shared_engine,allow_vector=args.allow_vector,allow_linux_runtime=args.linux_runtime)
+    try: return execute(args.input,args.backend,trust_input=args.trust_input,sysroot=args.sysroot,guest_args=guest_args,timeout=args.timeout,guest_entry=args.guest_entry,stdin=stdin,shared_engine=args.shared_engine,allow_vector=args.allow_vector,allow_linux_runtime=args.linux_runtime,fresh_prefix=args.fresh_prefix)
     except (OSError,ValueError,RuntimeError,subprocess.TimeoutExpired) as exc:
         print(f'chimera: {exc}',file=sys.stderr);return 1
 

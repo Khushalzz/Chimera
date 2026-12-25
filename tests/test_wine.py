@@ -20,12 +20,21 @@ class WineTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.exe = Path(directory.name) / "console tool.exe"
         self.image()
+        self.home = Path(directory.name) / 'home'
+        self.home.mkdir()
+        home = patch('pathlib.Path.home', return_value=self.home)
+        home.start()
+        self.addCleanup(home.stop)
+        self.tool_dir = Path(directory.name) / 'tools'
+        self.tool_dir.mkdir()
+        for name in ('wine64','wineserver64'):
+            (self.tool_dir / name).write_bytes(name.encode())
         for name, value in (("chimera.runner.platform.system", "Linux"),
                             ("chimera.runner.host_architecture", "x86_64")):
             mock = patch(name, return_value=value)
             mock.start()
             self.addCleanup(mock.stop)
-        tools = patch("chimera.wine._tool", side_effect=lambda first, *_: "/trusted/" + first)
+        tools = patch("chimera.wine._tool", side_effect=lambda first, *_: str(self.tool_dir / first))
         tools.start()
         self.addCleanup(tools.stop)
 
@@ -67,21 +76,53 @@ class WineTests(unittest.TestCase):
         with patch("chimera.wine._tool", return_value=None):
             with self.assertRaisesRegex(ValueError, "wineserver"):
                 execute(self.exe, "wine", trust_input=True)
-        for kw in (dict(machine=0xaa64), dict(subsystem=2), dict(flags=0x2002)):
+        for kw in (dict(machine=0xaa64), dict(flags=0x2002)):
             self.image(**kw)
             self.assertFalse(make_plan(self.exe, "wine")["admitted"])
+        self.image(subsystem=2)
+        # GUI admission is gated by a real local display, not rejected solely
+        # by its PE subsystem. Keep this negative test host-independent.
+        gpu = {"preflight": {"selection": "undetermined", "reason": "mock",
+                             "child_env_overrides": {}}}
+        with patch("chimera.d3d_bridge.local_display", return_value={}), \
+             patch("chimera.gpu_capabilities.automatic_preflight", return_value=gpu):
+            rejected = make_plan(self.exe, "wine")
+        self.assertFalse(rejected["admitted"])
+        self.assertIn("display", rejected["reason"].lower())
         self.exe.write_bytes(b"MZ")
         self.assertFalse(make_plan(self.exe, "wine")["admitted"])
         spawn.assert_not_called()
 
     @patch("chimera.wine.subprocess.run")
+    def test_gui_hint_is_diagnostic_only_with_verified_display(self, spawn):
+        self.image(subsystem=2)
+        gpu = {"preflight": {"selection": "undetermined", "reason": "mock",
+                             "child_env_overrides": {"VK_DRIVER_FILES": "/mock/icd.json"}}}
+        with patch("chimera.d3d_bridge.local_display", return_value={"DISPLAY": ":0"}), \
+             patch("chimera.gpu_capabilities.automatic_preflight", return_value=gpu):
+            planned = make_plan(self.exe, "wine")
+        self.assertTrue(planned["admitted"], planned.get("reason"))
+        self.assertEqual(planned["display_environment"], {"DISPLAY": ":0"})
+        self.assertFalse(planned.get("d3d_bridge"))
+        self.assertEqual(planned["graphics_preflight"]["preflight"]["child_env_overrides"], {})
+        self.assertFalse(planned["executes_guest"])
+        spawn.assert_not_called()
+
+    @patch("chimera.wine.subprocess.run")
     def test_cli_argv_cwd_and_private_prefix(self, spawn):
         args = ["x", "space here", "--backend", "native", "$(literal)", ""]
-        spawn.side_effect = [subprocess.CompletedProcess([], code) for code in (0, 7, 0, 0)]
+        codes = iter((0, 7, 0, 0))
+        def simulated(cmd, **kw):
+            if any('wineboot.exe' in arg for arg in cmd):
+                prefix = Path(kw['env']['WINEPREFIX'])
+                (prefix/'system.reg').write_text('mock')
+                (prefix/'user.reg').write_text('mock')
+            return subprocess.CompletedProcess([], next(codes))
+        spawn.side_effect = simulated
         with patch.dict(os.environ, WINEPREFIX="unrelated", WINEPATH="other"):
-            self.assertEqual(main(["run", str(self.exe), "--trust-input", "--", *args]), 7)
+            self.assertEqual(main(["run", str(self.exe), "--trust-input", "--fresh-prefix", "--", *args]), 7)
         setup, guest, stop, wait = spawn.call_args_list
-        self.assertEqual(guest.args[0], ["/trusted/wine64", str(self.exe.resolve()), *args])
+        self.assertEqual(guest.args[0], [str(self.tool_dir / "wine64"), str(self.exe.resolve()), *args])
         self.assertEqual(guest.kwargs["cwd"], os.getcwd())
         self.assertFalse(guest.kwargs.get("shell"))
         prefix = setup.kwargs["env"]["WINEPREFIX"]
@@ -90,20 +131,29 @@ class WineTests(unittest.TestCase):
         for call in (setup, guest, stop, wait):
             self.assertEqual(call.kwargs["env"]["WINEPREFIX"], prefix)
             self.assertNotIn("WINEPATH", call.kwargs["env"])
-        self.assertEqual(stop.args[0], ["/trusted/wineserver64", "-k"])
-        self.assertEqual(wait.args[0], ["/trusted/wineserver64", "-w"])
+        self.assertEqual(stop.args[0], [str(self.tool_dir / "wineserver64"), "-k"])
+        self.assertEqual(wait.args[0], [str(self.tool_dir / "wineserver64"), "-w"])
 
     @patch("chimera.wine.subprocess.run")
     def test_timeout_and_failed_setup_never_retry(self, spawn):
         ok = subprocess.CompletedProcess([], 0)
-        spawn.side_effect = [ok, subprocess.TimeoutExpired([], 1), ok, ok]
+        codes = iter((ok, subprocess.TimeoutExpired([], 1), ok, ok))
+        def simulated(cmd, **kw):
+            if any('wineboot.exe' in arg for arg in cmd):
+                prefix = Path(kw['env']['WINEPREFIX'])
+                (prefix/'system.reg').write_text('mock')
+                (prefix/'user.reg').write_text('mock')
+            result = next(codes)
+            if isinstance(result, BaseException): raise result
+            return result
+        spawn.side_effect = simulated
         with redirect_stderr(io.StringIO()):
-            self.assertEqual(execute(self.exe, "wine", trust_input=True), 124)
+            self.assertEqual(execute(self.exe, "wine", trust_input=True, fresh_prefix=True), 124)
         self.assertEqual(spawn.call_count, 4)
         spawn.reset_mock()
         spawn.side_effect = [subprocess.CompletedProcess([], 1), ok, ok]
         with self.assertRaisesRegex(RuntimeError, "initialization failed"):
-            execute(self.exe, "wine", trust_input=True)
+            execute(self.exe, "wine", trust_input=True, fresh_prefix=True)
         self.assertEqual(spawn.call_count, 3)
         for call in spawn.call_args_list:
             self.assertNotIn(str(self.exe.resolve()), call.args[0])

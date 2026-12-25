@@ -10,7 +10,6 @@ import subprocess
 import sys
 import tempfile
 from .elf import load_supported_elf
-from .lift import emit_c, Unsupported
 
 MACHINES = {"x86_64": 62, "aarch64": 183, "riscv64": 243}
 
@@ -65,6 +64,7 @@ def verify_target(path: Path, target: str) -> None:
 
 
 def translate(source: Path, output: Path, target: str, *, opt_verify: bool = False, freestanding: bool = False, dynamic_calls: bool = False, guest_argv: tuple[bytes,...] | None = None, allow_vector: bool = False, allow_linux_runtime: bool = False) -> None:
+    from .lift import emit_c
     if source.resolve() == output.resolve() or (output.exists() and source.samefile(output)):
         raise ValueError("Input and output must be different files")
     if output.exists():
@@ -105,6 +105,9 @@ def translate(source: Path, output: Path, target: str, *, opt_verify: bool = Fal
 
 def main(argv: list[str] | None = None) -> int:
     argv=list(sys.argv[1:] if argv is None else argv)
+    if argv and argv[0]=='mcp':
+        from .mcp_server import main as mcp_main
+        return mcp_main(argv[1:])
     if argv and argv[0]=='setup':
         from .setup_runtime import main as setup_main
         return setup_main(argv[1:])
@@ -114,6 +117,9 @@ def main(argv: list[str] | None = None) -> int:
     if argv and argv[0]=='leaf':
         from .leaf import main as leaf_main
         return leaf_main(argv[1:])
+    if argv and argv[0]=='register-binfmt':
+        from .binfmt import main as binfmt_main
+        return binfmt_main(argv[1:])
     if argv and argv[0]=='probe':
         from .metadata import main as metadata_main
         return metadata_main(argv[1:])
@@ -137,7 +143,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         translate(args.input, args.output, args.target,opt_verify=args.opt_verify,freestanding=args.freestanding,dynamic_calls=args.dynamic_calls,allow_vector=args.allow_vector,allow_linux_runtime=args.linux_runtime)
-    except (OSError, ValueError, RuntimeError, Unsupported, subprocess.TimeoutExpired) as exc:
+    except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as exc:
         print(f"chimera: {exc}", file=sys.stderr)
         return 1
     return 0

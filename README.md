@@ -1,137 +1,279 @@
-# CHIMERA
+# Chimera v1.0 — Universal Execution Engine
 
-**Binary-first, adaptive cross-architecture execution.** CHIMERA translates an admitted existing executable from machine bytes into typed guest IR, then either emits native target code ahead of time or executes admitted blocks through a native JIT. The long-term goal is cross-ISA and cross-OS compatibility; the current implementation is a bounded Linux research prototype, not a general emulator or a sandbox.
+**Universal execution is the direction, not a compatibility guarantee.** Chimera
+is a binary-first execution orchestrator: it inspects an existing application,
+detects local runtime capabilities, selects one suitable execution backend and
+explains exactly what will happen. The v1.0 release candidate combines this
+engine with a local, stdio Model Context Protocol (MCP) server for agent
+integration. The MCP implementation has a raw stdio integration smoke test;
+its interface and the engine's measured execution scope are documented below.
+This is local execution, not a hosted universal compatibility service.
 
-## What works today
+Chimera combines mature external runtimes rather than rebuilding operating
+systems, GPU drivers, or CPU emulators. Its separate experimental AOT/JIT
+translator still exists, with deliberately bounded semantics. **External
+backend execution is not Chimera-native machine-code translation.**
 
-| Capability | Current scope |
+## Quick start
+
+From the repository in a Python 3.10+ project virtual environment:
+
+    python -m pip install -r requirements.txt -r requirements-inspect.txt
+    python -m chimera probe /absolute/path/to/application
+    python -m chimera explain /absolute/path/to/application -- ARG1 ARG2
+    python -m chimera run /absolute/path/to/application --trust-input -- ARG1 ARG2
+
+`probe` inspects binary format metadata. `explain` produces a structured,
+non-guest-executing plan containing architecture, interpreter, direct
+dependency/graphics hints, local runtime candidates, the selected backend,
+and its command. A plan is not an execution result. Unsupported combinations
+return a specific blocker. Some readiness checks may query local host tools,
+Vulkan drivers or WSL metadata; `explain` does not launch the target application.
+
+The automatic route does not require a backend, sysroot, or GPU flag for the
+measured supported cases. `--trust-input` is required at execution because the
+program and its dependencies can access host files and networking. This is not
+a sandbox. Chimera executes one selected route: it can choose another candidate
+during preflight, but never retries a side-effecting program with a different
+backend after launch or timeout. The arguments after `--` are guest arguments.
+
+The existing explicit research/compatibility modes remain available:
+
+    python -m chimera plan /path/to/owned-foreign.elf --backend qemu --sysroot /path/to/guest-root
+    python -m chimera run /path/to/owned-foreign.elf --backend qemu --sysroot /path/to/guest-root --trust-input -- ARG
+
+## Install local Linux runtime components
+
+On an x86-64 Ubuntu Noble Linux process host (including Ubuntu WSL2), the
+version-pinned setup command supports minimal AArch64 and RV64 Linux guest
+runtimes and QEMU-user:
+
+    python -m chimera setup --plan
+    python -m chimera setup --trust-sources
+
+The plan shows sources, versions, and package pins. The installation checks
+official Ubuntu archive signatures and the signed package index, checks
+package SHA-256 and size, and extracts approved payloads into versioned
+directories under `~/.chimera/runtimes`. It retains package provenance,
+copyright notices, and the durable cache in `~/.chimera/cache`.
+
+No global Debian installation, sudo, automatic binfmt registration, maintainer
+script execution, or guest launch is performed. Cached verified metadata and
+packages support an explicit offline mode. This is a **minimal workload
+runtime**, not a complete distribution or arbitrary dependency resolver.
+
+Use the exact installed SQLite path printed by setup:
+
+    python -m chimera explain /absolute/installed/root/usr/bin/sqlite3 -- -version
+    python -m chimera run /absolute/installed/root/usr/bin/sqlite3 --trust-input -- -batch -noheader -list :memory: 'SELECT sqlite_version(),42;'
+
+See [runtime setup and offline reproduction](docs/runtime-setup.md) for the
+complete command and registry formats. Wine, DXVK, faster CPU translators,
+Android frameworks, and system VMs have their own separate installation
+requirements; this setup recipe does not claim to install those engines.
+
+### Windows → Linux using WSL2
+
+Use an existing named WSL2 distribution and its local Linux file path through
+the WSL filesystem share. Example in PowerShell:
+
+    $app = '\\wsl.localhost\Ubuntu\usr\bin\sha256sum'
+    python -m chimera explain $app -- '/mnt/c/path/to/file'
+    python -m chimera run $app --trust-input -- '/mnt/c/path/to/file'
+
+The router checks the actual ELF architecture against the distribution. For a
+foreign-ISA guest it may chain WSL2 and an available verified QEMU-user
+runtime with matching guest libraries. Paths and guest arguments remain
+explicit; WSL2 is not Windows-native execution.
+
+### Windows x64 console application on Linux
+
+With a trusted matching Wine/wineserver installed, or the separately
+verified user-local Wine 9.0 / DXVK 2.6.2 bundle available under
+~/.chimera/runtimes, run from the application's intended working directory:
+
+    python -m chimera explain ./7z.exe -- h -scrcCRC32 License.txt
+    python -m chimera run ./7z.exe --trust-input -- h -scrcCRC32 License.txt
+    python -m chimera run ./7z.exe --trust-input --fresh-prefix -- h -scrcCRC32 License.txt
+
+The integrated Wine route has a 120-second default deadline, including cold
+initialization (other CLI routes normally retain 30 seconds). A normal console
+application reuses an owner-private prefix bound to its exact application,
+working-directory/DLL, and Wine runtime fingerprints. The measured private
+Wine 9.0 candidate completed the 7-Zip workload in about 10 seconds cold,
+2 seconds warm, and 10 seconds with an independent fresh prefix. These are
+local observations, not general performance guarantees; the original matrix
+below predates prefix reuse. The default user Wine prefix is never selected.
+Use --fresh-prefix for disposable isolated state; D3D11 uses a separate fresh
+prefix. See [Wine compatibility validation](docs/wine.md) and
+[durable Wine prefixes](docs/wine-prefixes.md). No automatic retry or fallback
+is performed.
+
+## Verified execution matrix
+
+The clean unified main commit
+[`cddbcc3c785f288e08e30a9f7c3a9ac036e31ee3`](https://github.com/Khushalzz/Chimera/commit/cddbcc3c785f288e08e30a9f7c3a9ac036e31ee3)
+was tested on a Windows x86-64 PC and its Ubuntu x86-64 WSL2 distribution
+using actual existing programs. **Five of five measured routes completed**
+with successful plans and explicit trusted execution. The matrix uses
+automatic backend selection, not explicit backend, sysroot or GPU flags.
+The separate RV64 SQLite run also succeeded.
+
+| Host / route | Actual application and observed output | Result |
+|---|---|---|
+| Linux x86-64 (WSL2) → QEMU AArch64 | ARM64 SQLite 3.45.1, SQL query `3.45.1\|42` | Exit 0 |
+| Linux x86-64 (WSL2) → Wine | Windows 7-Zip 25.00 x64, CRC32 `18B88D2B` over its 6031-byte License.txt, `Everything is Ok` | Exit 0 with explicit 95-second deadline; prior default-timeout invocation exited 124 |
+| Windows x86-64 → WSL2 | Ubuntu GNU sha256sum on the same file, SHA-256 `3a184aa13dc8ad30734e28ff901b478ccbcb5b41be52427a5e7609c8fd9e5ddb`, matching Windows native hash | Exit 0 |
+| Windows x86-64 → WSL2 → QEMU AArch64 | Same real ARM64 SQLite query, `3.45.1\|42` | Exit 0 |
+| Linux x86-64 (WSL2) → native Vulkan / Lavapipe | Actual vkcube graphics process selected `llvmpipe (LLVM 20.1.2, 256 bits), type: Cpu` | Exit 0, software Vulkan |
+| Supplemental: Linux x86-64 (WSL2) → QEMU RV64 | RV64 SQLite query, `3.45.1\|42` | Exit 0 |
+
+The release validation retained exact CLI commands, plan JSON, stdout/stderr,
+exit codes, and artifact hashes. These observations establish those application
+workflows with their tested runtime versions on that host. They do not
+establish arbitrary application support, physical ARM/RISC-V execution,
+Chimera AOT/JIT equivalence, or hardware GPU acceleration.
+
+## Compatibility scope
+
+| Capability | Current status / limits |
 |---|---|
-| Static ELF input | Narrow Linux x86-64 and AArch64 ET_EXEC subsets; strict structural and instruction admission |
-| AOT output | Actual x86-64, AArch64 and RV64 machine code via generated C and a native/cross compiler; no guest instruction interpreter in the output |
-| Whole-guest IR/reference | Explicit registers, known-bit/flag state, scalar ALU, checked memory/stack, direct control flow, return continuations |
-| Native-block DBT | Lazy LLVM compilation of admitted blocks; checked guest state; independent or run-local shared engine; no arbitrary guest native pointers |
-| Calls | Static context-sensitive calls, opt-in bounded dynamic-return AOT, and limited singleton-proven indirect targets in the Linux runtime profile; not general indirect dispatch |
-| Linux process entry | Opt-in x86-64 argc/argv/envp/auxv snapshot; validated PHDR and opt-in static TLS metadata; generated AOT artifacts embed arguments at translation time |
-| Virtual input | Explicit bounded DBT stdin bytes via `--stdin-text`; no inherited keyboard/host stdin or interactive terminal |
-| Vectors | Explicit limited legacy x86 v128 subset via `--allow-vector`; not general SSE/AVX/FP coverage |
-| Virtual Linux runtime | Explicit `--linux-runtime` for bounded x86 memory, TLS-pointer/TID state and selected synthetic stdio services (including denied open, nonterminal ioctl and bounded writev); no arbitrary host syscall passthrough |
-| External compatibility | Explicit native/QEMU-user execution for trusted compatible guests; ELF, PE, Mach-O and APK metadata inspection only outside supported execution paths |
+| ELF, PE, Mach-O, APK metadata | Offline format inspection and direct dependency/import/graphics hints; dynamically loaded and transitive components can be missed. |
+| Native execution | Same-ISA, compatible Linux ELF and local Windows x64 user-mode PE routes. No OS translation. |
+| QEMU-user | Verified AArch64 and RV64 Linux SQLite on x86-64 WSL2, including registered rootfs. Other combinations require actual compatible loaders and libraries. |
+| Windows WSL2 and chained WSL2 + QEMU | Verified same-ISA Linux command and foreign ARM64 Linux application from Windows. Requires a registered local WSL2 distribution. |
+| Wine | Verified Windows x64 console workload on Linux x64; durable owner-private per-application prefix reuse and fresh-prefix option, 120-second default deadline. Not arbitrary GUI, driver, DRM, or Windows OS coverage. See [prefix policy](docs/wine-prefixes.md). |
+| Vulkan | Native Linux application through verified Lavapipe software preflight. No measured WSL hardware renderer; Windows hardware enumeration is not a Windows graphics launch proof. |
+| Direct3D 11 / DXVK | Integrated bounded DXVK bridge; isolated proof used official Microsoft DirectXTex texconv 2026.12.15.2, DirectCompute 5.0 on llvmpipe, a valid 16,532-byte BC7 DX10 DDS, and DXVK 2.6.2 logs showing WineVulkan surface/Win32 surface and D3D feature level 11_0. Software compute, not hardware acceleration. Final same-main workflow revalidation is pending; D3D12 and arbitrary GUI/game compatibility remain unverified. See [D3D11 proof](docs/d3d11-dxvk.md). |
+| FEX, Box64, felix86 | Conservative registered external CPU translator preflight implemented for supported Linux ARM64/RV64 hosts and x86-64 guest. No supported physical host available in this verification; no accelerated execution or speed claim. See [accelerated CPU preflight](docs/accelerated-cpu.md). |
+| Mach-O / macOS | Metadata plus conditional matching native Darwin and rootless Darling adapters. Actual macOS/Darling execution is not verified here; Darling is absent on the observed host. No proprietary OS image, automatic Rosetta install, iOS or remote Mac claim. See [Mach-O/microVM adapters](docs/macho-microvm-adapters.md). |
+| Android APK | Local readiness and experimental ATL adapter, manifest/ABI checks; actual OpenCalc APK inspected, but no compatible local Android runtime on the tested host. Waydroid install/launch is intentionally not automated. See [local Android](docs/android-local.md). |
+| Full guest OS / microVM | Conditional, explicitly provisioned muvm/libkrun profiles for narrowly admitted static Linux ELF. Actual WSL2 KVM access denied and tools absent; no VM boot or guest-OS application launch verified. No automatic privilege or security-policy changes. |
+| Transparent binfmt integration | register-binfmt dry-run verifies candidate rules and overlaps; observed WSLInterop MZ conflict preserved. Foreign ELF candidate rules were inspected, not registered. Administrator-managed allowlist and explicit system-wide authorization required; see [binfmt](docs/binfmt.md). |
+| Chimera AOT / native JIT | Separate bounded Linux research implementation, not used by the execution matrix. |
+| MCP server | Local stdio inspect, explain, run and offline setup interface; raw protocol smoke tested. No particular client UI, remote service, or sandbox claim. |
 
-Default admission stays narrow. Unsupported instructions, layouts and operations fail closed. The runtime does not model arbitrary files, networking, threads, signals, dynamic linking, PIE, full TLS/libc or normal OS process state. Static TLS metadata is not a prebuilt TCB. External executable targets are not automatically downloaded or used as a fallback. The x86 runtime profile and the separate AArch64 freestanding bridge have different admitted subsets; combinations not implemented are rejected.
+No route guarantees an application's entire dependency closure or compatibility
+from its executable header, an installed command name, or a graphics driver
+filename. Hardware acceleration must be measured separately from software
+rendering. See the [compatibility roadmap](docs/compatibility-backends.md)
+and [Vulkan preflight evidence](docs/gpu-preflight-proof.md).
 
-Historical verified bootstrap: twelve owned x86 fixtures translated to three architectures, all 36 target executions matched output and exit status. Foreign targets were executed under QEMU-user on the x86 host, not on physical ARM/RISC-V hardware. [Bootstrap validation](docs/validation.md) and [Wave 2 audit](docs/wave2-audit.md) record those earlier measurements; use the current regression suite for the current tree.
+## MCP agent integration
 
-## Reproduce the demos
+The local MCP stdio server exposes the same inspector, deterministic
+route planner and execution gate as the CLI. Read [SKILL.md](SKILL.md) for
+the full agent workflow, approval requirements, and protocol versions.
+[mcp.json](mcp.json) is an example configuration, not automatic activation.
+Use the reviewed project configuration for your chosen client only; replace
+every path placeholder with its actual trusted local path. For WSL artifacts,
+start inside the selected WSL distribution with its Linux Python and paths.
 
-On x86-64 Linux, use Python 3.10+, GNU GCC/binutils, static cross compilers or Zig and QEMU-user. Install pinned Python dependencies in a virtual environment:
+Example Codex user-approved stdio configuration (TOML):
 
-```sh
-python -m pip install -r requirements.txt -r requirements-cross.txt \
-  -r requirements-jit.txt -r requirements-verify.txt
-python -m unittest discover -s tests -v
-```
+    [mcp_servers.chimera]
+    command = "/ABSOLUTE/PATH/TO/TRUSTED/PYTHON"
+    args = ["-B", "-m", "chimera", "mcp", "--allow-root", "/ABSOLUTE/APPROVED/ARTIFACT/ROOT", "--allow-executable", "/ABSOLUTE/APPROVED/ARTIFACT/ROOT/EXACT_EXECUTABLE"]
+    env = { PYTHONPATH = "/ABSOLUTE/PATH/TO/CHIMERA/CHECKOUT" }
 
-### COBS serial packet round trip
+The JSON configuration in mcp.json contains equivalent command/args/env.
+For a planning-only server, omit --allow-executable. An approved root is
+not blanket execution permission; exact executable paths must be explicitly
+allowlisted at startup and their hashes are checked again before execution.
+Do not allowlist shell, interpreter or generic launcher programs or let
+untrusted content decide arguments, permissions, or execution.
 
-```sh
-python -m scripts.build_cobs --out cobs-demo --hex 11220033ff
-```
+| Tool | Structured input (examples) | Behavior |
+|---|---|---|
+| inspect | {"path":"/approved/app"} | Offline metadata, no guest execution |
+| explain | {"path":"/approved/app","args":["literal argument"]} | Deterministic plan; optional approved sysroot, no guest launch |
+| run | {"path":"/approved/app","args":["literal argument"]} | Plans by default. Actual run requires execute:true, trust_input:true, an unchanged startup-allowlisted binary, and explicit user approval of the exact invocation |
+| setup | {"guest_arches":["aarch64","riscv64"]} | Pinned plan by default; actual setup requires startup --allow-setup, execute:true and trust_sources:true plus user authorization. Offline verified signed/cache inputs only |
 
-Build the upstream MIT-licensed cobs-c encoder and decoder into a stripped x86-64 ELF. Check the framed packet and recovered bytes against an independent oracle across native execution, CHIMERA IR, DBT and x86-64, AArch64 and RV64 AOT. [Demo instructions and provenance](examples/cobs/README.md) cover variable input, the argv snapshot and QEMU execution of the foreign outputs.
+Run's timeout_seconds is 1-120 (default 30 for MCP requests; specify 120
+for a longer authorized Wine operation). The server has no generic shell
+endpoint, arbitrary environment control, system installer or remote host
+selection. It returns observed local CLI exit status, stdout/stderr and
+capture status, including base64 fields for exact bytes. Plan results are
+not execution evidence. Guests remain unsandboxed; client approval must
+actually be obtained, not inferred from a trust boolean or external tool
+output. There is no implicit retry or fallback.
 
-### VirtuMera: binary-only translation of an original game
+Raw stdio testing of the isolated, reviewed MCP implementation on the
+cddbcc3 base passed legacy initialize/ping/tools-list and modern 2026-07-28
+server/discover and tools-list. All four tools were enumerated. Inspect and
+explain ran without launching a guest; explicitly allowlisted, trusted
+ARM64 and RV64 SQLite requests each returned exit 0 and the exact
+3.45.1|42 followed by a newline. Missing trust was rejected, and setup
+plan made no writes. Raw transcripts were retained. This is measured
+protocol-level interoperability with the existing CLI route, not a claim
+about a particular agent client's UI or approval behavior. Final merged
+same-main revalidation is pending. See SKILL.md for the supported legacy
+and stateless protocol forms.
 
-```sh
-python scripts/build_virtumera.py --out ./virtumera-build
-python scripts/build_virtumera.py --out ./virtumera-my-moves --moves RDL
-python -m unittest discover -s tests -p test_virtumera.py -v
-```
+## Optional transparent Linux dispatch
 
-Use fresh output directories. The builder compiles and strips the owned x86 game once, translates its ELF to x86-64, AArch64 and RV64, verifies target ELF headers and executes each to compare exact stdout, stderr and exit status. The manifest records each hash, size, argv snapshot and execution method. QEMU executes only the emitted foreign binaries as an independent oracle, not as a translator. Default moves are `RRDRDDRD` (win, exit 0); `RDL` is a legitimate unfinished puzzle (game exit 1, builder exit 0 if the outputs match). A new AOT artifact is needed for a different argument snapshot. [Full demo commands](examples/virtumera/README.md) include the independent ARM guest, reverse translation to native x86, and scripted DBT stdin.
+    python -m chimera register-binfmt
 
-The same regression file also contains a self-authored **MiniVM** demonstrator: a fixed-ROM, CHIP-8-inspired interpreter with four actual display updates, collision results `0,0,0,1` and final `VM halted\n`, exit 0. Tests compare the original guest, independent Python oracle, AOT target executions and native-block DBT. No external ROMs, proprietary titles or arbitrary CHIP-8 compatibility.
+This command is dry-run by default. It reports proposed rules and conflicts;
+it does not mount, elevate privileges, register anything or replace existing
+WSL/distro dispatch. The measured WSL2 host already had an MZ interop
+registration, so PE registration was correctly blocked. Administrator-owned
+paths, a caller/application hash allowlist, explicit system-wide
+authorization and separate review are needed for any real registration.
+No rule was registered during the release tests. See [binfmt policy](docs/binfmt.md).
 
-### QOI image encoding from a stripped binary
+## Separate Chimera binary-translation research
 
-```sh
-python -m scripts.build_qoi --out tile-demo
-```
+The original translator remains available, but should not be confused with the
+orchestration routes above:
 
-Encode an 8×8 RGBA tile with the upstream MIT-licensed QOI encoder. The builder checks all 64 pixels with an independent decoder and compares complete QOI files across native, CHIMERA IR, DBT and three AOT targets. [Input format, provenance and CLI examples](examples/qoi/README.md) explain how to encode your own tile.
+- Narrow, admitted static Linux x86-64 and AArch64 inputs; typed guest IR,
+  known-bit/flag state and modeled checked memory/stack.
+- Native x86-64, AArch64 and RV64 AOT machine code via generated C and a
+  native/cross compiler, and native-block LLVM DBT for admitted guest blocks.
+- Limited direct/static calls, modeled process entry and virtual stdin,
+  explicitly bounded legacy x86 v128 vector and Linux runtime profiles.
+- No general PIE/dynamic linking, OS runtime, full libc/TLS, network,
+  arbitrary files, signals/threads, general SIMD/FP or universal executable
+  conversion claim. Unsupported operations reject instead of silently using
+  another translator.
 
-### Small cross-ISA AOT smoke test
+Reproduce the separately documented research demos:
 
-```sh
-D="$(mktemp -d)"
-as --64 -o "$D/exit.o" tests/fixtures/exit42.S
-ld -m elf_x86_64 -s -static --build-id=none -o "$D/x86" "$D/exit.o"
-python -m chimera.inspect "$D/x86"
-python -m chimera "$D/x86" --target aarch64 -o "$D/arm"
-python -m chimera "$D/x86" --target riscv64 -o "$D/rv"
-readelf -h "$D/arm"
-readelf -h "$D/rv"
-qemu-aarch64 "$D/arm"; echo $?
-qemu-riscv64 "$D/rv"; echo $?
-```
+    python -m pip install -r requirements.txt -r requirements-cross.txt -r requirements-jit.txt -r requirements-verify.txt
+    python -m unittest discover -s tests -v
+    python -m scripts.build_cobs --out cobs-demo --hex 11220033ff
+    python scripts/build_virtumera.py --out virtumera-build
+    python -m scripts.build_qoi --out tile-demo
 
-Both examples should exit 42 with no output. Translation refuses to overwrite existing outputs.
+Use fresh output directories and the documented static compilers/QEMU oracles.
+See [COBS](examples/cobs/README.md), [VirtuMera](examples/virtumera/README.md),
+[QOI](examples/qoi/README.md), the [historical bootstrap validation](docs/validation.md),
+and [Wave 2 audit](docs/wave2-audit.md). The [libc hurdle probe](docs/owned-libc-probe.md)
+reports unsupported cases honestly; these remain research limitations.
+The [verified optimizer](docs/verified-optimization.md) accepts only
+independently proven local rewrites, not general performance guarantees.
 
-### Explicit trusted execution modes
+## Development and repository maintenance
 
-```sh
-python -m chimera plan ./virtumera-build/virtumera-source-x86 --backend aot --guest-entry -- RRRDDRD
-python -m chimera run ./virtumera-build/virtumera-source-x86 --backend dbt --guest-entry --shared-engine --trust-input -- RRRDDRD
-```
+    python -m unittest discover -s tests -v
+    python scripts/audit_sprint_branches.py
 
-The winning replay ends with `Solved: all stars collected.\n`, status 0. Planning is static and does not execute the guest. `run` requires explicit `--trust-input`; selected backends are not sandboxes. A separate DBT-only stdin entry fixture appears in the game README. Vector/runtime CLI flags are explicit; `--stdin-text` currently cannot combine with the entry/vector/runtime CLI profiles.
+The branch audit is read-only with respect to GitHub and the current checkout.
+It checks exact remote `sprint/*` heads against remote main using a disposable
+temporary Git repository, reports ancestry/unique commits, and never deletes or
+force-pushes any branch. Other branches are outside its scope. See
+[branch audit safety](docs/branch-audit.md).
 
-For metadata or external compatibility, select the backend explicitly:
+The live audit against remote main cddbcc3 on 2026-12-25 found 75 total
+remote heads, nine sprint heads and 66 other heads outside scope. All nine
+sprint tips had at least one unique commit and were not ancestors of main:
+zero candidates were eligible for pruning. No branch was deleted. Re-audit the
+live refs rather than assuming a historical branch name is stale.
 
-```sh
-python -m chimera probe /path/to/owned-application
-python -m chimera plan /path/to/owned-application --backend native
-python -m chimera plan /path/to/owned-foreign.elf --backend qemu --sysroot /path/to/guest-root
-```
-
-For trusted Windows x64 console applications on Linux x86-64, put a matching
-wine64 (or wine) and wineserver64 (or wineserver) on PATH. From the intended
-working directory, use the following commands with Chimera on PYTHONPATH.
-
-    python -m chimera explain /path/to/7z.exe -- h -scrcCRC32 License.txt
-    python -m chimera run /path/to/7z.exe --trust-input --timeout 95 -- h -scrcCRC32 License.txt
-
-[Wine compatibility and validation](docs/wine.md) describes the tested build,
-private prefix and limitations. Native, Wine and QEMU-user execution are distinct
-from CHIMERA AOT/JIT conversion. Mach-O and APK remain metadata-only.
-
-## Owned libc hurdle probe (not translated execution)
-
-```sh
-python scripts/probe_libc_owned.py --fixture argv
-python scripts/probe_libc_owned.py --fixture alloc
-```
-
-The script accepts only these repository-owned C fixtures, builds static x86-64 musl executables using installed Zig, measures their native result and optionally records QEMU's external execution/syscall trace. It then reports CHIMERA's static admission separately, including legacy rejection and the explicit TLS+entry+vector+runtime profile when available. Expected native fixture results:
-
-| Fixture | stdout | stderr | Exit |
-|---|---|---|---:|
-| argv | `argc=3\|hello world\|--literal\n` | `fixture stderr\n` | 37 |
-| alloc | `sum=10480 argc=2\n` | empty | 37 |
-
-The report deliberately never executes a CHIMERA-translated libc fixture. A successful native or QEMU reference does not demonstrate libc compatibility; an `admitted_not_executed` report is also not an execution result. Record the actual first rejection at the checked compiler/version rather than extrapolating from older probes. These are the current research hurdles, not a claim arbitrary applications work.
-
-## Additional research paths
-
-- [Typed whole-guest IR](docs/ir-contract-v1.md), [static TLS metadata](docs/static-tls-loader.md), [program-entry registers](docs/linux-entry-registers.md).
-- [Verified local optimizer](docs/verified-optimization.md): opt-in `--opt-verify` installs independently proven local rewrites only; unsupported candidates remain unchanged. No general performance claim.
-- [Wave 2 exact audit](docs/wave2-audit.md): historical four freestanding C workloads at GCC -O1/-O2, bounded recursive Fibonacci and real x86 → freestanding ARM → native x86 binary round trip; output `CHIMERA roundtrip\n`, exit 42.
-- Separate pure-function leaf JIT emits native JIT functions or relocatable objects from admitted exact raw x86-64/AArch64 leaf bytes; not a standalone executable or whole-program compatibility path.
-
-```sh
-python -m chimera leaf owned-function.bin --guest x86_64 --argc 2 --backend jit --args 40 2
-python -m chimera leaf owned-function.bin --guest x86_64 --argc 2 --backend object --target aarch64 --output new-leaf.o
-```
-
-The input above must be known admitted pure leaf-function bytes, not an arbitrary executable. See [compatibility roadmap](docs/compatibility-backends.md). Prior art includes [Arancini](https://github.com/binary-translation/arancini-exploration), [ElevatorII](https://arxiv.org/abs/2611.19577), [QEMU TCG](https://www.qemu.org/docs/master/devel/tcg.html), and [Remill](https://github.com/lifting-bits/remill). Cross-ISA translation itself is not novel. General OS/API compatibility, wider ISA support, accelerator placement and automatic hybrid fallback are research goals, not measured achievements.
-
-No credentials, private inputs or provider secrets belong in this repository.
+Chimera does not bundle proprietary OS images or promise licenses for third-party
+programs. Use trusted runtimes and applications obtained from legitimate
+sources, respect each component's licensing and preserve attribution. No
+credentials, private inputs, runtime caches or provider secrets belong in
+this repository.

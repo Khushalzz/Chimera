@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "chimera": {
+      "command": "/ABSOLUTE/PATH/TO/TRUSTED/PYTHON",
+      "args": [
+        "-B", "-m", "chimera", "mcp",
+        "--allow-root", "/ABSOLUTE/APPROVED/ARTIFACT/ROOT",
+        "--allow-executable", "/ABSOLUTE/APPROVED/ARTIFACT/ROOT/EXACT_EXECUTABLE"
+      ],
+      "env": {
+        "PYTHONPATH": "/ABSOLUTE/PATH/TO/CHIMERA/CHECKOUT"
+      }
+    }
+  }
+}

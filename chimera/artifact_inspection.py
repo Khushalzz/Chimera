@@ -180,6 +180,102 @@ def _elf(f, size: int, meta) -> dict:
     }
 
 
+def _bounded_pe_imports(path: Path, size: int) -> tuple[tuple[str, ...], dict]:
+    """Parse only normal and delay-import descriptors; no executable mapping."""
+    with path.open("rb") as f:
+        dos = _need(f, 0, 64, size)
+        peoff, = struct.unpack_from("<I", dos, 0x3c)
+        coff = _need(f, peoff, 24, size)
+        if coff[:4] != b"PE\0\0":
+            raise MetadataError("invalid PE signature")
+        sections, optlen = struct.unpack_from("<H", coff, 6)[0], struct.unpack_from("<H", coff, 20)[0]
+        if not 1 <= sections <= 96 or not 96 <= optlen <= 4096:
+            raise MetadataError("invalid PE section count or optional header")
+        opt = _need(f, peoff + 24, optlen, size)
+        magic, = struct.unpack_from("<H", opt)
+        if magic == 0x10b:
+            image_base, = struct.unpack_from("<I", opt, 28)
+            dirs_off, count_off = 96, 92
+        elif magic == 0x20b and optlen >= 112:
+            image_base, = struct.unpack_from("<Q", opt, 24)
+            dirs_off, count_off = 112, 108
+        else:
+            raise MetadataError("unsupported PE optional header")
+        count, = struct.unpack_from("<I", opt, count_off)
+        if count > (optlen - dirs_off) // 8:
+            raise MetadataError("PE data directory table outside optional header")
+        headers_size, = struct.unpack_from("<I", opt, 60)
+        if headers_size > size:
+            raise MetadataError("PE headers exceed file")
+        table_off = peoff + 24 + optlen
+        table = _need(f, table_off, sections * 40, size)
+        regions = []
+        for i in range(sections):
+            _, rva, raw_size, raw_off = struct.unpack_from("<IIII", table, i * 40 + 8)
+            if raw_size and (raw_off > size or raw_size > size - raw_off or rva + raw_size > 1 << 32):
+                raise MetadataError("PE section data outside file/RVA range")
+            if raw_size:
+                regions.append((rva, raw_off, raw_size))
+        if headers_size:
+            regions.append((0, 0, headers_size))
+
+        def locate(rva, n):
+            hits = [(off + rva - start, span - (rva - start)) for start, off, span in regions
+                    if start <= rva and rva - start < span and n <= span - (rva - start)]
+            if len(hits) != 1:
+                raise MetadataError("PE import RVA is not uniquely file-backed")
+            return hits[0]
+
+        def cstring(rva):
+            if not rva:
+                raise MetadataError("PE import descriptor has no DLL name")
+            off, span = locate(rva, 1)
+            raw = _need(f, off, min(span, 4097), size)
+            end = raw.find(b"\0")
+            if not 1 <= end <= 4096:
+                raise MetadataError("invalid PE DLL import name")
+            return raw[:end].decode("ascii", "backslashreplace").lower()
+
+        dependencies = []
+        stats = {}
+        for index, width, label in ((1, 20, "DIRECTORY_ENTRY_IMPORT"),
+                                    (13, 32, "DIRECTORY_ENTRY_DELAY_IMPORT")):
+            n = 0
+            if index < count:
+                rva, extent = struct.unpack_from("<II", opt, dirs_off + index * 8)
+                if bool(rva) != bool(extent):
+                    raise MetadataError("incomplete PE import directory")
+                if rva:
+                    if extent < width or extent > 16 * 1024 * 1024 or rva + extent > 1 << 32:
+                        raise MetadataError("invalid PE import directory size")
+                    terminated = False
+                    for i in range(min(extent // width, 4097)):
+                        off, _ = locate(rva + i * width, width)
+                        fields = struct.unpack("<" + "I" * (width // 4),
+                                               _need(f, off, width, size))
+                        if not any(fields):
+                            terminated = True
+                            break
+                        if i == 4096:
+                            raise MetadataError("too many PE import descriptors")
+                        if index == 1:
+                            name_rva = fields[3]
+                        else:
+                            attrs, name_rva = fields[:2]
+                            if attrs not in (0, 1):
+                                raise MetadataError("unsupported delayed import attributes")
+                            if attrs == 0:
+                                if name_rva < image_base:
+                                    raise MetadataError("invalid delayed import name VA")
+                                name_rva -= image_base
+                        dependencies.append(cstring(name_rva))
+                        n += 1
+                    if not terminated:
+                        raise MetadataError("PE import directory lacks null terminator")
+            stats[label] = n
+        return tuple(dict.fromkeys(dependencies)), stats
+
+
 def _pe(path: Path, size: int, meta) -> dict:
     target_os = None
     if meta.abi.startswith("Windows "):
@@ -196,7 +292,13 @@ def _pe(path: Path, size: int, meta) -> dict:
     try:
         import pefile
     except ImportError:
-        result["warnings"] = ("PE import scan unavailable: install optional requirements-inspect.txt (pefile)",)
+        try:
+            deps, counts = _bounded_pe_imports(path, size)
+            result.update(dependencies=deps, details={
+                "dependency_source": "bounded normal and delay-load PE import tables",
+                "descriptor_counts": counts})
+        except (OSError, ValueError, MetadataError, struct.error) as exc:
+            result["warnings"] = (f"bounded PE import scan incomplete: {exc}",)
         return result
     pe = None
     try:
