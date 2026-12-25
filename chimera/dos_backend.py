@@ -37,7 +37,7 @@ memsize=16
 [sdl]
 output=surface
 autolock=false
-waitonerror=true
+waitonerror=false
 
 [render]
 scaler=normal2x
@@ -175,8 +175,10 @@ def plan_dos(path, host, *, guest_args=()) -> dict:
             raise ValueError("missing runtime: install dosbox from your OS package manager "
                              "(Chimera never installs runtimes)")
         program = summary["program_name"]
-        # No -c command at all: positional <program> mounts its parent dir as C: and runs it.
-        command = [exe, "-noautoexec", "-exit", program]
+        # Official DOSBox usage: dosbox [name] [-exit] ... — positional <program> MUST
+        # come first; it mounts its parent dir as C: and runs it, and -exit closes
+        # DOSBox when that program ends. No -c guest-shell string is ever emitted.
+        command = [exe, program, "-exit", "-noautoexec"]
         report.update({
             "backend": "dosbox",
             "runtime": Path(exe).name,
@@ -230,7 +232,7 @@ def run_dos(plan, timeout, *, trust_input=False) -> int:
     with tempfile.TemporaryDirectory(prefix="chimera-dosbox-") as work:
         config = Path(work) / "dosbox.conf"
         config.write_text(config_text, encoding="utf-8")
-        argv = [command[0], "-conf", str(config), *command[1:]]
+        argv = [command[0], command[1], "-conf", str(config), *command[2:]]
         try:
             proc = subprocess.run(argv, env=env, stdin=subprocess.DEVNULL, shell=False,
                                   timeout=timeout, check=False)

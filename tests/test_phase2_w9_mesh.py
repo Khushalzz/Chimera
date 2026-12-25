@@ -233,7 +233,7 @@ class DosTests(unittest.TestCase):
     def test_com_plan_has_no_c_shell_string(self):
         p, plan = self._plan()
         self.assertTrue(plan["admitted"], plan["reason"])
-        self.assertEqual(plan["command"], ["/usr/bin/dosbox", "-noautoexec", "-exit", "HELLO.COM"])
+        self.assertEqual(plan["command"], ["/usr/bin/dosbox", "HELLO.COM", "-exit", "-noautoexec"])
         self.assertNotIn("-c", plan["command"])
         self.assertEqual(plan["child_env_overrides"]["SDL_VIDEODRIVER"], "dummy")
         self.assertEqual(plan["child_env_overrides"]["SDL_AUDIODRIVER"], "dummy")
@@ -286,8 +286,9 @@ class DosTests(unittest.TestCase):
             run.return_value = subprocess.CompletedProcess([], 0)
             self.assertEqual(dos_backend.run_dos(plan, 10, trust_input=True), 0)
             argv = run.call_args.args[0]
-            self.assertEqual(argv[1], "-conf")
-            config_path = Path(argv[2])
+            self.assertEqual(argv[1], "HELLO.COM")
+            self.assertEqual(argv[2], "-conf")
+            config_path = Path(argv[3])
             self.assertFalse(config_path.exists())  # cleaned up with TemporaryDirectory
             self.assertEqual(run.call_count, 1)
         with mock.patch.object(dos_backend.subprocess, "run",

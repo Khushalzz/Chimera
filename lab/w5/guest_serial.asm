@@ -12,6 +12,8 @@ ORG 0x0000
 
 start:
     cld
+    mov ax, cs
+    mov ds, ax          ; QEMU -kernel loads at CS=0x1000, DS=0
     mov si, msg
     mov dx, 0x03f8
     mov cx, msg_len

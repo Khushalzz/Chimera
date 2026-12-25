@@ -18,6 +18,8 @@ EXPECTED_EXIT_STATUS = 1  # isa-debug-exit value 0 -> QEMU exit code (0 << 1) | 
 def build_flat_binary() -> bytes:
     msg = MARKER
     # FC            cld
+    # 8C C8         mov ax, cs
+    # 8E D8         mov ds, ax   (QEMU -kernel loads at CS=0x1000, DS=0; DS must equal CS)
     # BE <u16>      mov si, msg_offset
     # BA F8 03      mov dx, 0x03f8 (COM1)
     # B9 <u16>      mov cx, msg_len
@@ -30,7 +32,7 @@ def build_flat_binary() -> bytes:
     # F4            hlt
     # EB FD         jmp -3 (back to hlt)
     code = bytearray([
-        0xFC,
+        0xFC, 0x8C, 0xC8, 0x8E, 0xD8,
         0xBE, 0x00, 0x00,  # patched with msg offset
         0xBA, 0xF8, 0x03,
         0xB9, 0x00, 0x00,  # patched with msg length
@@ -39,9 +41,9 @@ def build_flat_binary() -> bytes:
         0xB0, 0x00, 0xEE,
         0xF4, 0xEB, 0xFD,
     ])
-    assert len(code) == 23
-    code[2:4] = len(code).to_bytes(2, "little")
-    code[8:10] = len(msg).to_bytes(2, "little")
+    assert len(code) == 27
+    code[6:8] = len(code).to_bytes(2, "little")
+    code[12:14] = len(msg).to_bytes(2, "little")
     return bytes(code) + msg
 
 
