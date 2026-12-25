@@ -1,6 +1,6 @@
 """Owned unit regressions; never register or mount a real kernel rule."""
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import platform
 import tempfile
 import types
@@ -48,12 +48,17 @@ class BinfmtTests(unittest.TestCase):
                 b.change_rules(opts,(),b"")
 
     def test_pinned_wrapper(self):
-        a=b.render_wrapper("/opt/chimera","/usr/bin/python3","/etc/chimera/binfmt-policy.json")
-        self.assertEqual(a,b.render_wrapper("/opt/chimera","/usr/bin/python3","/etc/chimera/binfmt-policy.json"))
-        self.assertTrue(a.startswith(b"#!/usr/bin/python3 -I\n"))
-        self.assertIn(b"sys.argv[1:]",a)
-        self.assertNotIn(b"--trust-input",a)
-        with self.assertRaises(ValueError):b.render_wrapper("relative","/usr/bin/python3","/etc/chimera/policy.json")
+        # Wrapper shebang/sys.path paths are always Linux paths. On Windows,
+        # pathlib.Path is WindowsPath where '/opt/chimera' has no drive and is
+        # not absolute; evaluate POSIX path semantics explicitly on all hosts.
+        with patch.object(b,"Path",PurePosixPath):
+            a=b.render_wrapper("/opt/chimera","/usr/bin/python3","/etc/chimera/binfmt-policy.json")
+            self.assertEqual(a,b.render_wrapper("/opt/chimera","/usr/bin/python3","/etc/chimera/binfmt-policy.json"))
+            self.assertTrue(a.startswith(b"#!/usr/bin/python3 -I\n"))
+            self.assertIn(b"sys.argv[1:]",a)
+            self.assertNotIn(b"--trust-input",a)
+            with self.assertRaises(ValueError):b.render_wrapper("relative","/usr/bin/python3","/etc/chimera/policy.json")
+            with self.assertRaises(ValueError):b.render_wrapper("../opt","/usr/bin/python3","/etc/chimera/policy.json")
 
     @unittest.skipUnless(platform.system()=="Linux","POSIX ownership check")
     def test_untrusted_tmp_target_refused(self):

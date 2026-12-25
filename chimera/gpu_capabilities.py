@@ -14,6 +14,7 @@ from pathlib import Path
 import platform
 import re
 import stat
+import struct
 import subprocess
 from typing import Mapping
 
@@ -253,7 +254,97 @@ def discover_icds(system: str, env: Mapping[str, str], library_dirs: list[Path],
     return rows
 
 
-def _bridge_rows(system: str, library_dirs: list[Path], roots: Mapping[str, tuple[Path, ...]]) -> list[dict]:
+def _pe_file_info(path: Path) -> dict:
+    """Bounded PE machine/magic/DLL read for candidate bridge DLLs (never loaded)."""
+    row = {"path": str(path), "arch": "unknown", "pe_type": None, "is_dll": None}
+    try:
+        with path.open("rb") as f:
+            head = f.read(64)
+            if len(head) != 64 or head[:2] != b"MZ":
+                return row
+            off = struct.unpack_from("<I", head, 0x3C)[0]
+            if not 64 <= off <= 16 * 1024 * 1024:
+                return row
+            f.seek(off)
+            hdr = f.read(26)
+        if len(hdr) != 26 or hdr[:4] != b"PE\0\0":
+            return row
+        machine, = struct.unpack_from("<H", hdr, 4)
+        characteristics, magic = struct.unpack_from("<HH", hdr, 22)
+        arch = {0x8664: "x86_64", 0x14C: "x86", 0xAA64: "aarch64", 0xA641: "arm64ec", 0xA64E: "arm64x"}.get(machine, "other")
+        row.update(arch=arch, pe_type="PE32+" if magic == 0x20B else "PE32" if magic == 0x10B else "other",
+                   is_dll=bool(characteristics & 0x2000), machine=f"0x{machine:x}")
+    except OSError:
+        pass
+    return row
+
+
+def _default_bridge_roots(system: str, env: Mapping[str, str] | None = None) -> dict[str, tuple[Path, ...]]:
+    """Sensible local candidate roots for bridge discovery (filenames only).
+
+    Never marks provenance verified; UNC/network paths are excluded by _local_absolute.
+    """
+    env = os.environ if env is None else env
+    home = Path(env.get("HOME") or str(Path.home()))
+    managed = home / ".chimera" / "runtimes"
+    out: dict[str, list[Path]] = {name: [] for name in BRIDGES}
+
+    def add(name: str, candidate):
+        p = Path(candidate)
+        if _local_absolute(p) and p not in out[name] and len(out[name]) < 64:
+            out[name].append(p)
+
+    # User-configured bridges.json: {"dxvk": ["/path"], "vkd3d-proton": [...], ...}
+    bridges_cfg = managed / "bridges.json"
+    try:
+        if bridges_cfg.is_file() and not bridges_cfg.is_symlink() and bridges_cfg.stat().st_size <= 65536:
+            obj = json.loads(bridges_cfg.read_text(encoding="utf-8"))
+            if isinstance(obj, dict):
+                for name in BRIDGES:
+                    entries = obj.get(name)
+                    if isinstance(entries, list):
+                        for item in entries[:64]:
+                            if isinstance(item, str) and item:
+                                add(name, item)
+    except (OSError, ValueError, UnicodeError):
+        pass
+
+    for env_key, name in (("CHIMERA_DXVK_PATH", "dxvk"), ("CHIMERA_VKD3D_PATH", "vkd3d-proton"),
+                          ("CHIMERA_ZINK_PATH", "zink"), ("CHIMERA_ANGLE_PATH", "angle")):
+        if env.get(env_key):
+            add(name, env[env_key])
+
+    # Managed runtime bundles (e.g. extracted DXVK alongside the pinned archive).
+    add("dxvk", managed / "wine-dxvk-9.0-2.6.2" / "dxvk")
+    add("dxvk", managed / "wine-dxvk-9.0-2.6.2")
+    add("dxvk", managed / "bridges" / "dxvk")
+    add("vkd3d-proton", managed / "bridges" / "vkd3d-proton")
+    add("vkd3d-proton", Path("/usr/share/vkd3d-proton"))
+    add("vkd3d-proton", Path("/usr/local/share/vkd3d-proton"))
+
+    # Bounded Steam/Proton common libraries layout discovery.
+    steam_roots = ([Path(env["STEAM_COMPAT_CLIENT_INSTALL_PATH"]) / "steamapps" / "common"]
+                   if env.get("STEAM_COMPAT_CLIENT_INSTALL_PATH") else [])
+    steam_roots += [home / ".steam/steam/steamapps/common", home / ".local/share/Steam/steamapps/common"]
+    for common in steam_roots:
+        if not _local_absolute(common) or not common.is_dir():
+            continue
+        try:
+            proton_dirs = sorted(p for p in common.iterdir()
+                                 if p.is_dir() and p.name.lower().startswith("proton"))[:16]
+        except OSError:
+            continue
+        for pd in proton_dirs:
+            wine_lib = pd / "files" / "lib" / "wine"
+            add("dxvk", wine_lib)
+            add("vkd3d-proton", wine_lib)
+    if system == "Windows":
+        prog = env.get("ProgramFiles", "C:/Program Files")
+        add("angle", Path(prog) / "ANGLE")
+    return {name: tuple(paths) for name, paths in out.items()}
+
+
+def _bridge_rows(system: str, library_dirs: list[Path], roots: Mapping[str, tuple[Path, ...]] | None) -> list[dict]:
     """Exact artifact groups; generic system D3D/EGL DLLs do not prove a bridge."""
     signatures = {
         "dxvk": (("dxgi.dll", "d3d11.dll"), ("libdxvk_dxgi.so", "libdxvk_d3d11.so")),
@@ -261,24 +352,43 @@ def _bridge_rows(system: str, library_dirs: list[Path], roots: Mapping[str, tupl
         "zink": (("zink_dri.so",),),
         "angle": (("libEGL.dll", "libGLESv2.dll"), ("libEGL.so", "libGLESv2.so")),
     }
+    explicit = roots or {}
+    defaults = _default_bridge_roots(system)
     out = []
     for name in BRIDGES:
-        dirs = [Path(p) for p in roots.get(name, ())]
+        dirs: list[Path] = []
+        for p in [Path(p) for p in explicit.get(name, ())] + list(defaults.get(name, ())):
+            if p not in dirs:
+                dirs.append(p)
         if name == "zink" and system == "Linux":
             dirs.extend(d / "dri" for d in library_dirs)
-        groups = []
+        groups = set()
+        searched = 0
         for root in dirs[:MAX_MANIFESTS]:
             # Only inspect explicitly named roots and documented layout levels.
             for folder in (root, root / "x64", root / "x32", root / "bin", root / "lib",
                            root / "x86_64-windows", root / "i386-windows"):
+                searched += 1
                 for files in signatures[name]:
                     if all(_file(folder / f) for f in files):
-                        groups.append([str(folder / f) for f in files])
-        out.append({"bridge": name, "status": "candidate_artifacts" if groups else "not_discovered",
-                    "artifact_groups": sorted(groups), "provenance_verified": False,
+                        groups.add(tuple(str(folder / f) for f in files))
+        group_lists = sorted(groups)
+        details = []
+        for group in group_lists[:64]:
+            entries = []
+            for item in group:
+                info = _pe_file_info(Path(item)) if item.lower().endswith(".dll") else {
+                    "path": item, "arch": "elf-or-other", "pe_type": None, "is_dll": None}
+                entries.append(info)
+            details.append(entries)
+        searched_roots = sorted({str(p) for p in dirs[:MAX_MANIFESTS]})[:128]
+        out.append({"bridge": name, "status": "candidate_artifacts" if group_lists else "not_discovered",
+                    "artifact_groups": group_lists, "artifact_details": details,
+                    "searched_roots": searched_roots,
+                    "provenance_verified": False,
                     "runtime_verified": False,
-                    "reason": "Matching filenames only; version, architecture, implementation identity and compatibility unverified"
-                    if groups else "No matching artifacts in searched locations; not proof of absence"})
+                    "reason": "Matching filenames only (arch field is header metadata, not compatibility); version, provenance and runtime use unverified"
+                    if group_lists else "No matching artifacts in searched locations; not proof of absence"})
     return out
 
 
@@ -441,7 +551,7 @@ def preflight(*, probe=False, allow_lavapipe=False, icd_dirs=(), bridge_roots=No
     return {"schema": 1, "host_os": system, "host_arch": arch,
             "executes_guest": False, "modifies_system": False,
             "vulkan_icds": icds, "vulkan_probe": observed,
-            "bridges": _bridge_rows(system, dirs, bridge_roots or {}),
+            "bridges": _bridge_rows(system, dirs, bridge_roots),
             "preflight": choose_preflight(icds, observed, allow_lavapipe=allow_lavapipe),
             "scope": "Discovery and optional system device enumeration only; no API translation, GPU execution or compatibility guarantee"}
 
