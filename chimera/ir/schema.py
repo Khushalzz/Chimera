@@ -131,6 +131,16 @@ class VXor:
     lhs:VValue
     rhs:VValue
 @dataclass(frozen=True,slots=True)
+class VAnd:
+    out:VValue
+    lhs:VValue
+    rhs:VValue
+@dataclass(frozen=True,slots=True)
+class VOr:
+    out:VValue
+    lhs:VValue
+    rhs:VValue
+@dataclass(frozen=True,slots=True)
 class VUnpackLo8:
     out:VValue
     lhs:VValue
@@ -155,8 +165,8 @@ class VStore:
     addr:Atom
     src:VValue
     alignment:Literal[1,16]=1
-VECTOR_EFFECTS=(VReadReg,VWriteReg,VConst,VMovD,VXor,VUnpackLo8,VShuffleLo16,VShuffle32,VLoad,VStore)
-VectorEffect=VReadReg|VWriteReg|VConst|VMovD|VXor|VUnpackLo8|VShuffleLo16|VShuffle32|VLoad|VStore
+VECTOR_EFFECTS=(VReadReg,VWriteReg,VConst,VMovD,VXor,VAnd,VOr,VUnpackLo8,VShuffleLo16,VShuffle32,VLoad,VStore)
+VectorEffect=VReadReg|VWriteReg|VConst|VMovD|VXor|VAnd|VOr|VUnpackLo8|VShuffleLo16|VShuffle32|VLoad|VStore
 Effect=ReadReg|WriteReg|ReadFlag|WriteFlag|Alu|Cast|BoolNot|Select|Load|FSLoad|CheckTarget|Store|Push64|Pop64|VectorEffect
 @dataclass(frozen=True,slots=True)
 class Goto:
@@ -351,7 +361,7 @@ def validate(p:Program)->None:
             elif type(op) is VConst:
                 need(type(op.data) is bytes and len(op.data)==16,'v128 constant requires exactly 16 bytes');vdefine(op.out)
             elif type(op) is VMovD:atom(op.src,32);vdefine(op.out)
-            elif type(op) in (VUnpackLo8,VXor):vatom(op.lhs);vatom(op.rhs);vdefine(op.out)
+            elif type(op) in (VUnpackLo8,VXor,VAnd,VOr):vatom(op.lhs);vatom(op.rhs);vdefine(op.out)
             elif type(op) in (VShuffleLo16,VShuffle32):
                 vatom(op.src);need(uint(op.imm8,8),'vector shuffle requires literal imm8');vdefine(op.out)
             elif type(op) is VLoad:atom(op.addr,64);valign(op.alignment);vdefine(op.out)
