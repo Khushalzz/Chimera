@@ -159,7 +159,15 @@ def _rootfs(path, src):
         s = p.lstat()
         if not (stat.S_ISDIR(s.st_mode) or stat.S_ISREG(s.st_mode)):
             raise ValueError("rootfs contains symlink, device, socket or FIFO")
-        if s.st_uid != owner or s.st_dev != root_dev or s.st_mode & (stat.S_ISUID | stat.S_ISGID | stat.S_IWGRP | stat.S_IWOTH):
+        # Overlayfs can report a distinct upperdir st_dev for regular files while
+        # /proc/self/mountinfo above already rejects any nested mount or bind mount.
+        bad_dev = stat.S_ISDIR(s.st_mode) and s.st_dev != root_dev
+        bad_mode = bool(s.st_mode & (stat.S_ISUID | stat.S_IWOTH)) or (
+            stat.S_ISREG(s.st_mode) and bool(s.st_mode & stat.S_ISGID)
+        ) or (
+            bool(s.st_mode & stat.S_IWGRP) and s.st_gid != os.getegid()
+        )
+        if s.st_uid != owner or bad_dev or bad_mode:
             raise ValueError("rootfs must be user-owned, one filesystem, no set-ID/group/world-writable entries")
         if stat.S_ISDIR(s.st_mode):
             with os.scandir(p) as entries:

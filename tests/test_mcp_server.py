@@ -192,5 +192,69 @@ class McpServerTests(unittest.TestCase):
             proc.wait(timeout=10)
 
 
+    def test_bwrap_sandbox_blocks_home_and_scrubs_env(self):
+        from chimera.sandbox import bwrap_available, sanitized_env
+        if not bwrap_available():
+            self.skipTest("bwrap not installed")
+        cat = str(Path(shutil.which("cat") or "/bin/cat").resolve())
+        secret_file = Path.home() / ".chimera_sandbox_audit_secret"
+        secret_file.write_text("TOP_SECRET_HOME_TOKEN", encoding="utf-8")
+        try:
+            proc = _start_mcp("--allow-root", str(Path(cat).parent), "--allow-executable", cat)
+            try:
+                _init(proc)
+                res = _rpc(proc, {
+                    "jsonrpc": "2.0", "id": 13, "method": "tools/call",
+                    "params": {
+                        "name": "run",
+                        "arguments": {
+                            "path": cat,
+                            "args": [str(secret_file)],
+                            "execute": True,
+                            "trust_input": True,
+                        },
+                    },
+                })["result"]
+                sc = res["structuredContent"]
+                self.assertEqual(sc["sandbox"], "bwrap")
+                self.assertTrue(res["isError"])
+                self.assertNotEqual(sc["exit_status"], 0)
+                self.assertNotIn("TOP_SECRET_HOME_TOKEN", sc["stdout"])
+            finally:
+                if proc.stdin:
+                    proc.stdin.close()
+                proc.wait(timeout=5)
+        finally:
+            secret_file.unlink(missing_ok=True)
+
+        # Verify sensitive env vars are stripped by default
+        dirty = {
+            "HOME": "/home/victim",
+            "WSL_INTEROP": "/run/WSL/1_interop",
+            "WSLENV": "PATH/l",
+            "DISPLAY": ":0",
+            "WAYLAND_DISPLAY": "wayland-0",
+            "XDG_RUNTIME_DIR": "/run/user/1000",
+            "APPDATA": "C:\\Users\\victim\\AppData",
+            "LOCALAPPDATA": "C:\\Users\\victim\\AppData\\Local",
+            "OPENAI_API_KEY": "sk-secret",
+            "PATH": "/usr/bin:/bin",
+        }
+        old = {k: os.environ.get(k) for k in dirty}
+        os.environ.update(dirty)
+        try:
+            clean = sanitized_env()
+            for blocked in ("HOME", "WSL_INTEROP", "WSLENV", "DISPLAY", "WAYLAND_DISPLAY",
+                            "XDG_RUNTIME_DIR", "APPDATA", "LOCALAPPDATA", "OPENAI_API_KEY"):
+                self.assertNotIn(blocked, clean)
+            self.assertEqual(clean.get("PATH"), "/usr/bin:/bin")
+        finally:
+            for k, v in old.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+
+
 if __name__ == "__main__":
     unittest.main()

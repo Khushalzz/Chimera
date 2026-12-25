@@ -245,17 +245,27 @@ def make_plan(
     return report
 
 
-def _child_status(cmd: list[str], timeout: float, *, qemu=False, gpu=False, child_env_overrides=None) -> int:
-    env = os.environ.copy()
-    if qemu:
-        env = {k: v for k, v in env.items() if not k.startswith('QEMU_')}
-    if gpu:
-        # Match system-driver enumeration. Only this child's environment changes.
-        env = {k: v for k, v in env.items() if not k.startswith(('VK_', 'LD_PRELOAD', 'LD_LIBRARY_PATH', 'LD_AUDIT'))}
-        env['VK_LOADER_LAYERS_DISABLE'] = '~implicit~'
-        env.update(child_env_overrides or {})
+def _child_status(
+    cmd: list[str],
+    timeout: float,
+    *,
+    qemu=False,
+    gpu=False,
+    child_env_overrides=None,
+    sandbox: str = 'none',
+    target_path: Path | None = None,
+    sysroot: Path | None = None,
+    allow_wsl: bool = False,
+) -> int:
+    from .sandbox import sanitized_env, wrap_bwrap
+    env = sanitized_env(qemu=qemu, gpu=gpu, child_env_overrides=child_env_overrides, allow_wsl=allow_wsl)
+    run_cmd = cmd
+    if sandbox == 'bwrap':
+        run_cmd = wrap_bwrap(cmd, target_path=target_path, sysroot=sysroot)
+    elif sandbox != 'none':
+        raise ValueError(f'unsupported sandbox mode: {sandbox}')
     try:
-        result = subprocess.run(cmd, check=False, timeout=timeout, env=env)
+        result = subprocess.run(run_cmd, check=False, timeout=timeout, env=env)
     except subprocess.TimeoutExpired:
         print('chimera: selected process timed out; no retry or fallback', file=sys.stderr)
         return 124
@@ -276,6 +286,7 @@ def execute(
     allow_vector=False,
     allow_linux_runtime=False,
     fresh_prefix=False,
+    sandbox: str = 'none',
 ) -> int:
     if not trust_input:
         raise ValueError('run requires --trust-input; execution is not sandboxed')
@@ -315,7 +326,7 @@ def execute(
             else:
                 translate(Path(plan['input']), binary, plan['target'], allow_vector=allow_vector, allow_linux_runtime=allow_linux_runtime)
             return _child_status([str(binary)], timeout)
-    return _child_status(plan['command'], timeout, qemu=(backend == 'qemu'))
+    return _child_status(plan['command'], timeout, qemu=(backend == 'qemu'), sandbox=sandbox, target_path=Path(plan['input']), sysroot=Path(plan['sysroot']) if plan.get('sysroot') else None)
 
 
 def main(argv=None) -> int:
@@ -341,6 +352,8 @@ def main(argv=None) -> int:
             p.add_argument('--trust-input', action='store_true', help='I trust this program and dependencies; not sandboxed')
             p.add_argument('--timeout', type=float, default=None)
             p.add_argument('--fresh-prefix', action='store_true', help='Use disposable owner-private Wine prefix')
+            p.add_argument('--sandbox', choices=('none', 'bwrap'), default='none', help='Linux Bubblewrap sandbox mode')
+            p.add_argument('--unsandboxed', action='store_true', help='Explicitly disable sandboxing')
     args = parser.parse_args(argv)
     if args.backend is None:
         from .metadata import classify_binary
@@ -365,7 +378,7 @@ def main(argv=None) -> int:
             args.input, args.backend, trust_input=args.trust_input, sysroot=args.sysroot,
             guest_args=guest_args, timeout=args.timeout, guest_entry=args.guest_entry,
             stdin=stdin, shared_engine=args.shared_engine, allow_vector=args.allow_vector,
-            allow_linux_runtime=args.allow_linux_runtime, fresh_prefix=args.fresh_prefix,
+            allow_linux_runtime=args.linux_runtime, fresh_prefix=args.fresh_prefix,
         )
     except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as exc:
         print(f'chimera: {exc}', file=sys.stderr)

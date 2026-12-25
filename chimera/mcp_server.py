@@ -193,13 +193,10 @@ def strings(value, maxitems=64):
 
 
 def child_environment():
-    # Do not forward agent credentials, PYTHONPATH, LD_PRELOAD, or transport vars.
-    names = {
-        "PATH", "HOME", "USERPROFILE", "SystemRoot", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "TMPDIR",
-        "LANG", "LANGUAGE", "USER", "LOGNAME", "USERNAME", "PATHEXT", "COMSPEC", "DISPLAY", "WAYLAND_DISPLAY",
-        "XDG_RUNTIME_DIR", "WSL_DISTRO_NAME", "WSL_INTEROP", "WSLENV", "APPDATA", "LOCALAPPDATA", "PROGRAMDATA",
-    }
-    return {k: v for k, v in os.environ.items() if k in names or k.startswith("LC_")}
+    # Strict allowlist: never forward HOME, WSL_INTEROP, WSLENV, DISPLAY, WAYLAND_DISPLAY,
+    # XDG_RUNTIME_DIR, APPDATA, LOCALAPPDATA, PYTHONPATH, LD_PRELOAD, or agent secrets.
+    from .sandbox import sanitized_env
+    return sanitized_env()
 
 
 def capture(module, argv, *, timeout, cwd):
@@ -286,12 +283,13 @@ def capture(module, argv, *, timeout, cwd):
 
 
 class LocalTools:
-    def __init__(self, roots, executables, allow_setup, workdir):
+    def __init__(self, roots, executables, allow_setup, workdir, *, unsandboxed=False):
         self.roots = tuple(local_path(r, directory=True) for r in roots)
         if any(r == r.parent for r in self.roots):
             raise ValueError("filesystem root is not an approval scope")
         self.approved = {}
         self.allow_setup = allow_setup
+        self.unsandboxed = unsandboxed
         self.workdir = str(local_path(workdir, directory=True)) if workdir is not None else str(PACKAGE_ROOT)
         forbidden = {
             "sh", "bash", "dash", "zsh", "fish", "ksh", "cmd", "powershell", "pwsh",
@@ -337,7 +335,13 @@ class LocalTools:
                     raise ValueError("actual run requires unchanged launch-time --allow-executable")
                 if hasattr(os, "geteuid") and os.geteuid() == 0:
                     raise ValueError("root MCP execution refused")
+                from .sandbox import bwrap_available
+                use_bwrap = (not self.unsandboxed) and bool(bwrap_available())
                 cmd += ["--trust-input", "--timeout", str(timeout)]
+                if use_bwrap:
+                    cmd += ["--sandbox", "bwrap"]
+            else:
+                use_bwrap = False
             cmd += ["--", *guest]
             out = capture("chimera", cmd, timeout=(timeout + 15 if execute else 30), cwd=self.workdir)
             if not execute:
@@ -346,6 +350,7 @@ class LocalTools:
                 "mode": "run",
                 "target": str(p),
                 "run_requested": True,
+                "sandbox": "bwrap" if use_bwrap else "none",
                 "evidence": "observed local CLI result",
                 **out,
             }, bool(out["exit_status"] != 0 or not out["complete_capture"])
@@ -549,9 +554,10 @@ def main(argv=None):
     )
     p.add_argument("--allow-setup", action="store_true", help="permit explicitly authorized offline user-local setup")
     p.add_argument("--workdir", help="fixed local working directory for trusted CLI children")
+    p.add_argument("--unsandboxed", action="store_true", help="explicitly disable default Linux bwrap sandboxing")
     o = p.parse_args(argv)
     try:
-        return serve(LocalTools(o.allow_root, o.allow_executable, o.allow_setup, o.workdir))
+        return serve(LocalTools(o.allow_root, o.allow_executable, o.allow_setup, o.workdir, unsandboxed=o.unsandboxed))
     except (OSError, ValueError, RuntimeError, TypeError) as exc:
         print(f"chimera MCP: {exc}", file=sys.stderr)
         return 1

@@ -240,6 +240,10 @@ def main(argv):
         parser.add_argument("--fresh-prefix", action="store_true", help="Use a disposable owner-private Wine prefix")
         parser.add_argument("--allow-install", action="store_true",
                             help="Authorize fresh local Android app data; no global install")
+        parser.add_argument("--sandbox", choices=("none", "bwrap"), default="none",
+                            help="Run Linux guest inside Bubblewrap (--unshare-all --clearenv)")
+        parser.add_argument("--unsandboxed", action="store_true",
+                            help="Explicitly disable sandboxing")
     opt = parser.parse_args(argv[1:])
     try:
         if argv[0] == "run" and not opt.trust_input:
@@ -275,9 +279,13 @@ def main(argv):
         if plan.cpu:
             from .accelerated import run_accelerated
             return run_accelerated(plan.cpu, opt.timeout)
+        sandbox = "none" if opt.unsandboxed else opt.sandbox
         return _child_status(list(plan.command), opt.timeout, qemu=plan.backend in ("qemu", "wsl2+qemu"),
                              gpu=bool(plan.gpu and not plan.gpu.get("diagnostic_only")),
-                             child_env_overrides=plan.gpu["preflight"]["child_env_overrides"] if plan.gpu else None)
+                             child_env_overrides=plan.gpu["preflight"]["child_env_overrides"] if plan.gpu else None,
+                             sandbox=sandbox, target_path=Path(plan.target.path),
+                             sysroot=Path(plan.sysroot) if plan.sysroot else None,
+                             allow_wsl=plan.backend in ("wsl2", "wsl2+qemu"))
     except (OSError, ValueError, RuntimeError) as exc:
         print(f"chimera: {exc}", file=sys.stderr)
         return 1
