@@ -1433,6 +1433,8 @@ def _avf_routes() -> list[dict]:
         limitations=[
             "Apple's EULA permits at most two macOS virtual machines on Apple hardware for development "
             "and testing; Chimera never bypasses licensing or activation.",
+            "Requires an explicitly provisioned helper binary whose SHA-256 must match "
+            "CHIMERA_AVF_HELPER_SHA256; Chimera never compiles, downloads or signs it.",
             "Requires a macOS disk image the operator already owns; Chimera never bundles one.",
             "Never executed in this branch: no live-execution evidence exists.",
         ],

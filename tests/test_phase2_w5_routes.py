@@ -48,9 +48,15 @@ class RouteDescriptorTests(unittest.TestCase):
             self.assertEqual(descriptor["host_os"], "*")
 
     def test_kvm_vm_routes_exist_for_both_linux_isas(self):
-        ids = {d["route_id"] for d in self.routes if d["backend"] == "kvm-vm"}
+        ids = {d["route_id"] for d in self.routes
+               if d["backend"] == "kvm-vm" and d["base_status"] != "Unsupported"}
         self.assertEqual(ids, {"linux-x86_64-to-linux-x86_64-kvm-vm",
                                "linux-aarch64-to-linux-aarch64-kvm-vm"})
+        # The Windows/Darwin kvm-vm combinations must still be emitted as explicit Unsupported rows.
+        unsupported = {d["route_id"] for d in self.routes
+                       if d["backend"] == "kvm-vm" and d["base_status"] == "Unsupported"}
+        self.assertEqual(unsupported, {"windows-x86_64-to-linux-x86_64-kvm-vm",
+                                       "darwin-aarch64-to-linux-aarch64-kvm-vm"})
 
     def test_microvm_routes_are_aggregated_from_microvm_backend(self):
         micro = [d for d in self.routes if d["backend"] in ("muvm", "libkrun")]
