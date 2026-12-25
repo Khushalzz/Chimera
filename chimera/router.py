@@ -15,6 +15,32 @@ from .runner import _child_status, elf_metadata, make_plan
 from .rootfs_discovery import discover_sysroot
 
 
+def _wasm_or_dos_kind(path: Path) -> str | None:
+    """Bound WASM/DOS early routing; real Windows PEs stay on the PE/Wine route."""
+    try:
+        if not path.is_file():
+            return None
+        suffix = path.suffix.lower()
+        if suffix == ".wasm":
+            return "wasm"
+        if suffix == ".com":
+            return "dos"
+        with path.open("rb") as handle:
+            head = handle.read(0x40)
+        if head.startswith(b"\x00asm"):
+            return "wasm"
+        if head.startswith(b"MZ"):
+            from .dos_backend import inspect_dos
+            try:
+                inspect_dos(path)
+                return "dos"
+            except ValueError:
+                return None  # Windows PE: keep the normal PE/Wine path
+    except (OSError, ValueError):
+        return None
+    return None
+
+
 def _is_ios_target(path: Path) -> bool:
     """Bound the iOS adapter to .ipa files and genuine iOS .app bundles."""
     text = str(path).lower()
@@ -104,6 +130,19 @@ def route(target: TargetSpec, host: HostSpec, *, guest_args=(), sysroot=None,
 
     if target.format == "ELF":
         if target.target_os not in (None, "linux"):
+            if target.target_os in ("freebsd", "openbsd", "netbsd", "dragonfly", "illumos", "solaris"):
+                from .os_mesh import plan_os_route
+                try:
+                    oplan = plan_os_route(src, host, guest_args=guest_args)
+                except (OSError, ValueError) as exc:
+                    oplan = {"admitted": False, "reason": str(exc)}
+                if oplan.get("admitted"):
+                    return replace(choose(oplan.get("backend") or "qemu-system",
+                                          oplan["command"], oplan["reason"]),
+                                   platform_adapter=oplan)
+                return replace(reject(oplan.get("backend") or target.target_os,
+                                      oplan.get("reason") or "no expanded-OS route admitted",
+                                      "unverified"), platform_adapter=oplan)
             return reject("linux", f"ELF OS hint is {target.target_os}")
         if target.kind not in ("executable", "shared object or PIE"):
             return reject("linux", f"cannot run {target.kind}")
@@ -328,6 +367,49 @@ def main(argv):
             if opt.timeout is None:
                 opt.timeout = 60
             return run_ios(ios_plan, opt.timeout, trust_input=opt.trust_input)
+        wasm_or_dos = _wasm_or_dos_kind(opt.input) if argv[0] in ("explain", "run") else None
+        if wasm_or_dos == "wasm":
+            from .wasm_backend import plan_wasm, run_wasm
+            from .inspector import TargetSpec
+            wasm_host = probe_host()
+            wasm_plan = plan_wasm(opt.input, wasm_host, guest_args=args)
+            wasm_target = TargetSpec(
+                format="WASM", architectures=("wasm32",), abi="WASI preview1",
+                kind="executable", bits=32, endian="little", target_os="wasi",
+                path=str(opt.input))
+            plan_obj = ExecutionPlan(
+                wasm_target, wasm_host,
+                wasm_plan.get("backend") if wasm_plan.get("admitted") else None,
+                tuple(wasm_plan["command"]) if wasm_plan.get("command") else None,
+                wasm_plan.get("reason") or "", (), platform_adapter=wasm_plan)
+            if argv[0] == "explain":
+                print(json.dumps(plan_obj.to_dict(), indent=2))
+                return 0 if plan_obj.backend else 1
+            if not plan_obj.command:
+                raise ValueError(plan_obj.reason)
+            return run_wasm(wasm_plan, getattr(opt, "timeout", None) or 30,
+                            trust_input=opt.trust_input)
+        if wasm_or_dos == "dos":
+            from .dos_backend import plan_dos, run_dos
+            from .inspector import TargetSpec
+            dos_host = probe_host()
+            dos_plan = plan_dos(opt.input, dos_host, guest_args=args)
+            dos_target = TargetSpec(
+                format="COM", architectures=("x86",), abi="DOS",
+                kind="executable", bits=16, endian="little", target_os="dos",
+                path=str(opt.input))
+            plan_obj = ExecutionPlan(
+                dos_target, dos_host,
+                dos_plan.get("backend") if dos_plan.get("admitted") else None,
+                tuple(dos_plan["command"]) if dos_plan.get("command") else None,
+                dos_plan.get("reason") or "", (), platform_adapter=dos_plan)
+            if argv[0] == "explain":
+                print(json.dumps(plan_obj.to_dict(), indent=2))
+                return 0 if plan_obj.backend else 1
+            if not plan_obj.command:
+                raise ValueError(plan_obj.reason)
+            return run_dos(dos_plan, getattr(opt, "timeout", None) or 30,
+                           trust_input=opt.trust_input)
         if argv[0] in ("explain", "run") and Path(opt.input).is_dir() and str(opt.input).lower().endswith(".app"):
             from .apple_runtimes import plan_macos_path, run_macos_plan
             from .inspector import TargetSpec
@@ -390,6 +472,12 @@ def main(argv):
             if plan.backend in ("darling", "mac-native", "rosetta-macos", "macos-lima", "macos-orbstack"):
                 from .apple_runtimes import run_macos_plan
                 return run_macos_plan(adapter, opt.timeout, trust_input=opt.trust_input)
+            if plan.backend in ("wasmtime", "wasmer"):
+                from .wasm_backend import run_wasm
+                return run_wasm(adapter, opt.timeout, trust_input=opt.trust_input)
+            if plan.backend == "dosbox":
+                from .dos_backend import run_dos
+                return run_dos(adapter, opt.timeout, trust_input=opt.trust_input)
             if plan.backend in ("qemu-system", "kvm-vm", "hyperv", "apple-avf", "muvm", "libkrun"):
                 from .system_vm import dispatch_system_vm
                 return dispatch_system_vm(adapter, opt.timeout, trust_input=opt.trust_input)

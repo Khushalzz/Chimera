@@ -38,6 +38,9 @@ PROVIDERS = (
     "chimera.system_vm",
     "chimera.accelerated",
     "chimera.ios_backend",
+    "chimera.wasm_backend",
+    "chimera.dos_backend",
+    "chimera.os_mesh",
     "chimera.core_mesh_entries",
 )
 
