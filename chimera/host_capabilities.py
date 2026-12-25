@@ -50,6 +50,7 @@ BACKEND_COMMANDS = {
                  ("wine-hangover", "named_candidate", ("--version",))),
     "darling": (("darling", "macos_compatibility", None),
                 ("darlingserver", "helper", None)),
+    "atl": (("android-translation-layer", "named_candidate", None),),
     "waydroid": (("waydroid", "android_container", ("--version",)),),
     "bwrap": (("bwrap", "namespace_sandbox", ("--version",)),),
     "proot": (("proot", "userspace_rootfs", ("--version",)),),
@@ -228,7 +229,7 @@ def _run_version(path: str, args: tuple[str, ...]) -> dict:
 
 
 def probe_host_capabilities(*, probe_versions: bool = False,
-                            trusted_executables=()) -> dict:
+                            trusted_executables=(), command_names=None) -> dict:
     """JSON-serializable inventory. No subprocess unless explicitly allowlisted.
 
     Trusted paths must be absolute existing files; on Windows only .exe is
@@ -250,6 +251,8 @@ def probe_host_capabilities(*, probe_versions: bool = False,
     for backend, candidates in BACKEND_COMMANDS.items():
         commands = []
         for name, role, args in candidates:
+            if command_names is not None and name not in command_names:
+                continue
             path = _which(name)
             if path is None:
                 continue

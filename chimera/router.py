@@ -10,7 +10,15 @@ import sys
 
 from .host import HostSpec, probe_host
 from .inspector import TargetSpec, inspect_target
-from .runner import _child_status, make_plan
+from .runner import _child_status, elf_metadata, make_plan
+from .rootfs_discovery import discover_sysroot
+
+
+@dataclass(frozen=True)
+class Candidate:
+    backend: str
+    status: str
+    reason: str
 
 
 @dataclass(frozen=True)
@@ -20,36 +28,122 @@ class ExecutionPlan:
     backend: str | None
     command: tuple[str, ...] | None
     reason: str
+    candidates: tuple[Candidate, ...]
+    sysroot: str | None = None
     executes_guest: bool = False
 
 
 def route(target: TargetSpec, host: HostSpec, *, guest_args=(), sysroot=None):
-    def reject(reason):
-        return ExecutionPlan(target, host, None, None, reason)
+    """Select one launch, keeping rejected candidates in deterministic order."""
+    decisions = []
+    matching = host.isa in target.architectures
+    src = Path(target.path)
+
+    def reject(name, reason, status="incompatible"):
+        decisions.append(Candidate(name, status, reason))
+        return ExecutionPlan(target, host, None, None, reason, tuple(decisions))
+
+    def choose(name, command, reason):
+        decisions.append(Candidate(name, "available", reason))
+        return ExecutionPlan(target, host, name, tuple(command), reason, tuple(decisions),
+                             str(sysroot) if sysroot is not None else None)
+
+    def pending(name, *commands):
+        found = next((cmd for cmd in commands if cmd in host.tools), None)
+        if found:
+            decisions.append(Candidate(name, "unverified",
+                                       f"{found} found, no validated launch adapter"))
+        else:
+            decisions.append(Candidate(name, "missing", "need " + " or ".join(commands)))
 
     if target.format == "ELF":
+        if target.target_os not in (None, "linux"):
+            return reject("linux", f"ELF OS hint is {target.target_os}")
+        if target.kind not in ("executable", "shared object or PIE"):
+            return reject("linux", f"cannot run {target.kind}")
         if host.os == "Windows":
             if sysroot:
-                return reject("WSL uses the distribution's own loader and libraries")
-            if not target.distro or target.distro not in host.wsl2 or "wsl2" not in host.tools:
-                return reject(r"use \\wsl.localhost\DISTRO\path in a registered WSL2 distribution")
-            if host.isa not in target.architectures:
-                return reject("foreign ISA inside WSL2 needs a separate Linux runtime")
+                return reject("wsl2", "WSL uses the distribution's own loader and libraries")
+            if "wsl2" not in host.tools:
+                return reject("wsl2", "need Windows System32 wsl.exe", "missing")
+            if target.distro not in host.wsl2 and host.wsl2_registry in ("partial", "unavailable"):
+                return reject("wsl2", "cannot verify WSL2 distribution registry", "unverified")
+            if not target.distro or target.distro not in host.wsl2:
+                return reject("wsl2", r"use \\\\wsl.localhost\DISTRO\path in a registered WSL2 distribution")
+            if not matching:
+                return reject("wsl2", "foreign ISA inside WSL2 needs a separate Linux runtime")
+            # Apply the same executable-entry and program-header checks as on Linux.
+            try:
+                guest = elf_metadata(src)
+                distro_bin = Path(src.anchor) / "usr" / "bin" / "env"
+                if elf_metadata(distro_bin)["guest_arch"] != guest["guest_arch"]:
+                    return reject("wsl2", "guest ISA differs from distribution /usr/bin/env")
+            except (OSError, ValueError) as exc:
+                return reject("wsl2", str(exc))
             command = (host.tools["wsl2"], "--distribution", target.distro,
                        "--exec", target.guest_path, *guest_args)
-            return ExecutionPlan(target, host, "wsl2", command,
-                                 "matching ISA in local WSL2 distribution, dependencies unverified")
+            return choose("wsl2", command, "ISA matches distribution /usr/bin/env. UNC inspection may start WSL2. Dependencies unverified")
         if host.os == "Linux":
-            backend = "native" if host.isa in target.architectures else "qemu"
-            plan = make_plan(Path(target.path), backend, sysroot=sysroot, guest_args=guest_args)
+            guest = target.architectures[0]
+            if matching:
+                backend = "native"
+            else:
+                decisions.append(Candidate("native", "incompatible", "different CPU architectures"))
+                if guest == "x86_64" and host.isa in ("aarch64", "riscv64"):
+                    if host.isa == "aarch64":
+                        pending("fex", "FEXInterpreter")
+                    else:
+                        pending("felix86", "felix86")
+                    pending("box64", "box64")
+                backend = "qemu"
+                qemu = "qemu-" + guest
+                if guest not in ("x86_64", "aarch64", "riscv64"):
+                    return reject(backend, f"Linux runner has no {guest} adapter")
+                if not any(name in host.tools for name in (qemu, qemu + "-static")):
+                    return reject(backend, f"need {qemu} or {qemu}-static", "missing")
+                if sysroot is None:
+                    try:
+                        sysroot = discover_sysroot(src)
+                    except FileNotFoundError as exc:
+                        return reject(backend, str(exc), "missing")
+                    except (ValueError, OSError, RuntimeError) as exc:
+                        return reject(backend, str(exc))
+            plan = make_plan(src, backend, sysroot=sysroot, guest_args=guest_args)
             if not plan["admitted"]:
-                return reject(plan["reason"])
-            return ExecutionPlan(target, host, backend, tuple(plan["command"]), plan["reason"])
-    return reject(f"no verified {target.format} route on {host.os}")
+                return reject(backend, plan["reason"],
+                              "missing" if target.interpreter and not matching and not sysroot
+                              else "incompatible")
+            return choose(backend, plan["command"], plan["reason"])
+        if host.os == "Darwin":
+            pending("muvm", "muvm")
+            pending("libkrun", "krunvm")
+    elif target.format == "PE":
+        if target.kind != "executable" or target.abi not in ("Windows GUI hint", "Windows console hint"):
+            return reject("windows", "requires Windows GUI or console executable")
+        if host.os == "Windows":
+            if not matching or src.suffix.lower() != ".exe" or target.distro or sysroot:
+                return reject("native", "need a local matching-ISA .exe without a sysroot")
+            return choose("native", (str(src), *guest_args), "local Windows executable, dependencies unverified")
+        if host.os in ("Linux", "Darwin"):
+            if host.isa == "aarch64" and "x86_64" in target.architectures:
+                pending("hangover", "hangover-wine", "wine-hangover")
+            if matching:
+                pending("wine", "wine", "wine64")
+                pending("umu", "umu-run")
+    elif target.format == "Mach-O":
+        if target.target_os != "macos" or target.kind not in ("executable", "universal"):
+            return reject("macos", "requires an executable with macOS platform metadata")
+        if host.os == "Linux" and matching:
+            pending("darling", "darling")
+    elif target.format == "APK" and host.os == "Linux":
+        pending("atl", "android-translation-layer")
+        pending("waydroid", "waydroid")
+    return reject("auto", f"no verified {target.format} route on {host.os}/{host.isa}")
 
 
 def plan_execution(path, *, guest_args=(), sysroot=None):
-    return route(inspect_target(path), probe_host(), guest_args=guest_args, sysroot=sysroot)
+    target = inspect_target(path)
+    return route(target, probe_host(target), guest_args=guest_args, sysroot=sysroot)
 
 
 def main(argv):
