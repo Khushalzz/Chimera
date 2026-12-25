@@ -114,6 +114,11 @@ def main(argv: list[str] | None = None) -> int:
     if argv and argv[0]=='probe':
         from .metadata import main as metadata_main
         return metadata_main(argv[1:])
+    options = argv[:argv.index('--')] if '--' in argv else argv
+    explicit = any(a == '--backend' or a.startswith('--backend=') for a in options)
+    if argv and (argv[0] == 'explain' or (argv[0] == 'run' and not explicit)):
+        from .router import main as route_main
+        return route_main(argv)
     if argv and argv[0] in ('plan','run'):
         from .runner import main as runner_main
         return runner_main(argv)
