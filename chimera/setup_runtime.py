@@ -180,11 +180,12 @@ def release_hash(text, relative, suite):
 
 
 class Sources:
-    def __init__(self, cache, metadata_dirs, package_dirs, offline):
+    def __init__(self, cache, metadata_dirs, package_dirs, offline, *, allow_rolling=False):
         self.cache = cache
         self.metadata_dirs = tuple(metadata_dirs)
         self.package_dirs = tuple(package_dirs)
         self.offline = offline
+        self.allow_rolling = allow_rolling
         self.indexes = {}
 
     def index(self, base, suite, section, index_arch):
@@ -269,10 +270,19 @@ class Sources:
                 if not stanza.startswith("Package: " + name + "\n"):
                     continue
                 fields = parse_fields(stanza)
-                if fields.get("Version") != version or fields.get("Architecture") != arch:
+                if fields.get("Architecture") != arch:
                     continue
-                if fields.get("SHA256") != pinned:
-                    raise ValueError(f"signed package SHA256 disagrees with pin: {name}")
+                if self.allow_rolling:
+                    pkg_sha = fields.get("SHA256", "")
+                    if not HASH.fullmatch(pkg_sha):
+                        raise ValueError(f"invalid signed package SHA256: {name}")
+                    version = fields.get("Version", version)
+                    pinned = pkg_sha
+                else:
+                    if fields.get("Version") != version:
+                        continue
+                    if fields.get("SHA256") != pinned:
+                        raise ValueError(f"signed package SHA256 disagrees with pin: {name}")
                 relative = fields.get("Filename", "")
                 if not relative.startswith(f"pool/{section}/") or any(
                         x in ("", ".", "..") for x in relative.split("/")) or not re.fullmatch(r"[A-Za-z0-9_+./~%-]+", relative):
@@ -511,7 +521,8 @@ def main(argv=None):
     p.add_argument("--package-cache", type=Path, action="append", default=[])
     p.add_argument("--offline", action="store_true")
     p.add_argument("--plan", action="store_true", help="print pins, no writes, downloads or execution")
-    p.add_argument("--trust-sources", action="store_true", help="authorize user-local installation of these pinned official packages")
+    p.add_argument("--trust-sources", action="store_true", help="authorize user-local installation of these official Ubuntu packages")
+    p.add_argument("--latest-signed", action="store_true", help="resolve latest GPG-signed Ubuntu Noble package versions instead of exact patch pins")
     a = p.parse_args(argv)
     guests = tuple(dict.fromkeys(a.guest_arch or tuple(ARCH)))
     plan = {"host": f"{a.host_os}/{a.host_isa}", "guests": list(guests), "engine": "qemu-user-static",
@@ -526,7 +537,19 @@ def main(argv=None):
     if not a.trust_sources:
         p.error("setup requires --trust-sources; use --plan to inspect first")
     if platform.system() != "Linux" or platform.machine() not in ("x86_64", "amd64"):
-        p.error("this vetted recipe requires a Linux x86_64 process host (including WSL2)")
+        p.error("this optional Ubuntu helper requires a Linux x86_64 process host (including WSL2)")
+    missing_ubuntu = [
+        str(req) for req in (KEYRING, Path("/usr/lib/apt/apt-helper"), Path("/usr/bin/dpkg-deb"))
+        if not req.is_file()
+    ]
+    if missing_ubuntu:
+        print(
+            "chimera setup: optional Ubuntu 24.04 (Noble) host helper only; missing "
+            + ", ".join(missing_ubuntu)
+            + ". On non-Ubuntu Linux, install qemu-user and guest libraries via your distro package manager.",
+            file=sys.stderr,
+        )
+        return 1
     try:
         import fcntl
         home = local_dir(Path.home() / ".chimera")
@@ -537,7 +560,7 @@ def main(argv=None):
         with os.fdopen(fd, "w") as lock:
             fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
             metadata = [*a.metadata_dir, Path("/var/lib/apt/lists")]
-            sources = Sources(cache, metadata, a.package_cache, a.offline)
+            sources = Sources(cache, metadata, a.package_cache, a.offline, allow_rolling=a.latest_signed)
             qemu_package = [sources.package(QEMU, "amd64")]
             qroot, qmanifest = install(runtimes, "qemu-linux-x86_64", qemu_package,
                                         lambda root: validate_qemu(root, guests))
