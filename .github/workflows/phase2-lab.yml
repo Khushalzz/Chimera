@@ -34,11 +34,18 @@ jobs:
                      gcc-powerpc64le-linux-gnu libc6-dev-ppc64el-cross gcc-s390x-linux-gnu libc6-dev-s390x-cross \
                      gcc-mips64-linux-gnuabi64 libc6-dev-mips64-cross \
                      gcc-loongarch64-linux-gnu gcc-mingw-w64-x86-64 gcc-mingw-w64-i686 \
-                     wine64 wine; do
+                     wine64 wine wine32:i386 libwine:i386; do
             sudo apt-get install -y --no-install-recommends "$pkg" || echo "unavailable: $pkg"
           done
       - name: Build lab artifacts
         run: python lab/w8/build_artifacts.py --out "$RUNNER_TEMP/w8-artifacts"
+      - name: Upload build manifest (diagnostics)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lab-manifest-linux-x64
+          path: ${{ runner.temp }}/w8-artifacts/manifest.json
+          if-no-files-found: warn
       - name: Run artifacts through Chimera (bwrap sandbox)
         run: python lab/w8/run_artifacts.py --dir "$RUNNER_TEMP/w8-artifacts" --evidence-dir evidence/w8 --sandbox bwrap --timeout 30
       - name: Validate receipts

@@ -23,6 +23,38 @@ def _tool(*names):
     return None
 
 
+def _elf_class(path):
+    """Return 32/64 for an ELF image, or None when the file is not an ELF binary."""
+    try:
+        with open(path, "rb") as handle:
+            ident = handle.read(5)
+    except OSError:
+        return None
+    if len(ident) < 5 or ident[:4] != b"\x7fELF":
+        return None
+    return {1: 32, 2: 64}.get(ident[4])
+
+
+def _win32_prefix_support(loader):
+    """Static, pre-launch check for classic WINEARCH=win32 prefix support.
+
+    New "WoW64" Wine builds ship a single 64-bit loader that refuses WINEARCH=win32
+    ("WINEARCH is set to 'win32' but this is not supported in wow64 mode") and run
+    32-bit guests inside a win64 prefix instead. Classic multi-arch builds ship a
+    32-bit ``wine`` loader. Deciding this from the loader's ELF class keeps prefix
+    selection deterministic, side-effect free and recorded in the plan before any
+    guest launch.
+    """
+    if not loader:
+        return False, "no Wine loader on PATH"
+    klass = _elf_class(loader)
+    if klass is None:
+        return True, "loader is not an ELF image (wrapper script); classic win32 prefix policy retained"
+    if klass == 64:
+        return False, "loader is a 64-bit ELF (new WoW64 build); WINEARCH=win32 prefixes are unsupported"
+    return True, "loader is a 32-bit ELF; classic win32 prefix supported"
+
+
 def _linux_translator() -> dict | None:
     """Verified CPU translator for Linux aarch64 Wine (never PATH-unpinned).
 
@@ -208,12 +240,28 @@ def plan_wine(report, src, args, system):
         wow64_mode = "unknown"
         report["wow64_note"] = "64-bit PE runs natively in a win64 prefix; 32-bit WoW64 mode not required by guest image"
     else:
-        # Deterministic policy: classic win32 prefix. Classic wine64 refuses a
-        # win32 prefix, so never fall back to wine64 without a wine binary.
+        # Deterministic pre-launch policy for 32-bit PE guests. Classic builds use a
+        # win32 prefix; new WoW64 builds ship a 64-bit `wine` loader that refuses
+        # WINEARCH=win32 and runs 32-bit guests inside a win64 prefix instead. The
+        # choice is made here from the loader's ELF class, before any guest launch,
+        # and is recorded in the plan. A wine64-only host is still refused, because
+        # Chimera cannot prove that loader supports 32-bit guests at all.
         loader = _tool("wine")
         server = managed["server"] if managed else _tool("wineserver64", "wineserver")
-        wow64_mode = "win32-prefix"
-        report["wow64_note"] = "win32 prefix selected deterministically for 32-bit PE; requires a 'wine' loader supporting win32 prefixes"
+        supported, why = _win32_prefix_support(loader)
+        if supported:
+            wow64_mode = "win32-prefix"
+            report["wow64_note"] = "win32 prefix selected deterministically for 32-bit PE; " + why
+        elif loader is not None:
+            winearch = "win64"
+            report["winearch"] = "win64"
+            report["guest_bits"] = 32
+            wow64_mode = "new-wow64"
+            report["wow64_note"] = ("32-bit PE runs inside a win64 prefix through Wine's new WoW64 support; "
+                                    + why)
+        else:
+            wow64_mode = "win32-prefix"
+            report["wow64_note"] = "win32 prefix requires a 'wine' loader supporting win32 prefixes"
     report["wow64_mode"] = wow64_mode
     report["managed_runtime"] = managed
     report["translator"] = translator

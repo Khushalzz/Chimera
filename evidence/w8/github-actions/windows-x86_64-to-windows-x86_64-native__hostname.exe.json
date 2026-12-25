@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "track": 4,
+  "route_id": "windows-x86_64-to-windows-x86_64-native",
+  "host_os": "Windows",
+  "host_arch": "x86_64",
+  "guest_os": "windows",
+  "guest_arch": "x86_64",
+  "backend": "native",
+  "runtime_name": "windows-native",
+  "runtime_version": "10.0.20348",
+  "sandbox": "none",
+  "artifact_path_hint": "hostname.exe",
+  "artifact_sha256": "ad65bb9066f65dd694085161e40b4212955c364a689613df19438fff41cbed51",
+  "command": [
+    "C:\\hostedtoolcache\\windows\\Python\\3.12.10\\x64\\python.exe",
+    "-m",
+    "chimera",
+    "run",
+    "C:\\Windows\\System32\\hostname.exe",
+    "--trust-input",
+    "--timeout",
+    "30.0",
+    "--"
+  ],
+  "expected_exit_status": 0,
+  "exit_status": 0,
+  "stdout_excerpt": "runnervm4wwbs\r\n",
+  "stderr_excerpt": "",
+  "observable_output_match": true,
+  "duration_seconds": 0.156,
+  "software_emulation": false,
+  "timestamp_utc": "2026-12-25T13:49:36Z",
+  "commit_sha": "b0e7a632b8fd7ad706afad1e3cf889f8ccc65b90",
+  "runner": "github-actions",
+  "limitations": [
+    "Windows OS-provided console binary; oracle is direct execution of the same binary; unsandboxed"
+  ],
+  "commands_that_reproduce": [
+    "C:\\hostedtoolcache\\windows\\Python\\3.12.10\\x64\\python.exe -m chimera run C:\\Windows\\System32\\hostname.exe --trust-input --timeout 30.0 --"
+  ]
+}

@@ -1,0 +1,44 @@
+{
+  "schema": 1,
+  "track": 3,
+  "route_id": "darwin-aarch64-to-macos-x86_64-rosetta-macos",
+  "host_os": "Darwin",
+  "host_arch": "aarch64",
+  "guest_os": "macos",
+  "guest_arch": "x86_64",
+  "backend": "rosetta-macos",
+  "runtime_name": "rosetta2",
+  "runtime_version": "26.7.3",
+  "sandbox": "none",
+  "artifact_path_hint": "hello-macos-x86_64",
+  "artifact_sha256": "9d8ebdaa9baf2122a03eda3d5171a25ff9f6f438f2c97c887644d3e479c7b451",
+  "command": [
+    "/Library/Frameworks/Python.framework/Versions/3.12/bin/python",
+    "-m",
+    "chimera",
+    "run",
+    "/Users/runner/work/_temp/w8-artifacts/hello-macos-x86_64",
+    "--trust-input",
+    "--timeout",
+    "30.0",
+    "--",
+    "w8-probe"
+  ],
+  "expected_exit_status": 0,
+  "exit_status": 0,
+  "stdout_excerpt": "CHIMERA_LAB_OK arch=x86_64 args=1 hash=cf4cb16b89555717\n",
+  "stderr_excerpt": "",
+  "observable_output_match": true,
+  "duration_seconds": 0.979,
+  "software_emulation": true,
+  "timestamp_utc": "2026-12-25T13:54:31Z",
+  "commit_sha": "b0e7a632b8fd7ad706afad1e3cf889f8ccc65b90",
+  "runner": "github-actions",
+  "limitations": [
+    "self-authored lab probe binary; proves CLI routing + real process launch + output; dependencies beyond static libc unverified",
+    "CPU translated by Apple Rosetta 2 via /usr/bin/arch -x86_64"
+  ],
+  "commands_that_reproduce": [
+    "/Library/Frameworks/Python.framework/Versions/3.12/bin/python -m chimera run /Users/runner/work/_temp/w8-artifacts/hello-macos-x86_64 --trust-input --timeout 30.0 -- w8-probe"
+  ]
+}

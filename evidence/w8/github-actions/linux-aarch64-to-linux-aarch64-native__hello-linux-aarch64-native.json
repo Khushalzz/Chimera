@@ -1,0 +1,46 @@
+{
+  "schema": 1,
+  "track": 1,
+  "route_id": "linux-aarch64-to-linux-aarch64-native",
+  "host_os": "Linux",
+  "host_arch": "aarch64",
+  "guest_os": "linux",
+  "guest_arch": "aarch64",
+  "backend": "native",
+  "runtime_name": "linux-native",
+  "runtime_version": "7.0.0-1020-azure",
+  "sandbox": "bwrap",
+  "artifact_path_hint": "hello-linux-aarch64-native",
+  "artifact_sha256": "8fd3d553293d328df1d00ddec3942865f2d83df2240890de33ab6c3ac82c53b0",
+  "command": [
+    "/opt/hostedtoolcache/Python/3.12.16/arm64/bin/python",
+    "-m",
+    "chimera",
+    "run",
+    "/home/runner/work/_temp/w8-artifacts/hello-linux-aarch64-native",
+    "--trust-input",
+    "--timeout",
+    "30.0",
+    "--sandbox",
+    "bwrap",
+    "--",
+    "w8-probe"
+  ],
+  "expected_exit_status": 0,
+  "exit_status": 0,
+  "stdout_excerpt": "CHIMERA_LAB_OK arch=aarch64 args=1 hash=cf4cb16b89555717\n",
+  "stderr_excerpt": "",
+  "observable_output_match": true,
+  "duration_seconds": 0.275,
+  "software_emulation": false,
+  "timestamp_utc": "2026-12-25T13:50:15Z",
+  "commit_sha": "b0e7a632b8fd7ad706afad1e3cf889f8ccc65b90",
+  "runner": "github-actions",
+  "limitations": [
+    "self-authored lab probe binary; proves CLI routing + real process launch + output; dependencies beyond static libc unverified",
+    "executed inside bubblewrap (--unshare-all --clearenv)"
+  ],
+  "commands_that_reproduce": [
+    "/opt/hostedtoolcache/Python/3.12.16/arm64/bin/python -m chimera run /home/runner/work/_temp/w8-artifacts/hello-linux-aarch64-native --trust-input --timeout 30.0 --sandbox bwrap -- w8-probe"
+  ]
+}

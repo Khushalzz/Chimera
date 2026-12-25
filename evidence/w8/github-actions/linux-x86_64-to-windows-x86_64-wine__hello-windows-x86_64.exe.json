@@ -1,0 +1,45 @@
+{
+  "schema": 1,
+  "track": 4,
+  "route_id": "linux-x86_64-to-windows-x86_64-wine",
+  "host_os": "Linux",
+  "host_arch": "x86_64",
+  "guest_os": "windows",
+  "guest_arch": "x86_64",
+  "backend": "wine",
+  "runtime_name": "wine",
+  "runtime_version": "wine-9.0 (Ubuntu 9.0~repack-4build3)",
+  "sandbox": "none",
+  "artifact_path_hint": "hello-windows-x86_64.exe",
+  "artifact_sha256": "4935d0a6ad24b73f446e2fb8fcb1e44510511994efee33e1dee36670c1727837",
+  "command": [
+    "/opt/hostedtoolcache/Python/3.12.16/x64/bin/python",
+    "-m",
+    "chimera",
+    "run",
+    "/home/runner/work/_temp/w8-artifacts/hello-windows-x86_64.exe",
+    "--trust-input",
+    "--timeout",
+    "30.0",
+    "--",
+    "w8-probe"
+  ],
+  "expected_exit_status": 0,
+  "exit_status": 0,
+  "stdout_excerpt": "CHIMERA_LAB_OK arch=x86_64 args=1 hash=cf4cb16b89555717\n",
+  "stderr_excerpt": "",
+  "observable_output_match": true,
+  "duration_seconds": 3.662,
+  "software_emulation": false,
+  "timestamp_utc": "2026-12-25T13:53:11Z",
+  "commit_sha": "b0e7a632b8fd7ad706afad1e3cf889f8ccc65b90",
+  "runner": "github-actions",
+  "limitations": [
+    "self-authored lab probe binary; proves CLI routing + real process launch + output; dependencies beyond static libc unverified",
+    "Windows PE via Wine API compatibility (no CPU translation)",
+    "executed inside bubblewrap (--unshare-all --clearenv)"
+  ],
+  "commands_that_reproduce": [
+    "/opt/hostedtoolcache/Python/3.12.16/x64/bin/python -m chimera run /home/runner/work/_temp/w8-artifacts/hello-windows-x86_64.exe --trust-input --timeout 30.0 -- w8-probe"
+  ]
+}

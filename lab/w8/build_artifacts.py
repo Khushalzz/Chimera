@@ -30,21 +30,24 @@ int main(int argc, char **argv) {
 }
 '''
 
-# (guest_arch label, compiler command prefix, extra flags)
+# (guest_arch label, candidate compiler commands, extra flags)
+# Debian/Ubuntu cross toolchains install triplet-prefixed binaries (aarch64-linux-gnu-gcc)
+# even though the *packages* are named gcc-aarch64-linux-gnu. Both spellings are probed so
+# the lab works on distros using either convention.
 LINUX_ELF_TARGETS = [
-    ("x86", ["gcc-i686-linux-gnu"], ["-static"]),
-    ("aarch64", ["gcc-aarch64-linux-gnu"], ["-static"]),
-    ("arm", ["gcc-arm-linux-gnueabihf"], ["-static"]),
-    ("riscv64", ["gcc-riscv64-linux-gnu"], ["-static"]),
-    ("ppc64le", ["gcc-powerpc64le-linux-gnu"], ["-static"]),
-    ("s390x", ["gcc-s390x-linux-gnu"], ["-static"]),
-    ("mips64", ["gcc-mips64-linux-gnuabi64"], ["-static"]),
-    ("loongarch64", ["gcc-loongarch64-linux-gnu"], ["-static"]),
-    ("x86_64", ["gcc-x86-64-linux-gnu"], ["-static"]),  # cross x86_64 on non-x86_64 Linux hosts
+    ("x86", [["i686-linux-gnu-gcc"], ["gcc-i686-linux-gnu"]], ["-static"]),
+    ("aarch64", [["aarch64-linux-gnu-gcc"], ["gcc-aarch64-linux-gnu"]], ["-static"]),
+    ("arm", [["arm-linux-gnueabihf-gcc"], ["gcc-arm-linux-gnueabihf"]], ["-static"]),
+    ("riscv64", [["riscv64-linux-gnu-gcc"], ["gcc-riscv64-linux-gnu"]], ["-static"]),
+    ("ppc64le", [["powerpc64le-linux-gnu-gcc"], ["gcc-powerpc64le-linux-gnu"]], ["-static"]),
+    ("s390x", [["s390x-linux-gnu-gcc"], ["gcc-s390x-linux-gnu"]], ["-static"]),
+    ("mips64", [["mips64-linux-gnuabi64-gcc"], ["gcc-mips64-linux-gnuabi64"]], ["-static"]),
+    ("loongarch64", [["loongarch64-linux-gnu-gcc"], ["gcc-loongarch64-linux-gnu"]], ["-static"]),
+    ("x86_64", [["x86_64-linux-gnu-gcc"], ["gcc-x86-64-linux-gnu"]], ["-static"]),  # cross x86_64 on non-x86_64 Linux hosts
 ]
 PE_TARGETS = [
-    ("x86_64", ["x86_64-w64-mingw32-gcc"], ["-static"]),
-    ("x86", ["i686-w64-mingw32-gcc"], ["-static"]),
+    ("x86_64", [["x86_64-w64-mingw32-gcc"]], ["-static"]),
+    ("x86", [["i686-w64-mingw32-gcc"]], ["-static"]),
 ]
 
 
@@ -56,27 +59,36 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
-def compile_one(out_dir: Path, src: Path, name: str, compiler: list[str], extra: list[str],
+def compile_one(out_dir: Path, src: Path, name: str, compilers: list[list[str]], extra: list[str],
                 arch_label: str, fmt: str, guest_os: str, guest_arch: str, skipped: list[dict]) -> dict | None:
-    exe = shutil.which(compiler[0])
-    if not exe:
-        skipped.append({"target": name, "reason": f"compiler not found: {compiler[0]}"})
-        return None
+    """Try each candidate compiler command in order; report every failure reason.
+
+    Building is not execution: no receipt is produced here and a failed build only
+    records why the artifact could not be produced.
+    """
     target = out_dir / name
-    cmd = [exe, *compiler[1:], *extra, f'-DARCH_LABEL="{arch_label}"', str(src), "-o", str(target)]
-    try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=180, check=False)
-    except (OSError, subprocess.SubprocessError) as exc:
-        skipped.append({"target": name, "reason": f"compile error: {exc}"})
-        return None
-    if proc.returncode != 0 or not target.is_file():
-        skipped.append({"target": name, "reason": f"compiler exited {proc.returncode}: {proc.stderr.strip()[:200]}"})
-        return None
-    return {
-        "name": name, "path": str(target.resolve()), "format": fmt, "guest_os": guest_os,
-        "guest_arch": guest_arch, "arch_label": arch_label, "sha256": sha256_file(target),
-        "compiler": " ".join(Path(exe).name if i == 0 else c for i, c in enumerate(compiler)),
-    }
+    reasons: list[str] = []
+    for compiler in compilers:
+        exe = shutil.which(compiler[0])
+        if not exe:
+            reasons.append(f"compiler not found: {compiler[0]}")
+            continue
+        cmd = [exe, *compiler[1:], *extra, f'-DARCH_LABEL="{arch_label}"', str(src), "-o", str(target)]
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=180, check=False)
+        except (OSError, subprocess.SubprocessError) as exc:
+            reasons.append(f"{compiler[0]}: compile error: {exc}")
+            continue
+        if proc.returncode != 0 or not target.is_file():
+            reasons.append(f"{compiler[0]}: compiler exited {proc.returncode}: {proc.stderr.strip()[:200]}")
+            continue
+        return {
+            "name": name, "path": str(target.resolve()), "format": fmt, "guest_os": guest_os,
+            "guest_arch": guest_arch, "arch_label": arch_label, "sha256": sha256_file(target),
+            "compiler": " ".join(Path(exe).name if i == 0 else c for i, c in enumerate(compiler)),
+        }
+    skipped.append({"target": name, "reason": "; ".join(reasons) or "no compiler candidates"})
+    return None
 
 
 def main(argv=None) -> int:
@@ -98,25 +110,25 @@ def main(argv=None) -> int:
             # Native host-arch ELF first.
             native_cc = ["gcc"] if shutil.which("gcc") else (["clang"] if shutil.which("clang") else [])
             if native_cc:
-                entry = compile_one(out_dir, src, f"hello-linux-{host_arch}-native", native_cc, ["-static"],
+                entry = compile_one(out_dir, src, f"hello-linux-{host_arch}-native", [native_cc], ["-static"],
                                     host_arch, "ELF", "linux", host_arch, skipped)
                 if entry:
                     built.append(entry)
-            for arch, cc, flags in LINUX_ELF_TARGETS:
+            for arch, ccs, flags in LINUX_ELF_TARGETS:
                 if arch == host_arch:
                     continue  # native build above covers the host arch
-                entry = compile_one(out_dir, src, f"hello-linux-{arch}", cc, flags, arch, "ELF", "linux", arch, skipped)
+                entry = compile_one(out_dir, src, f"hello-linux-{arch}", ccs, flags, arch, "ELF", "linux", arch, skipped)
                 if entry:
                     built.append(entry)
-            for arch, cc, flags in PE_TARGETS:
-                entry = compile_one(out_dir, src, f"hello-windows-{arch}.exe", cc, flags, arch, "PE", "windows", arch, skipped)
+            for arch, ccs, flags in PE_TARGETS:
+                entry = compile_one(out_dir, src, f"hello-windows-{arch}.exe", ccs, flags, arch, "PE", "windows", arch, skipped)
                 if entry:
                     built.append(entry)
         elif system == "Darwin":
             clang = shutil.which("clang")
             if clang:
                 for arch, label in (("arm64", "aarch64"), ("x86_64", "x86_64")):
-                    entry = compile_one(out_dir, src, f"hello-macos-{label}", ["clang", "-arch", arch], [],
+                    entry = compile_one(out_dir, src, f"hello-macos-{label}", [["clang", "-arch", arch]], [],
                                         label, "Mach-O", "macos", label, skipped)
                     if entry:
                         built.append(entry)
@@ -129,7 +141,9 @@ def main(argv=None) -> int:
 
     manifest = {"schema": 1, "host_os": system, "host_arch": host_arch, "artifacts": built, "skipped": skipped}
     (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
-    print(json.dumps({"built": [b["name"] for b in built], "skipped": [s["target"] for s in skipped]}, indent=2))
+    print(json.dumps({"built": [b["name"] for b in built],
+                      "skipped": [{"target": s["target"], "reason": s["reason"]} for s in skipped]},
+                     indent=2))
     return 0
 
 

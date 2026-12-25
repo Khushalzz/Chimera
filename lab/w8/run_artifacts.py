@@ -22,6 +22,25 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PROBE_ARG = "w8-probe"
 QEMU_GUEST = {"x86": "i386"}
+# Registry route ids for Windows guests use the PE machine slug, not the ELF-style ISA name.
+WINE_ROUTE_ARCH = {"x86": "i386"}
+_UNSET = object()
+_REGISTRY_ROUTE_IDS: set[str] | None | object = _UNSET
+
+
+def registry_route_ids() -> set[str] | None:
+    """Route ids currently published by the mesh registry (None when unavailable)."""
+    global _REGISTRY_ROUTE_IDS
+    if _REGISTRY_ROUTE_IDS is not _UNSET:
+        return _REGISTRY_ROUTE_IDS
+    try:
+        if str(REPO_ROOT) not in sys.path:
+            sys.path.insert(0, str(REPO_ROOT))
+        from chimera.mesh_registry import collect_routes
+        _REGISTRY_ROUTE_IDS = {route["route_id"] for route in collect_routes()}
+    except Exception:  # noqa: BLE001 - diagnostic guard only; never fabricates evidence
+        _REGISTRY_ROUTE_IDS = None
+    return _REGISTRY_ROUTE_IDS
 
 
 def fnv_args(args) -> int:
@@ -81,7 +100,7 @@ def route_for(host_os: str, host_isa: str, entry: dict) -> tuple[str, str, str, 
         qguest = QEMU_GUEST.get(garch, garch)
         return f"linux-to-linux-{qguest}-qemu", "qemu", "linux", garch
     if fmt == "PE" and host_os == "Linux" and host_isa == "x86_64":
-        return f"linux-x86_64-to-windows-{garch}-wine", "wine", "windows", garch
+        return f"linux-x86_64-to-windows-{WINE_ROUTE_ARCH.get(garch, garch)}-wine", "wine", "windows", garch
     if fmt == "PE" and host_os == "Windows" and garch == host_isa:
         return f"windows-{host_isa}-to-windows-{garch}-native", "native", "windows", garch
     if fmt == "Mach-O" and host_os == "Darwin":
@@ -124,6 +143,11 @@ def run_artifact(entry: dict, *, evidence_dir: Path, sandbox: str, timeout: floa
     if mapping is None:
         return {"name": entry["name"], "skipped": f"no route for {system}/{host_isa} -> {entry['guest_os']}/{entry['guest_arch']} {entry['format']}"}
     route_id, backend, guest_os, guest_arch = mapping
+    known = registry_route_ids()
+    if known is not None and route_id not in known:
+        return {"name": entry["name"], "route_id": route_id,
+                "error": f"route_id {route_id!r} is not published by the mesh registry; "
+                         "a receipt for it could never match a route"}
     if backend == "wine" and not (shutil.which("wine64") or shutil.which("wine")):
         return {"name": entry["name"], "skipped": "wine/wine64 not installed on this host"}
     if backend == "qemu":
@@ -229,7 +253,10 @@ def main(argv=None) -> int:
     if args.system_probes and not args.dry:
         results += system_probes(args.evidence_dir, args.sandbox, args.timeout, commit)
     print(json.dumps(results, indent=2))
-    failed = [r for r in results if r.get("matched") is False or (r.get("exit") not in (None, 0) and "skipped" not in r)]
+    failed = [r for r in results
+              if r.get("error")
+              or r.get("matched") is False
+              or (r.get("exit") not in (None, 0) and "skipped" not in r)]
     return 1 if failed else 0
 
 

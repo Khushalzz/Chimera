@@ -138,6 +138,7 @@ def app_identity(plan):
                       "name": plan["translator"].get("name", "external")}
     identity = {"schema": VERSION, "app": {"path": str(app), "sha256": sha256(app)},
                 "winearch": winearch,
+                "wow64_mode": plan.get("wow64_mode"),
                 "cwd": str(cwd), "app_local_dlls": dependencies, "runtime": tools,
                 "runtime_version": managed["version"] if managed else "external-loader-bytes",
                 "runtime_pins": managed["files"] if managed else None,

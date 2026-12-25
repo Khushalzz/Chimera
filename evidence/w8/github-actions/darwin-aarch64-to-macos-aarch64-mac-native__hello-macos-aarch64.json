@@ -1,0 +1,43 @@
+{
+  "schema": 1,
+  "track": 3,
+  "route_id": "darwin-aarch64-to-macos-aarch64-mac-native",
+  "host_os": "Darwin",
+  "host_arch": "aarch64",
+  "guest_os": "macos",
+  "guest_arch": "aarch64",
+  "backend": "mac-native",
+  "runtime_name": "macos-native",
+  "runtime_version": "26.7.3",
+  "sandbox": "none",
+  "artifact_path_hint": "hello-macos-aarch64",
+  "artifact_sha256": "c2ca3f9aff2aeeb0e94e7392b7fceee3fdc61bed86b188e312a2e7bf559f1d5c",
+  "command": [
+    "/Library/Frameworks/Python.framework/Versions/3.12/bin/python",
+    "-m",
+    "chimera",
+    "run",
+    "/Users/runner/work/_temp/w8-artifacts/hello-macos-aarch64",
+    "--trust-input",
+    "--timeout",
+    "30.0",
+    "--",
+    "w8-probe"
+  ],
+  "expected_exit_status": 0,
+  "exit_status": 0,
+  "stdout_excerpt": "CHIMERA_LAB_OK arch=aarch64 args=1 hash=cf4cb16b89555717\n",
+  "stderr_excerpt": "",
+  "observable_output_match": true,
+  "duration_seconds": 0.254,
+  "software_emulation": false,
+  "timestamp_utc": "2026-12-25T13:54:30Z",
+  "commit_sha": "b0e7a632b8fd7ad706afad1e3cf889f8ccc65b90",
+  "runner": "github-actions",
+  "limitations": [
+    "self-authored lab probe binary; proves CLI routing + real process launch + output; dependencies beyond static libc unverified"
+  ],
+  "commands_that_reproduce": [
+    "/Library/Frameworks/Python.framework/Versions/3.12/bin/python -m chimera run /Users/runner/work/_temp/w8-artifacts/hello-macos-aarch64 --trust-input --timeout 30.0 -- w8-probe"
+  ]
+}
