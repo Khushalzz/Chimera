@@ -167,3 +167,71 @@ jobs:
           name: phase2-matrix
           path: phase2-matrix.json
           if-no-files-found: warn
+
+  lab-w5-qemu-system:
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install QEMU-system x86
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-system-x86
+      - name: Build and run bare-metal serial + isa-debug-exit probe
+        run: |
+          python lab/w5/build_fixture.py --out "$RUNNER_TEMP/chimera-w5-probe.bin"
+          python lab/w5/run_and_record.py --accel tcg
+      - name: Upload W5 receipts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lab-receipts-w5
+          path: evidence/w5/*.json
+          if-no-files-found: warn
+
+  lab-w9-dosbox:
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install DOSBox
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends dosbox
+      - name: Build and run DOS .COM fixture
+        run: |
+          mkdir -p "$RUNNER_TEMP/dos"
+          python lab/w9/build_dos.py --out "$RUNNER_TEMP/dos/HELLO.COM"
+          python lab/w9/run_and_record.py dos --artifact "$RUNNER_TEMP/dos/HELLO.COM" --marker CHIMERA_W9_DOS_OK
+      - name: Upload W9 receipts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lab-receipts-w9
+          path: evidence/w9/*.json
+          if-no-files-found: warn
+
+  lab-w7-ios-simulator:
+    runs-on: macos-latest
+    continue-on-error: true
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build self-authored iOS Simulator CLI app
+        run: bash lab/w7/build_sim_app.sh "$RUNNER_TEMP/chimera-ios-app"
+      - name: Run through Chimera iOS adapter
+        run: python lab/w7/run_and_record.py --app "$RUNNER_TEMP/chimera-ios-app/ChimeraLab.app"
+      - name: Upload W7 receipts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lab-receipts-w7
+          path: evidence/w7/*.json
+          if-no-files-found: warn
