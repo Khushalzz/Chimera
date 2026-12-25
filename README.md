@@ -31,6 +31,14 @@ python -m pip install -r requirements.txt -r requirements-cross.txt \
 python -m unittest discover -s tests -v
 ```
 
+### COBS serial packet round trip
+
+```sh
+python -m scripts.build_cobs --out cobs-demo --hex 11220033ff
+```
+
+Build the upstream MIT-licensed cobs-c encoder and decoder into a stripped x86-64 ELF. Check the framed packet and recovered bytes against an independent oracle across native execution, CHIMERA IR, DBT and x86-64, AArch64 and RV64 AOT. [Demo instructions and provenance](examples/cobs/README.md) cover variable input, the argv snapshot and QEMU execution of the foreign outputs.
+
 ### VirtuMera: binary-only translation of an original game
 
 ```sh
