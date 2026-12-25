@@ -384,7 +384,8 @@ class PlanSimulatorTests(IosTestBase):
         self.assertTrue(plan["admitted"], plan["reason"])
         self.assertTrue(plan["expect_exit"])
         self.assertEqual(plan["expect_marker"], "OK")
-        self.assertIn("--console-pty", plan["command"])
+        self.assertIn("--console", plan["command"])
+        self.assertNotIn("--console-pty", plan["command"])
         self.assertFalse(plan["capture_logs"])
         self.assertFalse(plan["capture_screenshot"])
 
@@ -392,6 +393,7 @@ class PlanSimulatorTests(IosTestBase):
         bundle = self.simulator_bundle()
         plan = self.plan(bundle, FakeXCrun())
         self.assertFalse(plan["expect_exit"])
+        self.assertNotIn("--console", plan["command"])
         self.assertNotIn("--console-pty", plan["command"])
         self.assertTrue(plan["capture_logs"])
         self.assertTrue(plan["capture_screenshot"])
@@ -515,7 +517,7 @@ class RunSimulatorTests(IosTestBase):
         with self.assertRaises(ValueError):
             ib.run_ios(plan, 10, trust_input=True)
 
-    def test_console_pty_success_marker_and_owned_shutdown(self):
+    def test_console_success_marker_and_owned_shutdown(self):
         fake = FakeXCrun(launch=launch_returning(0, stdout="starting\nCHIMERA_IOS_SIM_OK\n"))
         _, plan = self._plan(fake, expect_marker="CHIMERA_IOS_SIM_OK")
         obs = self.run_detailed(plan, fake)
@@ -530,7 +532,7 @@ class RunSimulatorTests(IosTestBase):
         self.assertEqual(len(fake.matching("simctl", "install")), 1)
         self.assertEqual(len(fake.matching("simctl", "launch")), 1)
         self.assertEqual(fake.matching("simctl", "launch")[0][2:5],
-                         ["launch", "--console-pty", UDID])
+                         ["launch", "--console", UDID])
         self.assertEqual(len(fake.matching("simctl", "shutdown")), 1)
         self.assertEqual(fake.matching("simctl", "shutdown")[0][3], UDID)
         self.assertEqual(fake.matching("simctl", "uninstall"), [])
@@ -601,6 +603,47 @@ class RunSimulatorTests(IosTestBase):
         self.assertEqual(obs["exit_status"], 124)
         self.assertEqual(fake.matching("simctl", "install"), [])
         self.assertEqual(fake.matching("simctl", "shutdown"), [])
+
+    def test_deadline_after_boot_reports_ownership_and_bounded_cleanup(self):
+        fake = FakeXCrun()
+        _, plan = self._plan(fake)
+        timeouts = []
+
+        def recording(argv, timeout, **kwargs):
+            timeouts.append((argv[2], timeout))
+            return fake(argv, timeout, **kwargs)
+
+        clock = iter([1000.0, 1000.1, 1000.2, 1005.0, 1005.1])
+        with mock.patch.object(ib, "_invoke", recording), \
+             mock.patch.object(ib.time, "monotonic", side_effect=lambda: next(clock, 1005.1)):
+            obs = ib.run_ios_detailed(plan, 1.0, trust_input=True)
+        self.assertEqual(obs["exit_status"], 124)
+        self.assertTrue(obs["booted_by_chimera"])
+        self.assertEqual(fake.matching("simctl", "bootstatus"), [])
+        self.assertEqual(fake.matching("simctl", "install"), [])
+        self.assertEqual(len(fake.matching("simctl", "shutdown")), 1)
+        self.assertEqual([t for action, t in timeouts if action == "shutdown"], [10.0])
+
+    def test_invoke_timeout_reap_wait_is_capped(self):
+        waits = []
+
+        class _Proc:
+            pid = 999999
+            stdout = None
+            stderr = None
+
+            def wait(self, timeout=None):
+                waits.append(timeout)
+                if len(waits) == 1:
+                    raise ib.subprocess.TimeoutExpired("xcrun", timeout)
+                return 0
+
+        with mock.patch.object(ib.subprocess, "Popen", return_value=_Proc()), \
+             mock.patch.object(ib, "_terminate", return_value=None):
+            result = ib._invoke(["xcrun", "simctl", "list"], 2.0)
+        self.assertTrue(result["timed_out"])
+        self.assertEqual(result["returncode"], 124)
+        self.assertEqual(waits, [2.0, 5.0])
 
     def test_uninstall_after_runs_before_shutdown(self):
         fake = FakeXCrun(launch=launch_returning(0, stdout="OK\n"))

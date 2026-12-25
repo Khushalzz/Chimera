@@ -1,7 +1,8 @@
 # W5 lab fixtures
 
-- `guest_serial.asm`: readable 16-bit real-mode source for the bare-metal COM1 + `isa-debug-exit` probe.
-- `build_fixture.py`: emits the equivalent flat binary in pure Python (no assembler required).
+- `guest_serial.asm`: readable 32-bit Multiboot v1 source for the bare-metal COM1 + `isa-debug-exit` probe.
+- `build_fixture.py`: emits the equivalent 32-byte-header + 32-bit code Multiboot image in pure Python
+  (no assembler required; QEMU x86 `-kernel` rejects raw 16-bit flat files).
   Never commit the generated `.bin`.
 - `run_and_record.py`: plans and launches the probe through `chimera.system_vm` and writes a
   schema-1 receipt to `evidence/w5/` **only** when the guest actually printed

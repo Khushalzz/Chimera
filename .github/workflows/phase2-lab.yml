@@ -139,7 +139,7 @@ jobs:
           if-no-files-found: warn
 
   matrix-report:
-    needs: [lab-linux-x64, lab-linux-arm64, lab-windows, lab-macos]
+    needs: [lab-linux-x64, lab-linux-arm64, lab-windows, lab-macos, lab-w5-qemu-system, lab-w9-dosbox, lab-w7-ios-simulator]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -170,7 +170,6 @@ jobs:
 
   lab-w5-qemu-system:
     runs-on: ubuntu-24.04
-    continue-on-error: true
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -193,7 +192,6 @@ jobs:
 
   lab-w9-dosbox:
     runs-on: ubuntu-24.04
-    continue-on-error: true
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -216,8 +214,7 @@ jobs:
           if-no-files-found: warn
 
   lab-w7-ios-simulator:
-    runs-on: macos-latest
-    continue-on-error: true
+    runs-on: macos-15
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4

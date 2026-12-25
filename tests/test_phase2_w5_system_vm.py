@@ -5,11 +5,13 @@ execution evidence and never justify a ``Verified`` route status.
 """
 from __future__ import annotations
 
+import importlib.util
 import io
 import json
 import os
 from pathlib import Path
 import re
+import struct
 import subprocess
 import tempfile
 import unittest
@@ -537,6 +539,30 @@ class DispatchTests(unittest.TestCase):
             sv.dispatch_system_vm({"backend": "vmware"}, 5, trust_input=True)
         with self.assertRaisesRegex(ValueError, "plan must be a dict"):
             sv.dispatch_system_vm("not-a-plan", 5, trust_input=True)
+
+
+class LabFixtureTests(unittest.TestCase):
+    def test_multiboot_fixture_layout_checksum_and_offsets(self):
+        path = Path(__file__).resolve().parents[1] / "lab" / "w5" / "build_fixture.py"
+        spec = importlib.util.spec_from_file_location("chimera_lab_w5_build", path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        blob = mod.build_flat_binary()
+        self.assertEqual(len(blob), 89)
+        magic, flags, checksum, haddr, laddr, lend, bss_end, entry = struct.unpack_from("<8I", blob, 0)
+        self.assertEqual((magic, flags), (0x1BADB002, 0x00010000))
+        self.assertEqual((magic + flags + checksum) & 0xFFFFFFFF, 0)
+        self.assertEqual((haddr, laddr, lend, bss_end, entry),
+                         (0x100000, 0x100000, 0x100000 + 89, 0, 0x100020))
+        code = blob[32:67]
+        self.assertEqual(code[0:5], bytes.fromhex("bc00002000"))  # mov esp, 0x200000
+        self.assertEqual(code[10], 0xBE)  # mov esi, imm32
+        self.assertEqual(struct.unpack_from("<I", code, 11)[0], 0x100043)
+        self.assertEqual(code[15], 0xB9)  # mov ecx, imm32
+        self.assertEqual(struct.unpack_from("<I", code, 16)[0], len(mod.MARKER))
+        self.assertEqual(code[20:24], bytes.fromhex("aceee2fc"))  # lodsb; out; loop -> 24-4=20
+        self.assertEqual(code[32:35], bytes.fromhex("f4ebfd"))    # hlt; jmp -3 -> 35-3=32
+        self.assertEqual(blob[67:], b"CHIMERA_W5_SERIAL_OK\r\n")
 
 
 if __name__ == "__main__":

@@ -837,7 +837,7 @@ def _invoke(argv, timeout, *, env=None, max_bytes=MAX_CAPTURE_BYTES) -> dict:
                 result["returncode"] = 124
                 _terminate(proc)
                 try:
-                    proc.wait(timeout=CLEANUP_TIMEOUT)
+                    proc.wait(timeout=min(CLEANUP_TIMEOUT, 5.0))
                 except subprocess.TimeoutExpired:
                     pass
             out_file.seek(0)
@@ -875,7 +875,7 @@ def _bounded_json(text: str, what: str):
 
 # --------------------------------------------------------------------------- read-only discovery
 def _simctl_list(xcrun: str, env: dict, what: str, *extra: str) -> dict:
-    result = _invoke([xcrun, "simctl", "list", what, *extra, "--json"], 15.0,
+    result = _invoke([xcrun, "simctl", "list", what, *extra, "--json"], 60.0,
                      env=env, max_bytes=MAX_SIMCTL_JSON_BYTES)
     if result["error"]:
         raise ValueError(f"xcrun simctl list {what} failed: {result['error']}")
@@ -1210,7 +1210,7 @@ def plan_ios(path, host=None, *, guest_args=(), device_udid=None, runtime_id=Non
                 report["bundle_tree_sha256"] = _tree_hash(Path(summary["bundle_path"]))
                 install_path = report["artifact_path"]
                 report["install_path_resolved_at_run"] = False
-            launch_argv = ([xcrun, "simctl", "launch"] + (["--console-pty"] if expect_exit else [])
+            launch_argv = ([xcrun, "simctl", "launch"] + (["--console"] if expect_exit else [])
                            + [selection["udid"], bundle_id] + args)
             report["command"] = launch_argv
             report["steps"] = [
@@ -1363,7 +1363,8 @@ def _run_simulator(plan: dict, xcrun: str, env: dict, deadline: float, started: 
                    app_path: Path, observation: dict) -> int:
     udid = plan["udid"]
     bundle_id = plan["bundle_id"]
-    state_result = _invoke([xcrun, "simctl", "list", "devices", "--json"], 15.0,
+    state_result = _invoke([xcrun, "simctl", "list", "devices", "--json"],
+                           _remaining(deadline, 15.0),
                            env=env, max_bytes=MAX_SIMCTL_JSON_BYTES)
     if state_result["error"] or state_result["timed_out"] or state_result["returncode"] != 0:
         raise ValueError("could not re-read simulator state before booting; refusing to guess")
@@ -1391,6 +1392,7 @@ def _run_simulator(plan: dict, xcrun: str, env: dict, deadline: float, started: 
                       f"no other device is selected", file=sys.stderr)
                 return boot["returncode"] if boot["returncode"] > 0 else 1
             booted_by_chimera = True
+            observation["booted_by_chimera"] = True
             status = _invoke([xcrun, "simctl", "bootstatus", udid, "-b"],
                              _remaining(deadline, BOOTSTATUS_TIMEOUT), env=env)
             observation["bootstatus"] = {"returncode": status["returncode"],
@@ -1419,7 +1421,7 @@ def _run_simulator(plan: dict, xcrun: str, env: dict, deadline: float, started: 
 
         args = list(plan.get("guest_args") or ())
         if plan.get("expect_exit"):
-            argv = [xcrun, "simctl", "launch", "--console-pty", udid, bundle_id, *args]
+            argv = [xcrun, "simctl", "launch", "--console", udid, bundle_id, *args]
             launch = _invoke(argv, _remaining(deadline), env=env)
             observation["launch"] = {"argv": launch["argv"], "returncode": launch["returncode"],
                                      "timed_out": launch["timed_out"],
@@ -1433,7 +1435,7 @@ def _run_simulator(plan: dict, xcrun: str, env: dict, deadline: float, started: 
                 observation["marker_found"] = marker in (launch["stdout"] + launch["stderr"])
                 observation["observable_output_match"] = bool(observation["marker_found"])
             if launch["timed_out"]:
-                print("chimera: simctl launch --console-pty timed out; no retry or fallback",
+                print("chimera: simctl launch --console timed out; no retry or fallback",
                       file=sys.stderr)
                 return 124
             return launch["returncode"] if launch["returncode"] >= 0 else 128 - launch["returncode"]
@@ -1491,9 +1493,11 @@ def _run_simulator(plan: dict, xcrun: str, env: dict, deadline: float, started: 
         return 0
     finally:
         if plan.get("uninstall_after") and installed:
-            _invoke([xcrun, "simctl", "uninstall", udid, bundle_id], CLEANUP_TIMEOUT, env=env)
+            _invoke([xcrun, "simctl", "uninstall", udid, bundle_id],
+                    min(CLEANUP_TIMEOUT, 10.0), env=env)
         if booted_by_chimera:
-            _invoke([xcrun, "simctl", "shutdown", udid], CLEANUP_TIMEOUT, env=env)
+            _invoke([xcrun, "simctl", "shutdown", udid],
+                    min(CLEANUP_TIMEOUT, 10.0), env=env)
         observation["duration_seconds"] = round(time.monotonic() - started, 3)
 
 

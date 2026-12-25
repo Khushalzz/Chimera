@@ -2,7 +2,7 @@
 """Execute the W7 iOS Simulator lab app through chimera.ios_backend and emit a receipt.
 
 Only writes a receipt when a real simulator launch produced CHIMERA_IOS_SIM_OK and
-exited with status 0. Otherwise emits zero receipts.
+exited with status 0. Otherwise emits zero receipts and exits non-zero.
 """
 from __future__ import annotations
 
@@ -22,8 +22,12 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--app", required=True, type=Path, help="Built ChimeraLab.app directory")
     parser.add_argument("--expect-marker", default=MARKER)
+    parser.add_argument("--timeout", type=float, default=300.0,
+                        help="bounded end-to-end run budget in seconds (default 300)")
     parser.add_argument("--evidence-dir", type=Path, default=REPO_ROOT / "evidence" / "w7")
     args = parser.parse_args(argv)
+    if args.timeout <= 0:
+        parser.error("--timeout must be positive")
     if str(REPO_ROOT) not in sys.path:
         sys.path.insert(0, str(REPO_ROOT))
     from chimera.host import probe_host
@@ -32,10 +36,14 @@ def main(argv=None) -> int:
     plan = plan_ios(args.app, probe_host(), expect_exit=True, expect_marker=args.expect_marker)
     if not plan["admitted"]:
         print(f"chimera-w7: plan refused: {plan['reason']}; zero receipts emitted", file=sys.stderr)
-        return 0
-    obs = run_ios_detailed(plan, 120, trust_input=True)
+        return 1
+    obs = run_ios_detailed(plan, args.timeout, trust_input=True)
     if not obs.get("observable_output_match") or obs.get("exit_status") != 0:
-        print("chimera-w7: no genuine simulator execution observed; zero receipts emitted", file=sys.stderr)
+        stages = {k: obs.get(k) for k in
+                  ("device_state_at_start", "boot", "bootstatus", "install", "launch",
+                   "exit_status", "duration_seconds", "booted_by_chimera", "marker_found")}
+        print(json.dumps({"chimera-w7": "no genuine simulator execution observed; zero receipts emitted",
+                          "stages": stages}, indent=2, default=str), file=sys.stderr)
         return 1
     commit = subprocess.run(["git", "-C", str(REPO_ROOT), "rev-parse", "HEAD"],
                             capture_output=True, text=True, timeout=10, check=False).stdout.strip()

@@ -1,50 +1,51 @@
 #!/usr/bin/env python3
-"""Build the self-authored 16-bit bare-metal serial + isa-debug-exit probe.
+"""Build the self-authored 32-bit Multiboot v1 serial + isa-debug-exit probe.
 
-No assembler, external image or download is required: the short real-mode instruction
-sequence corresponding to ``lab/w5/guest_serial.asm`` is emitted directly as bytes.
-Binaries are written only to the caller's output directory and are never committed.
+QEMU x86 ``-kernel`` only boots Linux bzImage, Multiboot or PVH images; a raw 16-bit flat
+file is misparsed and fails before guest code runs. This emits a Multiboot v1 image with
+explicit load addresses (flags bit 16) matching ``lab/w5/guest_serial.asm`` in pure
+Python—no assembler, external image or download. Never commit the generated ``.bin``.
 """
 from __future__ import annotations
 
 import argparse
 import hashlib
+import struct
 from pathlib import Path
 
 MARKER = b"CHIMERA_W5_SERIAL_OK\r\n"
 EXPECTED_EXIT_STATUS = 1  # isa-debug-exit value 0 -> QEMU exit code (0 << 1) | 1
+LOAD_ADDR = 0x00100000
+HEADER_SIZE = 32
 
 
 def build_flat_binary() -> bytes:
     msg = MARKER
-    # FC            cld
-    # 8C C8         mov ax, cs
-    # 8E D8         mov ds, ax   (QEMU -kernel loads at CS=0x1000, DS=0; DS must equal CS)
-    # BE <u16>      mov si, msg_offset
-    # BA F8 03      mov dx, 0x03f8 (COM1)
-    # B9 <u16>      mov cx, msg_len
-    # AC            lodsb
-    # EE            out dx, al
-    # E2 FC         loop -4 (back to lodsb)
-    # BA F4 00      mov dx, 0x00f4 (isa-debug-exit)
-    # B0 00         mov al, 0
-    # EE            out dx, al
-    # F4            hlt
-    # EB FD         jmp -3 (back to hlt)
+    # 32-bit protected-mode entry (QEMU multiboot option ROM enters CS=0x8, DS=0x10, paging off).
     code = bytearray([
-        0xFC, 0x8C, 0xC8, 0x8E, 0xD8,
-        0xBE, 0x00, 0x00,  # patched with msg offset
-        0xBA, 0xF8, 0x03,
-        0xB9, 0x00, 0x00,  # patched with msg length
-        0xAC, 0xEE, 0xE2, 0xFC,
-        0xBA, 0xF4, 0x00,
-        0xB0, 0x00, 0xEE,
-        0xF4, 0xEB, 0xFD,
+        0xBC, 0x00, 0x00, 0x20, 0x00,  # mov esp, 0x200000 (own stack at 2 MiB)
+        0xBA, 0xF8, 0x03, 0x00, 0x00,  # mov edx, 0x03f8 (COM1)
+        0xBE, 0x00, 0x00, 0x00, 0x00,  # mov esi, msg_addr (imm32 at [11:15])
+        0xB9, 0x00, 0x00, 0x00, 0x00,  # mov ecx, msg_len (imm32 at [16:20])
+        0xAC, 0xEE, 0xE2, 0xFC,        # lodsb; out dx, al; loop -4 (back to lodsb at 20)
+        0xBA, 0xF4, 0x00, 0x00, 0x00,  # mov edx, 0x00f4 (isa-debug-exit)
+        0xB0, 0x00, 0xEE,              # mov al, 0; out dx, al
+        0xF4, 0xEB, 0xFD,              # hlt; jmp -3 (back to hlt at 32)
     ])
-    assert len(code) == 27
-    code[6:8] = len(code).to_bytes(2, "little")
-    code[12:14] = len(msg).to_bytes(2, "little")
-    return bytes(code) + msg
+    assert len(code) == 35
+    msg_addr = LOAD_ADDR + HEADER_SIZE + len(code)
+    code[11:15] = struct.pack("<I", msg_addr)
+    code[16:20] = struct.pack("<I", len(msg))
+    body = bytes(code) + msg
+    flags = 0x00010000  # MULTIBOOT_HEADER_HAS_ADDR: required for flat images in QEMU
+    header = struct.pack(
+        "<8I",
+        0x1BADB002, flags, (-(0x1BADB002 + flags)) & 0xFFFFFFFF,
+        LOAD_ADDR, LOAD_ADDR, LOAD_ADDR + HEADER_SIZE + len(body), 0,
+        LOAD_ADDR + HEADER_SIZE,
+    )
+    assert len(header) == HEADER_SIZE
+    return header + body
 
 
 def main(argv=None) -> int:

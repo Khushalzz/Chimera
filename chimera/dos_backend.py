@@ -218,9 +218,11 @@ def run_dos(plan, timeout, *, trust_input=False) -> int:
     if not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or not math.isfinite(timeout) or timeout <= 0:
         raise ValueError("timeout must be positive and finite")
     command = plan.get("command")
-    if not isinstance(command, list) or not command or not all(isinstance(c, str) and c for c in command):
+    if not isinstance(command, list) or len(command) < 2 or not all(isinstance(c, str) and c for c in command):
         raise ValueError("DOS plan has no valid argv")
     artifact = Path(plan["input"])
+    if command[1] != _program_name(artifact):
+        raise ValueError("DOS plan argv does not target the admitted 8.3 program")
     expected = plan.get("artifact_summary", {}).get("artifact_sha256")
     if not isinstance(expected, str) or _sha256(artifact) != expected:
         raise ValueError("DOS artifact sha256 changed since planning; refusing to execute")
@@ -234,7 +236,10 @@ def run_dos(plan, timeout, *, trust_input=False) -> int:
         config.write_text(config_text, encoding="utf-8")
         argv = [command[0], command[1], "-conf", str(config), *command[2:]]
         try:
+            # DOSBox resolves the positional program via stat() against its CWD; running in
+            # the artifact's parent directory makes 8.3 name -> MOUNT C <parent> deterministic.
             proc = subprocess.run(argv, env=env, stdin=subprocess.DEVNULL, shell=False,
+                                  cwd=str(artifact.resolve().parent),
                                   timeout=timeout, check=False)
             return proc.returncode if proc.returncode >= 0 else 128 - proc.returncode
         except subprocess.TimeoutExpired:

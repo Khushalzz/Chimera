@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Build a self-authored flat iOS Simulator .app bundle with Xcode command line tools.
-# No Xcode project / xcodegen required; nothing is signed, downloaded or installed.
+# No Xcode project / xcodegen required; only this self-authored fixture bundle is ad-hoc
+# signed before planning (Chimera's adapter never re-signs artifacts); nothing downloaded.
 set -euo pipefail
 OUT="${1:?usage: build_sim_app.sh <output-dir>}"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -29,4 +30,5 @@ cat > "$APP/Info.plist" <<'PLIST'
 </dict>
 </plist>
 PLIST
+codesign --force --sign - "$APP"
 echo "built $APP"

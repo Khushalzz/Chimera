@@ -66,10 +66,18 @@ def main(argv=None) -> int:
         )
         if not plan["admitted"]:
             print(f"chimera-w5: plan refused: {plan['reason']}; zero receipts emitted", file=sys.stderr)
-            return 0
+            return 1
         observed = sv.execute_system_vm(plan, 60, trust_input=True, keep_run_dir=False)
         if not observed.get("observable_output_match") or observed.get("exit_status") != EXPECTED_EXIT_STATUS:
-            print("chimera-w5: no genuine guest execution observed; zero receipts emitted", file=sys.stderr)
+            print(json.dumps({
+                "chimera-w5": "no genuine guest execution observed; zero receipts emitted",
+                "exit_status": observed.get("exit_status"),
+                "expected_exit_status": observed.get("expected_exit_status"),
+                "termination_reason": observed.get("termination_reason"),
+                "marker_observed": observed.get("marker_observed"),
+                "serial_excerpt": observed.get("serial_excerpt", "")[:500],
+                "stderr_excerpt": observed.get("stderr_excerpt", "")[:1000],
+            }), file=sys.stderr)
             return 1
         commit = subprocess.run(["git", "-C", str(REPO_ROOT), "rev-parse", "HEAD"],
                                 capture_output=True, text=True, timeout=10, check=False).stdout.strip()
@@ -87,7 +95,7 @@ def main(argv=None) -> int:
             "sandbox": "none",
             "artifact_path_hint": "lab/w5/guest_serial.asm",
             "artifact_sha256": hashlib.sha256(blob).hexdigest(),
-            "command": plan["command"],
+            "command": observed["command"],
             "expected_exit_status": EXPECTED_EXIT_STATUS,
             "exit_status": observed["exit_status"],
             "serial_excerpt": observed.get("serial_excerpt", ""),

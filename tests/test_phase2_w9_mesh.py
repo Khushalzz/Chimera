@@ -4,6 +4,7 @@ All fixtures are hand-encoded in temp dirs and all child calls are mocked. These
 are NOT live execution evidence and justify no 'Verified' label.
 """
 import hashlib
+import importlib.util
 import json
 import os
 import struct
@@ -290,10 +291,29 @@ class DosTests(unittest.TestCase):
             self.assertEqual(argv[2], "-conf")
             config_path = Path(argv[3])
             self.assertFalse(config_path.exists())  # cleaned up with TemporaryDirectory
+            self.assertEqual(Path(run.call_args.kwargs["cwd"]), p.resolve().parent)
             self.assertEqual(run.call_count, 1)
+        tampered = dict(plan, command=[plan["command"][0], "OTHER.COM", "-exit", "-noautoexec"])
+        with self.assertRaises(ValueError) as ctx:
+            dos_backend.run_dos(tampered, 10, trust_input=True)
+        self.assertIn("8.3 program", str(ctx.exception))
         with mock.patch.object(dos_backend.subprocess, "run",
                                side_effect=subprocess.TimeoutExpired([], 1)):
             self.assertEqual(dos_backend.run_dos(plan, 1, trust_input=True), 124)
+
+    def test_dos_fixture_writes_result_file_layout(self):
+        path = Path(__file__).resolve().parents[1] / "lab" / "w9" / "build_dos.py"
+        spec = importlib.util.spec_from_file_location("chimera_lab_build_dos", path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        blob = mod.build_com()
+        self.assertEqual(len(blob), 60)
+        self.assertEqual(int.from_bytes(blob[5:7], "little"), 30)
+        self.assertEqual(blob[7:9], b"\xcd\x21")  # int 21h intact, not overwritten by immediate
+        self.assertEqual(int.from_bytes(blob[14:16], "little"), len(mod.RESULT_BYTES))
+        self.assertEqual(int.from_bytes(blob[17:19], "little"), 41)
+        self.assertEqual(blob[30:41], b"RESULT.TXT\x00")
+        self.assertEqual(blob[41:], b"CHIMERA_W9_DOS_OK\r\n")
 
 
 class OsMeshTests(unittest.TestCase):

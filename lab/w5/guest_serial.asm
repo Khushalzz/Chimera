@@ -1,32 +1,40 @@
-; Self-authored 16-bit real-mode bare-metal probe for QEMU-system x86.
-; QEMU `-kernel` loads this flat binary at 0x10000 and jumps to it in real mode.
-; It writes "CHIMERA_W5_SERIAL_OK\r\n" to COM1 (0x3f8) and triggers
-; `-device isa-debug-exit,iobase=0xf4,iosize=0x04` with value 0, which makes
-; QEMU exit with status (0 << 1) | 1 == 1. No guest OS or disk image is needed.
+; Self-authored 32-bit Multiboot v1 bare-metal probe for QEMU-system x86 `-kernel`.
+; QEMU x86 -kernel requires Linux HdrS, Multiboot or PVH images (not raw 16-bit flat files).
+; Multiboot option ROM enters 32-bit protected mode (CS=0x8, DS=0x10, paging off, EAX=0x2BADB002)
+; and jumps to `entry` with our own stack set to 0x200000. It writes
+; "CHIMERA_W5_SERIAL_OK\r\n" to COM1 (0x3f8) and triggers isa-debug-exit on port 0xf4 with
+; value 0, which makes QEMU exit with status (0 << 1) | 1 == 1. No OS/disk image needed.
 ;
-; lab/w5/build_fixture.py emits the equivalent machine code directly in Python,
-; so an assembler is not required to build this fixture.
+; lab/w5/build_fixture.py emits the exact equivalent bytes in Python without an assembler.
 
-BITS 16
-ORG 0x0000
+BITS 32
+ORG 0x100000
 
-start:
-    cld
-    mov ax, cs
-    mov ds, ax          ; QEMU -kernel loads at CS=0x1000, DS=0
-    mov si, msg
-    mov dx, 0x03f8
-    mov cx, msg_len
+LOAD_ADDR equ 0x100000
+MB_MAGIC  equ 0x1BADB002
+MB_FLAGS  equ 0x00010000
+
+header_start:
+    dd MB_MAGIC, MB_FLAGS, -(MB_MAGIC + MB_FLAGS)
+    dd header_start, LOAD_ADDR, code_end, 0, entry
+
+entry:
+    mov esp, 0x200000
+    mov edx, 0x03f8
+    mov esi, msg
+    mov ecx, msg_len
 .next:
     lodsb
     out dx, al
     loop .next
-    mov dx, 0x00f4
-    xor al, al
+    mov edx, 0x00f4
+    mov al, 0
     out dx, al
 .halt:
     hlt
     jmp .halt
 
-msg db "CHIMERA_W5_SERIAL_OK", 13, 10
+msg:
+    db "CHIMERA_W5_SERIAL_OK", 13, 10
 msg_len equ $ - msg
+code_end:
