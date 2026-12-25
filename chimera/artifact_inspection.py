@@ -1,0 +1,400 @@
+"""Optional, non-executing supplemental inspection for routing.
+
+Metadata and direct import/load-command fingerprints are hints, not proof of
+loadability, OS compatibility, graphics use, or complete dependencies.
+"""
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+import os
+import re
+import stat
+import struct
+import subprocess
+import zipfile
+
+from .metadata import (
+    APK_ARCHES, FAT, MACH_CPUS, THIN, MetadataError, _need, classify_binary,
+)
+
+_MAX_TABLE = 16 * 1024 * 1024
+_MAX_PE = 256 * 1024 * 1024
+
+
+@dataclass(frozen=True)
+class TargetSpec:
+    format: str
+    architectures: tuple[str, ...]
+    abi: str
+    kind: str
+    bits: int | None
+    endian: str | None
+    target_os: str | None = None
+    interpreter: str | None = None
+    dependencies: tuple[str, ...] | None = None
+    graphics_apis: tuple[str, ...] | None = None
+    package_name: str | None = None
+    native_abis: tuple[str, ...] | None = None
+    platforms: tuple[str, ...] = ()
+    details: dict = field(default_factory=dict)
+    warnings: tuple[str, ...] = ()
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+def _cstring(buf: bytes, off: int = 0) -> str:
+    if not 0 <= off < len(buf):
+        raise MetadataError("invalid string-table index")
+    end = buf.find(b"\0", off)
+    if end < 0 or end - off > 4096:
+        raise MetadataError("unterminated/oversized metadata string")
+    if end == off:
+        raise MetadataError("empty metadata string")
+    return buf[off:end].decode("utf-8", "backslashreplace")
+
+
+def _graphics(dependencies: tuple[str, ...] | None) -> tuple[str, ...] | None:
+    if dependencies is None:
+        return None
+    apis = set()
+    for dependency in dependencies:
+        # Match direct library/import names, not arbitrary binary strings.
+        name = dependency.replace("\\", "/").lower().rsplit("/", 1)[-1]
+        full = dependency.lower()
+        if re.match(r"^d3d(8|9|10|11|12)(?:core)?\.dll$", name):
+            apis.add("Direct3D " + re.match(r"^d3d(\d+)", name).group(1))
+        if name == "dxgi.dll":
+            apis.add("DXGI")
+        if name == "d2d1.dll":
+            apis.add("Direct2D")
+        if re.match(r"^(?:lib)?vulkan(?:[-.]|$)", name) or "moltenvk" in name:
+            apis.add("Vulkan")
+        if (name == "opengl32.dll" or re.match(r"^lib(?:gl|glx|opengl)\.so(?:\.|$)", name)
+                or "/opengl.framework/" in full):
+            apis.add("OpenGL")
+        if re.match(r"^(?:lib)?egl(?:\.|$)", name):
+            apis.add("EGL")
+        if re.match(r"^(?:lib)?gles(?:v[123])?(?:[_a-z0-9]*)\.", name):
+            apis.add("OpenGL ES")
+        if "/metal.framework/" in full or name == "metal":
+            apis.add("Metal")
+    return tuple(sorted(apis))
+
+
+def _elf(f, size: int, meta) -> dict:
+    p = "<" if meta.endian == "little" else ">"
+    is64 = meta.bits == 64
+    efmt = struct.Struct(p + ("16sHHIQQQIHHHHHH" if is64 else "16sHHIIIIIHHHHHH"))
+    header = efmt.unpack(_need(f, 0, efmt.size, size))
+    phoff, phentsize, phnum = header[5], header[9], header[10]
+    if phnum > 4096:
+        raise MetadataError("oversized ELF program-header table")
+    pfmt = struct.Struct(p + ("IIQQQQQQ" if is64 else "IIIIIIII"))
+    loads = []
+    interp = None
+    dynamic = None
+    for i in range(phnum):
+        fields = pfmt.unpack(_need(f, phoff + i * phentsize, pfmt.size, size))
+        if is64:
+            typ, _, off, va, _, filesz, memsz, _ = fields
+        else:
+            typ, off, va, _, filesz, memsz, _, _ = fields
+        if typ not in (1, 2, 3):
+            continue
+        if off > size or filesz > size - off or filesz > memsz and typ == 1:
+            raise MetadataError("ELF program segment exceeds file/memory")
+        if typ == 1:
+            loads.append((va, off, filesz))
+        elif typ == 3:
+            if interp is not None or not 2 <= filesz <= 4096:
+                raise MetadataError("invalid/multiple PT_INTERP")
+            raw = _need(f, off, filesz, size)
+            if raw[-1:] != b"\0" or b"\0" in raw[:-1]:
+                raise MetadataError("malformed PT_INTERP string")
+            interp = _cstring(raw)
+        else:
+            if dynamic is not None:
+                raise MetadataError("multiple PT_DYNAMIC segments")
+            dynamic = (off, filesz)
+
+    deps = ()
+    if dynamic is not None:
+        off, extent = dynamic
+        fmt = struct.Struct(p + ("qQ" if is64 else "iI"))
+        if extent < fmt.size or extent % fmt.size or extent > _MAX_TABLE:
+            raise MetadataError("invalid/oversized PT_DYNAMIC segment")
+        raw = _need(f, off, extent, size)
+        needed = []
+        strtab = strsz = None
+        terminated = False
+        for tag, value in fmt.iter_unpack(raw):
+            if tag == 0:
+                terminated = True
+                break
+            if tag == 1:  # DT_NEEDED
+                if len(needed) >= 4096:
+                    raise MetadataError("too many DT_NEEDED entries")
+                needed.append(value)
+            elif tag == 5:  # DT_STRTAB
+                if strtab is not None and strtab != value:
+                    raise MetadataError("inconsistent DT_STRTAB")
+                strtab = value
+            elif tag == 10:  # DT_STRSZ
+                if strsz is not None and strsz != value:
+                    raise MetadataError("inconsistent DT_STRSZ")
+                strsz = value
+        if not terminated:
+            raise MetadataError("PT_DYNAMIC has no DT_NULL")
+        if needed:
+            if strtab is None or strsz is None or not 1 <= strsz <= _MAX_TABLE:
+                raise MetadataError("missing/oversized dynamic string table")
+            offsets = {off + strtab - va for va, off, extent in loads
+                       if va <= strtab and strtab - va <= extent
+                       and strsz <= extent - (strtab - va)}
+            if len(offsets) != 1:
+                raise MetadataError("dynamic string table is not uniquely file-backed")
+            strings = _need(f, offsets.pop(), strsz, size)
+            deps = tuple(dict.fromkeys(_cstring(strings, i) for i in needed))
+
+    target_os = None
+    if "GNU/Linux hint" in meta.abi:
+        target_os = "linux"
+    elif "FreeBSD hint" in meta.abi:
+        target_os = "freebsd"
+    # OSABI 0 does not identify an OS; infer only conventional interpreter hints.
+    elif interp:
+        loader = interp.rsplit("/", 1)[-1]
+        if loader.startswith(("ld-linux", "ld-musl")):
+            target_os = "linux"
+        elif loader == "ld-elf.so.1":
+            target_os = "freebsd"
+    return {
+        "target_os": target_os, "interpreter": interp,
+        "dependencies": deps,
+        "details": {
+            "interpreter_status": "present" if interp else "absent",
+            "dependency_source": "PT_DYNAMIC/DT_NEEDED" if dynamic else "no PT_DYNAMIC",
+        },
+    }
+
+
+def _pe(path: Path, size: int, meta) -> dict:
+    target_os = None
+    if meta.abi.startswith("Windows "):
+        target_os = "windows"
+    elif meta.abi.startswith("EFI "):
+        target_os = "uefi"
+    result = {"target_os": target_os,
+              "details": {"dependency_source": "unavailable"}}
+    warnings = []
+    if size > _MAX_PE:
+        warnings.append("PE import scan omitted: file exceeds 256 MiB limit")
+        result["warnings"] = tuple(warnings)
+        return result
+    try:
+        import pefile
+    except ImportError:
+        result["warnings"] = ("PE import scan unavailable: install optional requirements-inspect.txt (pefile)",)
+        return result
+    pe = None
+    try:
+        pe = pefile.PE(str(path), fast_load=True)
+        normal = pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_IMPORT"]
+        delayed = pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT"]
+        pe.parse_data_directories(directories=[normal, delayed])
+        deps = []
+        count_by_type = {}
+        for ident, attr in ((normal, "DIRECTORY_ENTRY_IMPORT"),
+                            (delayed, "DIRECTORY_ENTRY_DELAY_IMPORT")):
+            items = getattr(pe, attr, None)
+            dirs = pe.OPTIONAL_HEADER.DATA_DIRECTORY
+            if len(dirs) > ident and dirs[ident].VirtualAddress and not items:
+                raise MetadataError(f"PE {attr} declared but not parsed")
+            items = items or ()
+            if len(items) > 4096:
+                raise MetadataError("too many PE import descriptors")
+            for entry in items:
+                name = entry.dll
+                if not isinstance(name, bytes) or not 1 <= len(name) <= 4096:
+                    raise MetadataError("invalid PE DLL import name")
+                deps.append(name.decode("ascii", "backslashreplace"))
+            count_by_type[attr] = len(items)
+        # DLL names are case-insensitive on Windows.
+        deps = tuple(dict.fromkeys(name.lower() for name in deps))
+        result.update(dependencies=deps, details={
+            "dependency_source": "pefile normal and delay-load DLL imports",
+            "pefile_version": pefile.__version__, "descriptor_counts": count_by_type})
+    except (OSError, ValueError, pefile.PEFormatError, MetadataError, AttributeError,
+            IndexError, struct.error) as exc:
+        warnings.append(f"PE DLL import scan incomplete: {exc}")
+    finally:
+        if pe is not None:
+            pe.close()
+    result["warnings"] = tuple(warnings)
+    return result
+
+
+_PLATFORMS = {
+    1: "macos", 2: "ios", 3: "tvos", 4: "watchos", 5: "bridgeos",
+    6: "mac-catalyst", 7: "ios-simulator", 8: "tvos-simulator",
+    9: "watchos-simulator", 10: "driverkit", 11: "visionos",
+    12: "visionos-simulator",
+}
+_LEGACY_PLATFORMS = {0x24: "macos", 0x25: "ios", 0x2f: "tvos", 0x30: "watchos"}
+_DYLIB_LOADS = {0x0c, 0x80000018, 0x8000001f, 0x20, 0x80000023}
+
+
+def _mach_slice(f, offset: int, extent: int, size: int) -> dict:
+    magic = _need(f, offset, 4, size)
+    p, bits = THIN[magic]
+    n = 32 if bits == 64 else 28
+    cpu, _, _, ncmds, sizeofcmds, _ = struct.unpack_from(
+        p + "6I", _need(f, offset, n, size), 4)
+    if n + sizeofcmds > extent:
+        raise MetadataError("Mach-O load commands outside slice")
+    data = _need(f, offset + n, sizeofcmds, size)
+    pos = 0
+    deps = []
+    platforms = []
+    interp = None
+    min_os = None
+    for _ in range(ncmds):
+        cmd, length = struct.unpack_from(p + "II", data, pos)
+        block = data[pos:pos+length]
+        if cmd in _DYLIB_LOADS or cmd == 0x0e:
+            minimum = 24 if cmd in _DYLIB_LOADS else 12
+            if length < minimum:
+                raise MetadataError("truncated Mach-O load command string fields")
+            name_off = struct.unpack_from(p+"I", block, 8)[0]
+            if name_off < minimum:
+                raise MetadataError("invalid Mach-O load command string offset")
+            name = _cstring(block, name_off)
+            if cmd == 0x0e:
+                if interp is not None:
+                    raise MetadataError("multiple LC_LOAD_DYLINKER commands")
+                interp = name
+            else:
+                deps.append(name)
+        elif cmd == 0x32:  # LC_BUILD_VERSION
+            if length < 24:
+                raise MetadataError("truncated LC_BUILD_VERSION")
+            platform_id, minver, _, nt = struct.unpack_from(p + "4I", block, 8)
+            if 24 + nt * 8 > length:
+                raise MetadataError("LC_BUILD_VERSION tools exceed command")
+            platforms.append(_PLATFORMS.get(platform_id, f"unknown-{platform_id}"))
+            min_os = f"{minver>>16}.{(minver>>8)&255}.{minver&255}"
+        elif cmd in _LEGACY_PLATFORMS:
+            if length < 16:
+                raise MetadataError("truncated LC_VERSION_MIN command")
+            platforms.append(_LEGACY_PLATFORMS[cmd])
+            minver = struct.unpack_from(p+"I", block, 8)[0]
+            min_os = f"{minver>>16}.{(minver>>8)&255}.{minver&255}"
+        pos += length
+    return {
+        "arch": MACH_CPUS.get(cpu, (f"unknown-mach-{cpu}", None))[0],
+        "platforms": tuple(dict.fromkeys(platforms)),
+        "minimum_os": min_os, "interpreter": interp,
+        "dependencies": tuple(dict.fromkeys(deps)),
+    }
+
+
+def _mach(f, size: int) -> dict:
+    magic = _need(f, 0, 4, size)
+    slices = []
+    if magic in THIN:
+        slices.append(_mach_slice(f, 0, size, size))
+    else:
+        p, bits = FAT[magic]
+        count = struct.unpack(p + "I", _need(f, 4, 4, size))[0]
+        entry = struct.Struct(p + ("IIQQII" if bits == 64 else "IIIII"))
+        for i in range(count):
+            _, _, off, extent, *_ = entry.unpack(_need(f, 8 + i*entry.size, entry.size, size))
+            slices.append(_mach_slice(f, off, extent, size))
+    platforms = tuple(dict.fromkeys(v for s in slices for v in s["platforms"]))
+    interp = {s["interpreter"] for s in slices}
+    target_os = platforms[0] if (len(platforms) == 1 and
+                                 all(s["platforms"] for s in slices)
+                                 and not platforms[0].startswith("unknown-")) else None
+    return {"platforms": platforms, "target_os": target_os,
+            "interpreter": next(iter(interp)) if len(interp) == 1 else None,
+            "dependencies": tuple(dict.fromkeys(d for s in slices for d in s["dependencies"])),
+            "details": {"dependency_source": "Mach-O LC_LOAD_DYLIB family (union; see slices)",
+                        "slices": slices}}
+
+
+def _apk(path: Path, aapt2: str | Path | None) -> dict:
+    with zipfile.ZipFile(path) as z:
+        names = z.namelist()  # Already bounded/validated by classify_binary.
+        libs = tuple(sorted(name for name in names if len(name.split("/")) == 3
+                            and name.startswith("lib/") and name.endswith(".so")))
+        native_abis = tuple(sorted({name.split("/")[1] for name in libs}))
+        dex = tuple(sorted(name for name in names if re.fullmatch(r"classes(?:\d+)?\.dex", name)))
+    details = {"native_libraries_from_filenames": libs, "dex_filenames": dex,
+               "known_native_abis": tuple(a for a in native_abis if a in APK_ARCHES),
+               "package_source": "unknown"}
+    result = {"target_os": "android", "native_abis": native_abis, "details": details}
+    warnings = []
+    if not native_abis:
+        warnings.append("No conventional lib/<ABI>/*.so entries; this does not prove universal ABI compatibility")
+    if any(a not in APK_ARCHES for a in native_abis):
+        warnings.append("APK has unrecognized native ABI directory names")
+    if aapt2 is None:
+        warnings.append("APK manifest/package not decoded; provide explicit trusted aapt2 path")
+    else:
+        try:
+            tool = Path(aapt2).resolve(strict=True)
+            proc = subprocess.run([str(tool), "dump", "badging", str(path.resolve())],
+                                  capture_output=True, text=True, errors="replace",
+                                  timeout=20, check=False)
+            if proc.returncode:
+                raise MetadataError(f"aapt2 exited {proc.returncode}")
+            # Parse only the tool's package hints, never treat aapt2 as a signer.
+            for line in proc.stdout.splitlines():
+                match = re.match(r"package: name='([A-Za-z0-9_.]+)'", line)
+                if match:
+                    result["package_name"] = match.group(1)
+                    details["package_source"] = "aapt2 dump badging (unverified manifest)"
+                sdk = re.fullmatch(r"(sdkVersion|targetSdkVersion):'([0-9]+)'", line)
+                if sdk:
+                    details[sdk.group(1)] = int(sdk.group(2))
+            if "package_name" not in result:
+                warnings.append("aapt2 did not return a package name")
+        except (OSError, ValueError, subprocess.TimeoutExpired, MetadataError) as exc:
+            warnings.append(f"APK manifest inspection incomplete: {exc}")
+    result["warnings"] = tuple(warnings)
+    return result
+
+
+def inspect_artifact(path: str | Path, *, aapt2: str | Path | None = None) -> TargetSpec:
+    """Classify and inspect without launching the guest, resolving its imports,
+    decompressing native APK libraries, or mapping executable pages.
+
+    Unsupported supplemental metadata becomes an explicit warning and unknown
+    value. Malformed base metadata still raises MetadataError.
+    """
+    path = Path(path)
+    meta = classify_binary(path)
+    extra = {}
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_BINARY", 0) |
+                     getattr(os, "O_NONBLOCK", 0))
+        with os.fdopen(fd, "rb") as f:
+            st = os.fstat(f.fileno())
+            if not stat.S_ISREG(st.st_mode):
+                raise MetadataError("input not a regular file")
+            if meta.format == "ELF":
+                extra = _elf(f, st.st_size, meta)
+            elif meta.format == "PE":
+                extra = _pe(path, st.st_size, meta)
+            elif meta.format == "Mach-O":
+                extra = _mach(f, st.st_size)
+            elif meta.format == "APK":
+                extra = _apk(path, aapt2)
+    except (OSError, MetadataError, ValueError, struct.error, KeyError, zipfile.BadZipFile) as exc:
+        extra = {"warnings": (f"supplemental inspection incomplete: {exc}",)}
+    extra["graphics_apis"] = _graphics(extra.get("dependencies"))
+    dependency_note = "Direct dependency/graphics fingerprint only; dynamic and transitive use can be absent"
+    extra["warnings"] = (*extra.get("warnings", ()), dependency_note)
+    return TargetSpec(**asdict(meta), **extra)
