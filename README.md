@@ -43,6 +43,14 @@ Use fresh output directories. The builder compiles and strips the owned x86 game
 
 The same regression file also contains a self-authored **MiniVM** demonstrator: a fixed-ROM, CHIP-8-inspired interpreter with four actual display updates, collision results `0,0,0,1` and final `VM halted\n`, exit 0. Tests compare the original guest, independent Python oracle, AOT target executions and native-block DBT. No external ROMs, proprietary titles or arbitrary CHIP-8 compatibility.
 
+### QOI image encoding from a stripped binary
+
+```sh
+python -m scripts.build_qoi --out tile-demo
+```
+
+Encode an 8×8 RGBA tile with the upstream MIT-licensed QOI encoder. The builder checks all 64 pixels with an independent decoder and compares complete QOI files across native, CHIMERA IR, DBT and three AOT targets. [Input format, provenance and CLI examples](examples/qoi/README.md) explain how to encode your own tile.
+
 ### Small cross-ISA AOT smoke test
 
 ```sh
