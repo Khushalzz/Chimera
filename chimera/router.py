@@ -40,7 +40,9 @@ class ExecutionPlan:
         if wine:
             report.update(wine)
         report.update(admitted=self.backend is not None, requires_trust=True)
-        if not self.gpu:
+        if self.gpu:
+            report["child_env_overrides"] = self.gpu["preflight"]["child_env_overrides"]
+        else:
             report.pop("gpu")
         return report
 
@@ -82,14 +84,17 @@ def route(target: TargetSpec, host: HostSpec, *, guest_args=(), sysroot=None):
                 return reject("wsl2", "cannot verify WSL2 distribution registry", "unverified")
             if not target.distro or target.distro not in host.wsl2:
                 return reject("wsl2", r"use \\\\wsl.localhost\DISTRO\path in a registered WSL2 distribution")
-            if not matching:
-                return reject("wsl2", "foreign ISA inside WSL2 needs a separate Linux runtime")
             # Apply the same executable-entry and program-header checks as on Linux.
             try:
                 guest = elf_metadata(src)
                 distro_bin = Path(src.anchor) / "usr" / "bin" / "env"
-                if elf_metadata(distro_bin)["guest_arch"] != guest["guest_arch"]:
-                    return reject("wsl2", "guest ISA differs from distribution /usr/bin/env")
+                distro_isa = elf_metadata(distro_bin)["guest_arch"]
+                if distro_isa != guest["guest_arch"]:
+                    from .wsl_chain import plan_chain
+                    prefix = (host.tools["wsl2"], "--distribution", target.distro, "--exec")
+                    command, sysroot = plan_chain(prefix, target, guest, distro_isa, guest_args)
+                    return choose("wsl2+qemu", command,
+                                  "Foreign ELF via local WSL2 and QEMU-user. Distribution tools checked paths before launch.")
             except (OSError, ValueError) as exc:
                 return reject("wsl2", str(exc))
             command = (host.tools["wsl2"], "--distribution", target.distro,
@@ -125,6 +130,17 @@ def route(target: TargetSpec, host: HostSpec, *, guest_args=(), sysroot=None):
                 return reject(backend, plan["reason"],
                               "missing" if target.interpreter and not matching and not sysroot
                               else "incompatible")
+            if backend == "native":
+                from .gpu_capabilities import automatic_preflight, vulkan_fingerprint
+                fingerprint = vulkan_fingerprint(src, target.graphics_apis)
+                if fingerprint:
+                    gpu = automatic_preflight()
+                    gpu["target_fingerprint"] = fingerprint
+                    policy = gpu["preflight"]
+                    if policy["selection"] == "undetermined":
+                        return replace(reject(backend, policy["reason"], "unverified"), gpu=gpu)
+                    reason = plan["reason"] + ". " + policy["reason"]
+                    return replace(choose(backend, plan["command"], reason), gpu=gpu)
             return choose(backend, plan["command"], plan["reason"])
         if host.os == "Darwin":
             pending("muvm", "muvm")
@@ -192,9 +208,9 @@ def main(argv):
         if plan.wine:
             from .wine import run_wine
             return run_wine(plan.wine, opt.timeout)
-        return _child_status(list(plan.command), opt.timeout, qemu=plan.backend == "qemu",
+        return _child_status(list(plan.command), opt.timeout, qemu=plan.backend in ("qemu", "wsl2+qemu"),
                              gpu=bool(plan.gpu),
-                             child_env_overrides=plan.gpu["child_env_overrides"] if plan.gpu else None)
+                             child_env_overrides=plan.gpu["preflight"]["child_env_overrides"] if plan.gpu else None)
     except (OSError, ValueError, RuntimeError) as exc:
         print(f"chimera: {exc}", file=sys.stderr)
         return 1

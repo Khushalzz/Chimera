@@ -75,3 +75,47 @@ enumeration is independent evidence, not a Windows executable launch proof.
 
 Tests: 9 GPU tests passed; existing runner suite passed 4 tests, skipped 2
 QEMU-user foreign-ISA cases because binaries not installed in PATH.
+
+## Automatic router integration (zero backend/GPU flags)
+
+The separate High-router snapshot uses the existing ELF DT_NEEDED
+Vulkan graphics fingerprint for direct library use. The extracted Noble
+vulkaninfo and vkcube binaries both use dynamic loading, so neither has
+libvulkan as a direct dependency. An exact size and SHA256 match of those
+two vetted executables provides a narrow secondary fingerprint. No
+arbitrary strings or dynamic/transitive-use inference.
+
+On matching native Linux Vulkan candidates, the automatic router tries
+the trusted installed system vulkaninfo; if absent, an environment can
+provision the exact pinned extracted binary once:
+
+    export CHIMERA_VERIFIED_VULKANINFO=/tmp/chimera-dot-gpu-tools/extract/usr/bin/vulkaninfo
+
+The proof provisioned that variable only for its own process environment;
+no persistent config, system install or global driver/environment change.
+The application is still unsandboxed and requires --trust-input.
+
+    tool=/tmp/chimera-dot-gpu-tools/extract/usr/bin/vulkaninfo
+    cube=/tmp/chimera-dot-gpu-tools/extract/usr/bin/vkcube
+    python -m chimera explain "$tool" -- --summary
+    python -m chimera run "$tool" --trust-input --timeout 15 -- --summary
+    python -m chimera run "$cube" --trust-input --timeout 15 -- --c 1 --width 128 --height 128 --suppress_popups
+
+Actual automatic proof (isolated High router snapshot, zero backend,
+sysroot, or GPU flags):
+
+- explain exit 0: native, executes_guest false, exact vetted Ubuntu
+  artifact fingerprint, automatic policy selected software-only Lavapipe,
+  child override VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json.
+- Vulkan summary run exit 0, instance 1.3.275, llvmpipe (LLVM 20.1.2, 256
+  bits), CPU device type, Vulkan API 1.4.318, Mesa 25.2.8.
+- Real cube run exit 0, one bounded frame:
+
+      Selected GPU 0: llvmpipe (LLVM 20.1.2, 256 bits), type: Cpu
+
+The selection is automatic before launch, not a crash-retry or synthetic
+success. If the trusted diagnostic is unavailable or inconclusive, the
+Vulkan plan fails closed. If integrated/discrete hardware is enumerated,
+the hardware preflight takes precedence; a virtual GPU is labeled
+separately, not claimed to be physical hardware. No API bridge is
+implemented by this route; bridge artifact evidence is unverified.

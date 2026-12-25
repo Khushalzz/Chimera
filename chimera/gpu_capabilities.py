@@ -446,6 +446,50 @@ def preflight(*, probe=False, allow_lavapipe=False, icd_dirs=(), bridge_roots=No
             "scope": "Discovery and optional system device enumeration only; no API translation, GPU execution or compatibility guarantee"}
 
 
+# Official Ubuntu noble vulkan-tools 1.3.275.0+dfsg1-1 amd64 executables
+# resolve Vulkan dynamically, so DT_NEEDED deliberately does not list it.
+# Exact package-vetted identity is a narrow hint, not generic dlopen analysis.
+VETTED_VULKAN_ARTIFACTS = {
+    649712: "f850851cd176c646851f42287902d5ee737849f275c1a64cb319b4985bdfbb4c",
+    280920: "14785e71ea04584c4ef4b29b8ea17e7d8f988755d144feefa86e711f201a2b1d",
+}
+
+
+def vulkan_fingerprint(path: Path, graphics_apis) -> str | None:
+    if "Vulkan" in (graphics_apis or ()):
+        return "direct Vulkan library/import metadata fingerprint"
+    try:
+        if not _file(path):
+            return None
+        size = path.stat().st_size
+        expected = VETTED_VULKAN_ARTIFACTS.get(size)
+        if expected is None:
+            return None
+        with path.open("rb") as f:
+            data = f.read(size + 1)
+        if len(data) == size and hashlib.sha256(data).hexdigest() == expected:
+            return "exact vetted Ubuntu vulkan-tools artifact fingerprint (dynamic loading)"
+    except OSError:
+        pass
+    return None
+
+
+def automatic_preflight() -> dict:
+    # A caller may provision one trusted diagnostic path for the environment;
+    # it must match the pinned executable digest. Prefer installed system tool.
+    system, arch = platform.system(), host_architecture()
+    dirs = _system_library_dirs(system, arch)
+    configured = os.environ.get("CHIMERA_VERIFIED_VULKANINFO")
+    if not configured:
+        cached = Path(__file__).resolve().parents[1] / "build" / "vulkaninfo"
+        configured = str(cached) if cached.is_file() else None
+    extracted = Path(configured) if configured and _system_vulkaninfo(system, dirs) is None else None
+    report = preflight(probe=True, allow_lavapipe=True, extracted_probe=extracted)
+    if report["preflight"]["selection"] == "lavapipe-software-preflight":
+        report["preflight"]["reason"] = "Automatic policy selected unique trusted Lavapipe before launch after software-only enumeration; child-only override, no retry."
+    return report
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--probe", action="store_true", help="Explicitly run trusted installed system vulkaninfo --summary (loads system drivers)")
