@@ -1,0 +1,1148 @@
+{
+  "compiler": "gcc (Debian 14.2.0-19) 14.2.0",
+  "host": "x86_64",
+  "observation": "50 alternating warm launches each, process startup and capture included, static libc text included; no compilation time; no speedup generalization",
+  "fixtures": [
+    {
+      "fixture": "crc32",
+      "gcc_optimization": "O1",
+      "dynamic_calls": false,
+      "changed_blocks": 14,
+      "proof_status_counts": {
+        "PROVEN_EQUIVALENT": 14,
+        "COUNTEREXAMPLE": 0,
+        "UNSUPPORTED": 0
+      },
+      "proof_records": [
+        {
+          "pc": "0x401000",
+          "context": [],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": []
+        },
+        {
+          "pc": "0x401002",
+          "context": [],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": []
+        },
+        {
+          "pc": "0x401004",
+          "context": [],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": []
+        },
+        {
+          "pc": "0x401007",
+          "context": [],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": []
+        },
+        {
+          "pc": "0x40100a",
+          "context": [],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": []
+        },
+        {
+          "pc": "0x40100d",
+          "context": [],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": []
+        },
+        {
+          "pc": "0x401037",
+          "context": [
+            "0x401015"
+          ],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": []
+        },
+        {
+          "pc": "0x401044",
+          "context": [
+            "0x401015"
+          ],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": []
+        },
+        {
+          "pc": "0x401047",
+          "context": [
+            "0x401015"
+          ],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": []
+        },
+        {
+          "pc": "0x401049",
+          "context": [
+            "0x401015"
+          ],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": []
+        },
+        {
+          "pc": "0x40104e",
+          "context": [
+            "0x401015"
+          ],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": []
+        },
+        {
+          "pc": "0x401050",
+          "context": [
+            "0x401015"
+          ],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": [
+            "ZF"
+          ]
+        },
+        {
+          "pc": "0x401055",
+          "context": [
+            "0x401015"
+          ],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": []
+        },
+        {
+          "pc": "0x401058",
+          "context": [
+            "0x401015"
+          ],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": [
+            "ZF"
+          ]
+        }
+      ],
+      "metrics": [
+        {
+          "variant": "baseline",
+          "c_loc": 462,
+          "text_bytes": 479609,
+          "samples": 50,
+          "median_process_ms": 0.731236
+        },
+        {
+          "variant": "verified",
+          "c_loc": 322,
+          "text_bytes": 479609,
+          "samples": 50,
+          "median_process_ms": 0.685253
+        }
+      ]
+    },
+    {
+      "fixture": "crc32",
+      "gcc_optimization": "O2",
+      "dynamic_calls": false,
+      "changed_blocks": 15,
+      "proof_status_counts": {
+        "PROVEN_EQUIVALENT": 15,
+        "COUNTEREXAMPLE": 0,
+        "UNSUPPORTED": 0
+      },
+      "proof_records": [
+        {
+          "pc": "0x401000",
+          "context": [],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": []
+        },
+        {
+          "pc": "0x401002",
+          "context": [],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": []
+        },
+        {
+          "pc": "0x401004",
+          "context": [],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": []
+        },
+        {
+          "pc": "0x401007",
+          "context": [],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": []
+        },
+        {
+          "pc": "0x40100a",
+          "context": [],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": []
+        },
+        {
+          "pc": "0x40100d",
+          "context": [],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": []
+        },
+        {
+          "pc": "0x401020",
+          "context": [
+            "0x401015"
+          ],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": []
+        },
+        {
+          "pc": "0x40103a",
+          "context": [
+            "0x401015"
+          ],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": []
+        },
+        {
+          "pc": "0x401062",
+          "context": [
+            "0x401015"
+          ],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": []
+        },
+        {
+          "pc": "0x401065",
+          "context": [
+            "0x401015"
+          ],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": []
+        },
+        {
+          "pc": "0x401069",
+          "context": [
+            "0x401015"
+          ],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": []
+        },
+        {
+          "pc": "0x40106e",
+          "context": [
+            "0x401015"
+          ],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": []
+        },
+        {
+          "pc": "0x401070",
+          "context": [
+            "0x401015"
+          ],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": [
+            "ZF"
+          ]
+        },
+        {
+          "pc": "0x401075",
+          "context": [
+            "0x401015"
+          ],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": []
+        },
+        {
+          "pc": "0x401078",
+          "context": [
+            "0x401015"
+          ],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": [
+            "ZF"
+          ]
+        }
+      ],
+      "metrics": [
+        {
+          "variant": "baseline",
+          "c_loc": 475,
+          "text_bytes": 479609,
+          "samples": 50,
+          "median_process_ms": 0.701317
+        },
+        {
+          "variant": "verified",
+          "c_loc": 325,
+          "text_bytes": 479609,
+          "samples": 50,
+          "median_process_ms": 0.66951
+        }
+      ]
+    },
+    {
+      "fixture": "sort",
+      "gcc_optimization": "O1",
+      "dynamic_calls": false,
+      "changed_blocks": 14,
+      "proof_status_counts": {
+        "PROVEN_EQUIVALENT": 14,
+        "COUNTEREXAMPLE": 0,
+        "UNSUPPORTED": 6
+      },
+      "proof_records": [
+        {
+          "pc": "0x401000",
+          "context": [],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": []
+        },
+        {
+          "pc": "0x401002",
+          "context": [],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": []
+        },
+        {
+          "pc": "0x401004",
+          "context": [],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": []
+        },
+        {
+          "pc": "0x401007",
+          "context": [],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": []
+        },
+        {
+          "pc": "0x40100a",
+          "context": [],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": []
+        },
+        {
+          "pc": "0x40100d",
+          "context": [],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": []
+        },
+        {
+          "pc": "0x401080",
+          "context": [
+            "0x401015"
+          ],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": [
+            "ZF"
+          ]
+        },
+        {
+          "pc": "0x401093",
+          "context": [
+            "0x401015"
+          ],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": []
+        },
+        {
+          "pc": "0x4010b7",
+          "context": [
+            "0x401015"
+          ],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": [
+            "ZF"
+          ]
+        },
+        {
+          "pc": "0x4010c4",
+          "context": [
+            "0x401015"
+          ],
+          "status": "UNSUPPORTED",
+          "reason": "memory/stack/control effects unsupported",
+          "live_flags": []
+        },
+        {
+          "pc": "0x4010d0",
+          "context": [
+            "0x401015"
+          ],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": [
+            "ZF"
+          ]
+        },
+        {
+          "pc": "0x4010d7",
+          "context": [
+            "0x401015"
+          ],
+          "status": "UNSUPPORTED",
+          "reason": "memory/stack/control effects unsupported",
+          "live_flags": []
+        },
+        {
+          "pc": "0x4010de",
+          "context": [
+            "0x401015"
+          ],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": [
+            "ZF"
+          ]
+        },
+        {
+          "pc": "0x4010e4",
+          "context": [
+            "0x401015"
+          ],
+          "status": "UNSUPPORTED",
+          "reason": "memory/stack/control effects unsupported",
+          "live_flags": []
+        },
+        {
+          "pc": "0x4010eb",
+          "context": [
+            "0x401015"
+          ],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": [
+            "ZF"
+          ]
+        },
+        {
+          "pc": "0x4010f1",
+          "context": [
+            "0x401015"
+          ],
+          "status": "UNSUPPORTED",
+          "reason": "memory/stack/control effects unsupported",
+          "live_flags": []
+        },
+        {
+          "pc": "0x4010f8",
+          "context": [
+            "0x401015"
+          ],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": [
+            "ZF"
+          ]
+        },
+        {
+          "pc": "0x4010fe",
+          "context": [
+            "0x401015"
+          ],
+          "status": "UNSUPPORTED",
+          "reason": "memory/stack/control effects unsupported",
+          "live_flags": []
+        },
+        {
+          "pc": "0x401105",
+          "context": [
+            "0x401015"
+          ],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": [
+            "ZF"
+          ]
+        },
+        {
+          "pc": "0x40110b",
+          "context": [
+            "0x401015"
+          ],
+          "status": "UNSUPPORTED",
+          "reason": "memory/stack/control effects unsupported",
+          "live_flags": []
+        }
+      ],
+      "metrics": [
+        {
+          "variant": "baseline",
+          "c_loc": 633,
+          "text_bytes": 480057,
+          "samples": 50,
+          "median_process_ms": 0.619796
+        },
+        {
+          "variant": "verified",
+          "c_loc": 491,
+          "text_bytes": 480057,
+          "samples": 50,
+          "median_process_ms": 0.595986
+        }
+      ]
+    },
+    {
+      "fixture": "sort",
+      "gcc_optimization": "O2",
+      "dynamic_calls": false,
+      "changed_blocks": 16,
+      "proof_status_counts": {
+        "PROVEN_EQUIVALENT": 16,
+        "COUNTEREXAMPLE": 0,
+        "UNSUPPORTED": 6
+      },
+      "proof_records": [
+        {
+          "pc": "0x401000",
+          "context": [],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": []
+        },
+        {
+          "pc": "0x401002",
+          "context": [],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": []
+        },
+        {
+          "pc": "0x401004",
+          "context": [],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": []
+        },
+        {
+          "pc": "0x401007",
+          "context": [],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": []
+        },
+        {
+          "pc": "0x40100a",
+          "context": [],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": []
+        },
+        {
+          "pc": "0x40100d",
+          "context": [],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": []
+        },
+        {
+          "pc": "0x401026",
+          "context": [
+            "0x401015"
+          ],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": []
+        },
+        {
+          "pc": "0x401028",
+          "context": [
+            "0x401015"
+          ],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": []
+        },
+        {
+          "pc": "0x40102d",
+          "context": [
+            "0x401015"
+          ],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": []
+        },
+        {
+          "pc": "0x401058",
+          "context": [
+            "0x401015"
+          ],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": [
+            "ZF"
+          ]
+        },
+        {
+          "pc": "0x40105d",
+          "context": [
+            "0x401015"
+          ],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": [
+            "ZF"
+          ]
+        },
+        {
+          "pc": "0x401065",
+          "context": [
+            "0x401015"
+          ],
+          "status": "UNSUPPORTED",
+          "reason": "memory/stack/control effects unsupported",
+          "live_flags": []
+        },
+        {
+          "pc": "0x401071",
+          "context": [
+            "0x401015"
+          ],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": [
+            "ZF"
+          ]
+        },
+        {
+          "pc": "0x401080",
+          "context": [
+            "0x401015"
+          ],
+          "status": "UNSUPPORTED",
+          "reason": "memory/stack/control effects unsupported",
+          "live_flags": []
+        },
+        {
+          "pc": "0x401087",
+          "context": [
+            "0x401015"
+          ],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": [
+            "ZF"
+          ]
+        },
+        {
+          "pc": "0x40108d",
+          "context": [
+            "0x401015"
+          ],
+          "status": "UNSUPPORTED",
+          "reason": "memory/stack/control effects unsupported",
+          "live_flags": []
+        },
+        {
+          "pc": "0x401094",
+          "context": [
+            "0x401015"
+          ],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": [
+            "ZF"
+          ]
+        },
+        {
+          "pc": "0x40109a",
+          "context": [
+            "0x401015"
+          ],
+          "status": "UNSUPPORTED",
+          "reason": "memory/stack/control effects unsupported",
+          "live_flags": []
+        },
+        {
+          "pc": "0x4010a1",
+          "context": [
+            "0x401015"
+          ],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": [
+            "ZF"
+          ]
+        },
+        {
+          "pc": "0x4010a7",
+          "context": [
+            "0x401015"
+          ],
+          "status": "UNSUPPORTED",
+          "reason": "memory/stack/control effects unsupported",
+          "live_flags": []
+        },
+        {
+          "pc": "0x4010ae",
+          "context": [
+            "0x401015"
+          ],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": [
+            "ZF"
+          ]
+        },
+        {
+          "pc": "0x4010b4",
+          "context": [
+            "0x401015"
+          ],
+          "status": "UNSUPPORTED",
+          "reason": "memory/stack/control effects unsupported",
+          "live_flags": []
+        }
+      ],
+      "metrics": [
+        {
+          "variant": "baseline",
+          "c_loc": 619,
+          "text_bytes": 480057,
+          "samples": 50,
+          "median_process_ms": 0.7338245
+        },
+        {
+          "variant": "verified",
+          "c_loc": 457,
+          "text_bytes": 480057,
+          "samples": 50,
+          "median_process_ms": 0.6908015000000001
+        }
+      ]
+    },
+    {
+      "fixture": "fib_recursive",
+      "gcc_optimization": "O1",
+      "dynamic_calls": true,
+      "changed_blocks": 7,
+      "proof_status_counts": {
+        "PROVEN_EQUIVALENT": 7,
+        "COUNTEREXAMPLE": 0,
+        "UNSUPPORTED": 1
+      },
+      "proof_records": [
+        {
+          "pc": "0x401000",
+          "context": [],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": []
+        },
+        {
+          "pc": "0x401002",
+          "context": [],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": []
+        },
+        {
+          "pc": "0x401004",
+          "context": [],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": []
+        },
+        {
+          "pc": "0x401007",
+          "context": [],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": []
+        },
+        {
+          "pc": "0x40100a",
+          "context": [],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": []
+        },
+        {
+          "pc": "0x40100d",
+          "context": [],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": [
+            "CF",
+            "PF",
+            "AF",
+            "ZF",
+            "SF",
+            "OF"
+          ]
+        },
+        {
+          "pc": "0x40103f",
+          "context": [],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": []
+        },
+        {
+          "pc": "0x40104d",
+          "context": [],
+          "status": "UNSUPPORTED",
+          "reason": "memory/stack/control effects unsupported",
+          "live_flags": [
+            "CF",
+            "PF",
+            "AF",
+            "ZF",
+            "SF",
+            "OF"
+          ]
+        }
+      ],
+      "metrics": [
+        {
+          "variant": "baseline",
+          "c_loc": 506,
+          "text_bytes": 480761,
+          "samples": 50,
+          "median_process_ms": 0.6147295
+        },
+        {
+          "variant": "verified",
+          "c_loc": 440,
+          "text_bytes": 480761,
+          "samples": 50,
+          "median_process_ms": 0.60713
+        }
+      ]
+    },
+    {
+      "fixture": "fib_recursive",
+      "gcc_optimization": "O2",
+      "dynamic_calls": true,
+      "changed_blocks": 7,
+      "proof_status_counts": {
+        "PROVEN_EQUIVALENT": 7,
+        "COUNTEREXAMPLE": 0,
+        "UNSUPPORTED": 1
+      },
+      "proof_records": [
+        {
+          "pc": "0x401000",
+          "context": [],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": []
+        },
+        {
+          "pc": "0x401002",
+          "context": [],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": []
+        },
+        {
+          "pc": "0x401004",
+          "context": [],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": []
+        },
+        {
+          "pc": "0x401007",
+          "context": [],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": []
+        },
+        {
+          "pc": "0x40100a",
+          "context": [],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": []
+        },
+        {
+          "pc": "0x40100d",
+          "context": [],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": [
+            "CF",
+            "PF",
+            "AF",
+            "ZF",
+            "SF",
+            "OF"
+          ]
+        },
+        {
+          "pc": "0x401024",
+          "context": [],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": []
+        },
+        {
+          "pc": "0x401054",
+          "context": [],
+          "status": "UNSUPPORTED",
+          "reason": "memory/stack/control effects unsupported",
+          "live_flags": [
+            "CF",
+            "PF",
+            "AF",
+            "ZF",
+            "SF",
+            "OF"
+          ]
+        }
+      ],
+      "metrics": [
+        {
+          "variant": "baseline",
+          "c_loc": 487,
+          "text_bytes": 480569,
+          "samples": 50,
+          "median_process_ms": 0.5919805
+        },
+        {
+          "variant": "verified",
+          "c_loc": 421,
+          "text_bytes": 480569,
+          "samples": 50,
+          "median_process_ms": 0.58833
+        }
+      ]
+    },
+    {
+      "fixture": "bits",
+      "gcc_optimization": "O1",
+      "dynamic_calls": false,
+      "changed_blocks": 8,
+      "proof_status_counts": {
+        "PROVEN_EQUIVALENT": 8,
+        "COUNTEREXAMPLE": 0,
+        "UNSUPPORTED": 1
+      },
+      "proof_records": [
+        {
+          "pc": "0x401000",
+          "context": [],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": []
+        },
+        {
+          "pc": "0x401002",
+          "context": [],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": []
+        },
+        {
+          "pc": "0x401004",
+          "context": [],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": []
+        },
+        {
+          "pc": "0x401007",
+          "context": [],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": []
+        },
+        {
+          "pc": "0x40100a",
+          "context": [],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": []
+        },
+        {
+          "pc": "0x40100d",
+          "context": [],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": []
+        },
+        {
+          "pc": "0x40101e",
+          "context": [
+            "0x401015"
+          ],
+          "status": "UNSUPPORTED",
+          "reason": "memory/stack/control effects unsupported",
+          "live_flags": []
+        },
+        {
+          "pc": "0x401030",
+          "context": [
+            "0x401015"
+          ],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": []
+        },
+        {
+          "pc": "0x401037",
+          "context": [
+            "0x401015"
+          ],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": [
+            "ZF"
+          ]
+        }
+      ],
+      "metrics": [
+        {
+          "variant": "baseline",
+          "c_loc": 337,
+          "text_bytes": 479545,
+          "samples": 50,
+          "median_process_ms": 0.5734955
+        },
+        {
+          "variant": "verified",
+          "c_loc": 258,
+          "text_bytes": 479545,
+          "samples": 50,
+          "median_process_ms": 0.598217
+        }
+      ]
+    },
+    {
+      "fixture": "bits",
+      "gcc_optimization": "O2",
+      "dynamic_calls": false,
+      "changed_blocks": 8,
+      "proof_status_counts": {
+        "PROVEN_EQUIVALENT": 8,
+        "COUNTEREXAMPLE": 0,
+        "UNSUPPORTED": 1
+      },
+      "proof_records": [
+        {
+          "pc": "0x401000",
+          "context": [],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": []
+        },
+        {
+          "pc": "0x401002",
+          "context": [],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": []
+        },
+        {
+          "pc": "0x401004",
+          "context": [],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": []
+        },
+        {
+          "pc": "0x401007",
+          "context": [],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": []
+        },
+        {
+          "pc": "0x40100a",
+          "context": [],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": []
+        },
+        {
+          "pc": "0x40100d",
+          "context": [],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": []
+        },
+        {
+          "pc": "0x401020",
+          "context": [
+            "0x401015"
+          ],
+          "status": "UNSUPPORTED",
+          "reason": "memory/stack/control effects unsupported",
+          "live_flags": []
+        },
+        {
+          "pc": "0x401032",
+          "context": [
+            "0x401015"
+          ],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": []
+        },
+        {
+          "pc": "0x401039",
+          "context": [
+            "0x401015"
+          ],
+          "status": "PROVEN_EQUIVALENT",
+          "reason": "",
+          "live_flags": [
+            "ZF"
+          ]
+        }
+      ],
+      "metrics": [
+        {
+          "variant": "baseline",
+          "c_loc": 330,
+          "text_bytes": 479545,
+          "samples": 50,
+          "median_process_ms": 0.6079885
+        },
+        {
+          "variant": "verified",
+          "c_loc": 251,
+          "text_bytes": 479545,
+          "samples": 50,
+          "median_process_ms": 0.5958559999999999
+        }
+      ]
+    }
+  ]
+}

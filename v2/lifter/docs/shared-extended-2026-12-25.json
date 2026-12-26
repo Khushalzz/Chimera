@@ -1,0 +1,119 @@
+{
+  "pairs_per_fixture": 10,
+  "scope": "fixed owned fixtures; serial fresh-run alternating pairs",
+  "timing_note": "DBT execute wall-clock nanoseconds: state setup/validation, lazy compile, dispatch, teardown; excludes build, lift, reference/native execution and comparison. Not execution-only.",
+  "full_report_sha256": "b1ef511fb9ea386471531edc6ba46ebcce576e284be7f335263c5c882fb11e57",
+  "results": [
+    {
+      "fixture": "x86-vector-fill",
+      "verified": true,
+      "verdict": "verified",
+      "median_ns": {
+        "legacy": 111411908.0,
+        "shared": 84107867.0
+      },
+      "legacy_over_shared_median_ratio": 1.324631238121875,
+      "raw_ns": {
+        "legacy": [
+          295241435,
+          116256786,
+          119370124,
+          128865612,
+          106780266,
+          106985484,
+          108990283,
+          99009428,
+          104203807,
+          113833533
+        ],
+        "shared": [
+          92773428,
+          100878985,
+          76696058,
+          94459701,
+          84308689,
+          72821971,
+          84934869,
+          75631936,
+          83449403,
+          83907045
+        ]
+      },
+      "reference_steps": 85
+    },
+    {
+      "fixture": "x86-linux-runtime",
+      "verified": true,
+      "verdict": "verified",
+      "median_ns": {
+        "legacy": 153806352.0,
+        "shared": 100209565.5
+      },
+      "legacy_over_shared_median_ratio": 1.5348470101888627,
+      "raw_ns": {
+        "legacy": [
+          193385685,
+          121239729,
+          187830515,
+          137709297,
+          137645197,
+          226570127,
+          164565441,
+          173061335,
+          136390833,
+          143047263
+        ],
+        "shared": [
+          89434860,
+          100441220,
+          133978811,
+          99977911,
+          83988577,
+          146163375,
+          109192119,
+          115617817,
+          87336196,
+          87075516
+        ]
+      },
+      "reference_steps": 154
+    },
+    {
+      "fixture": "mini-vm",
+      "verified": true,
+      "verdict": "verified",
+      "median_ns": {
+        "legacy": 817051854.0,
+        "shared": 534511441.5
+      },
+      "legacy_over_shared_median_ratio": 1.528595630632539,
+      "raw_ns": {
+        "legacy": [
+          1205565763,
+          811758880,
+          869957736,
+          698856561,
+          822255574,
+          678609771,
+          854118473,
+          868423226,
+          728828394,
+          811848134
+        ],
+        "shared": [
+          507564902,
+          501032756,
+          492089275,
+          800921609,
+          654768392,
+          543796403,
+          502295067,
+          592680946,
+          571707594,
+          525226480
+        ]
+      },
+      "reference_steps": 27415
+    }
+  ]
+}

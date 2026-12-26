@@ -1,0 +1,103 @@
+{
+  "block_visits": 7431,
+  "compiled_blocks": 170,
+  "exact_parity": true,
+  "fixture": "virtumera",
+  "legacy_median_seconds": 0.5625134659999276,
+  "median_speedup": 1.5032456434401358,
+  "pairs": 10,
+  "samples": [
+    {
+      "legacy_seconds": 0.9645188370004689,
+      "order": [
+        "legacy",
+        "shared"
+      ],
+      "pair": 1,
+      "shared_seconds": 0.3994547510001212
+    },
+    {
+      "legacy_seconds": 0.5489528510006494,
+      "order": [
+        "shared",
+        "legacy"
+      ],
+      "pair": 2,
+      "shared_seconds": 0.3939891620002527
+    },
+    {
+      "legacy_seconds": 0.5206255590001092,
+      "order": [
+        "legacy",
+        "shared"
+      ],
+      "pair": 3,
+      "shared_seconds": 0.4105139789999157
+    },
+    {
+      "legacy_seconds": 0.5738179149993812,
+      "order": [
+        "shared",
+        "legacy"
+      ],
+      "pair": 4,
+      "shared_seconds": 0.3676095989994792
+    },
+    {
+      "legacy_seconds": 0.5713773779998519,
+      "order": [
+        "legacy",
+        "shared"
+      ],
+      "pair": 5,
+      "shared_seconds": 0.37707557100020495
+    },
+    {
+      "legacy_seconds": 0.5564855550001084,
+      "order": [
+        "shared",
+        "legacy"
+      ],
+      "pair": 6,
+      "shared_seconds": 0.3580546670000331
+    },
+    {
+      "legacy_seconds": 0.5585352540001622,
+      "order": [
+        "legacy",
+        "shared"
+      ],
+      "pair": 7,
+      "shared_seconds": 0.35348952899948927
+    },
+    {
+      "legacy_seconds": 0.5161157290003757,
+      "order": [
+        "shared",
+        "legacy"
+      ],
+      "pair": 8,
+      "shared_seconds": 0.371323026999562
+    },
+    {
+      "legacy_seconds": 0.6414246779995665,
+      "order": [
+        "legacy",
+        "shared"
+      ],
+      "pair": 9,
+      "shared_seconds": 0.3436082010002792
+    },
+    {
+      "legacy_seconds": 0.5664916779996929,
+      "order": [
+        "shared",
+        "legacy"
+      ],
+      "pair": 10,
+      "shared_seconds": 0.38603525799953786
+    }
+  ],
+  "shared_median_seconds": 0.37419929899988347,
+  "timing_scope": "fresh execute calls including lazy compilation, dispatch and cleanup; build/lift/reference excluded"
+}

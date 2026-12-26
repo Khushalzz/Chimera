@@ -1,0 +1,5 @@
+# Wave 9: checked native vector DBT
+
+**244 tests passed, zero skips, 74.378s** on x86-64 Linux combined candidate.
+
+Explicit `allow_vectors=True` in DBT and `--allow-vector` for AOT/DBT static x86 CLI only; no automatic admission, no combined stdin mode, no external fallback. Both run-local per-block and shared MCJIT engines use LLVM native `<16 x i8>` values and separate checked 16-byte guest callbacks with known bytes/alignment/range/permissions, no host guest address casts, exact reference fault behavior. 8 new vector DBT test methods cover all 256 selectors, cross-run layout isolation, hot loop, faults and native AOT/ref equality. Independently assembled owned x86 vector fill binary exact 34-byte native and both JIT engines parity; AOT x86/ARM/RV and explicit CLI AOT/DBT (shared) same, foreign execution via QEMU oracle only. Linux runtime enabled IR still explicitly rejected by C/DBT until equivalent services are implemented. No generic SIMD ELF, floating-point, AVX, OS passthrough or full libc claim.

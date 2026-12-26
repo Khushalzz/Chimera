@@ -1,0 +1,5 @@
+# Narrow virtual mmap disjointness proof
+
+This change tracks a result class from the opt-in virtual mmap service, never a concrete target or assumed non-error address. Every result lies in the bounded arena or is unsigned -EINVAL/-ENOMEM. The scalar store proof uses the inclusive arena range and both exact unsigned errno alternatives and checks all entire nonwrapping 1/2/4/8-byte intervals against the fixed stack interval. The range test is sufficient even when an errno address faults, because the actual memory guard remains active. No host mappings or pointer access are introduced.
+
+Only exact zero-displacement unindexed stores through a full-width mmap-result register can preserve existing stack values. The result class propagates through full-width MOV copies, intersects at joins, and dies on writes or clobber; no arithmetic, LEA, load, partial-register write or offset/index propagation. No inference of indirect targets. Owned fixture tests exercise native/reference positive paths, reference failure on errno, and unsupported forms as static rejection only.
