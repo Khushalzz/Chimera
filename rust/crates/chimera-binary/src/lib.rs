@@ -40,7 +40,8 @@ pub fn inspect_bytes(bytes: &[u8], limits: &Limits) -> Result<TargetSpec> {
 /// directory metadata before reading, and against the actual bytes read, so a
 /// file that grows between `stat` and `read` is still rejected.
 pub fn inspect_path(path: &Path, limits: &Limits) -> Result<TargetSpec> {
-    let metadata = std::fs::metadata(path).map_err(|err| ChimeraError::from_io("stat failed", &err))?;
+    let metadata =
+        std::fs::metadata(path).map_err(|err| ChimeraError::from_io("stat failed", &err))?;
     if !metadata.is_file() {
         return Err(ChimeraError::new(
             ErrorCode::NotRegularFile,

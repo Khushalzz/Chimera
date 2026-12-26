@@ -8,9 +8,6 @@ use chimera_core::{ChimeraError, Result};
 /// WebAssembly digest bound (512 MiB) and is far above realistic executables.
 pub const MAX_INPUT_BYTES: usize = 512 * 1024 * 1024;
 
-/// Maximum number of program/segment/section entries any parser will walk.
-pub const MAX_TABLE_ENTRIES: usize = 16_384;
-
 /// Maximum bytes of a single metadata string (interpreter, dylib name, ...).
 pub const MAX_METADATA_STRING: usize = 4_096;
 
@@ -117,7 +114,6 @@ impl<'a> Bytes<'a> {
             u64::from_be_bytes(raw)
         })
     }
-
 }
 
 /// Decode bytes as UTF-8, replacing invalid sequences (Python uses
