@@ -160,6 +160,7 @@ def _build_parser() -> argparse.ArgumentParser:
     sub.add_parser("mcp", add_help=False, help="Start the local stdio Model Context Protocol (MCP) server")
     sub.add_parser("register-binfmt", add_help=False, help="Dry-run or inspect Linux binfmt_misc registration policy")
     sub.add_parser("capabilities", add_help=False, help="Show the unified runtime compatibility matrix (--matrix)")
+    sub.add_parser("compile", add_help=False, help="Translate an x86-64 ELF or PE32+ executable to native ARM64/Android")
     return parser
 
 
@@ -187,6 +188,9 @@ def main(argv: list[str] | None = None) -> int:
     if cmd == "capabilities":
         from .mesh_registry import main as mesh_main
         return mesh_main(rest)
+    if cmd == "compile":
+        compile_script = Path(__file__).resolve().parents[1] / "tools" / "v2" / "chimera_compile.py"
+        return subprocess.run([sys.executable, str(compile_script), *rest], check=False).returncode
     if cmd in ("run", "explain", "plan"):
         options = argv[:argv.index("--")] if "--" in argv else argv
         explicit = any(a == "--backend" or a.startswith("--backend=") for a in options)
