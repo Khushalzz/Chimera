@@ -8,7 +8,7 @@ on:
         required: true
         type: string
       verified_run:
-        description: Successful Rust core workflow run ID for the tagged commit
+        description: Rust core workflow run with the three qualifying Linux and Windows jobs
         required: true
         type: string
 
@@ -18,7 +18,7 @@ permissions:
 
 jobs:
   stage:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/ci/release-v1.7.0-assets'
     runs-on: ubuntu-24.04
     env:
       GH_TOKEN: ${{ github.token }}
@@ -36,14 +36,20 @@ jobs:
           tagged_commit="$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")"
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$VERIFIED_RUN" | jq -e --arg sha "$tagged_commit" '
             .head_sha == $sha and .head_branch == "main" and .event == "push"
-            and .path == ".github/workflows/rust.yml" and .conclusion == "success"
+            and .path == ".github/workflows/rust.yml"
+          '
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$VERIFIED_RUN/jobs" | jq -e '
+            [.jobs[] | select(.status == "completed" and .conclusion == "success") | .name] as $passed
+            | ["minimum-rust", "python-only", "platform (ubuntu-24.04, 3.10)",
+               "platform (ubuntu-24.04-arm, 3.14)", "platform (windows-2025, 3.12)"]
+            | all(. as $job | $passed | index($job) != null)
           '
           [[ "$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft)" == true ]]
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
           run-id: ${{ inputs.verified_run }}
-          pattern: wheel-*
+          pattern: "wheel-{ubuntu-24.04,ubuntu-24.04-arm,windows-2025}"
           path: wheels
           merge-multiple: true
       - name: Verify and upload wheels to the draft
@@ -63,8 +69,6 @@ jobs:
               platform_tag = wheel.stem.removeprefix(prefix)
               if platform_tag.startswith("manylinux_"):
                   platform = platform_tag.split("_", 3)[-1]
-              elif platform_tag.startswith("macosx_") and platform_tag.endswith("_arm64"):
-                  platform = "macos_arm64"
               else:
                   platform = platform_tag
               platforms.add(platform)
@@ -73,6 +77,6 @@ jobs:
                       archive.read(f"chimera_exec-{version}.dist-info/METADATA")
                   )
                   assert metadata["Version"] == version, wheel.name
-          assert len(wheels) == 4 and platforms == {"x86_64", "aarch64", "win_amd64", "macos_arm64"}, wheels
+          assert len(wheels) == 3 and platforms == {"x86_64", "aarch64", "win_amd64"}, wheels
           PYTHON
           gh release upload "$RELEASE_TAG" wheels/*.whl
