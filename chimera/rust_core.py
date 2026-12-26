@@ -157,7 +157,6 @@ def _convert_details(raw: Any) -> dict:
         for key in _WASM_TUPLE_FIELDS:
             if wasm_item.get(key) is not None:
                 wasm_item[key] = tuple(wasm_item[key])
-        details["slices"] = converted_slices
         details["wasm"] = wasm_item
     return details
 
