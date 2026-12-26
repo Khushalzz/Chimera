@@ -371,6 +371,19 @@ sub x1, x1, x4",
                     off + 8
                 ));
             }
+            Effect::MulHigh { out, lhs, rhs } => {
+                if lhs.ty() != out.ty || rhs.ty() != out.ty {
+                    return Err("MUL high operand type mismatch".into());
+                }
+                self.atom(lhs, 0)?;
+                self.atom(rhs, 1)?;
+                self.line(match out.ty {
+                    Ty::Bits(32) => "umull x0, w0, w1\nlsr x0, x0, #32",
+                    Ty::Bits(64) => "umulh x0, x0, x1",
+                    _ => return Err("unsupported MUL high width".into()),
+                });
+                self.save(*out, 0)?;
+            }
             Effect::Div {
                 out,
                 lhs,

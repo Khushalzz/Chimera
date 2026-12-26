@@ -75,3 +75,7 @@ if __name__ == '__main__':
         effects.append(dict(op='check_target', src=dict(k='value', id=3 if w == 32 else 2, ty=64),
                             expected=3 << (w-2)))
         probe(f'masked ASR {w}', call('writev_stdio', 1, 0, 0), 0, effects=effects)
+        effects[0] = dict(op='mul_high', out=dict(id=2, ty=w),
+                          lhs=const(-1, w), rhs=const(-1, w))
+        effects[-1]['expected'] = (1 << w) - 2
+        probe(f'unsigned MUL high {w}', call('writev_stdio', 1, 0, 0), 0, effects=effects)
