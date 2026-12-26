@@ -5,6 +5,7 @@
 use chimera_ir::ir::VValue;
 use chimera_ir::{Atom, ConstValue, Effect, Key, Program, Terminator, Ty, Value};
 mod runtime;
+mod startup;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write;
 
@@ -872,6 +873,9 @@ pub fn emit_aarch64(p: &Program, android: bool) -> Result<String, String> {
     }
     let entry = if android { "main" } else { "_start" };
     e.line(format!(".text\n.p2align 2\n.global {entry}\n.type {entry}, %function\n{entry}:\nadrp x20, .state\nadd x20, x20, :lo12:.state\nadrp x21, .scratch\nadd x21, x21, :lo12:.scratch"));
+    if android && p.process_entry.is_some() {
+        e.line("mov w19, w0\nmov x29, x1");
+    }
     e.imm(22, 1_000_000);
     e.imm(23, 0);
     e.line("adrp x24, .vstate\nadd x24, x24, :lo12:.vstate\nadrp x25, .vscratch\nadd x25, x25, :lo12:.vscratch\nmov x26, #0\nmov x27, #0\nmov x28, #0");
@@ -909,6 +913,9 @@ pub fn emit_aarch64(p: &Program, android: bool) -> Result<String, String> {
                 off + 8
             ));
         }
+    }
+    if let Some(entry) = &p.process_entry {
+        startup::emit(&mut e, p, entry, android)?;
     }
     e.jump(&p.entry)?;
     for (i, b) in p.blocks.iter().enumerate() {

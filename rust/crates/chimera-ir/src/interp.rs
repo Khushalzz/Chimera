@@ -55,6 +55,9 @@ struct Frame {
 
 /// Execute a validated program deterministically.
 pub fn evaluate(program: &Program, options: &EvalOptions) -> Result<EvalResult, Fault> {
+    if program.process_entry.is_some() {
+        return Err(Fault::Unsupported("materialize runtime argv before interpretation".into()));
+    }
     let registers: Vec<(String, u8)> = program
         .registers
         .iter()

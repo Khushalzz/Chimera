@@ -86,6 +86,7 @@ fn sample_program() -> Program {
         vector_registers: vec![],
         initial_vectors: vec![],
         linux_runtime: false,
+        process_entry: None,
     }
 }
 

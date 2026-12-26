@@ -619,6 +619,13 @@ pub struct Block {
     pub terminator: Terminator,
 }
 
+/// Runtime x86-64 process stack, with optional validated ELF program header table.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProcessEntry {
+    /// Guest PHDR address, entry size and entry count.
+    pub phdr: Option<(u64, u64, u64)>,
+}
+
 /// A whole-guest IR program.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Program {
@@ -649,6 +656,9 @@ pub struct Program {
     /// Explicit Linux synthetic-service opt-in.
     #[serde(default)]
     pub linux_runtime: bool,
+    /// Native loader constructs the guest stack from host arguments.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub process_entry: Option<ProcessEntry>,
 }
 
 impl Program {

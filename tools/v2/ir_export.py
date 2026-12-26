@@ -187,6 +187,17 @@ def export_program(p) -> dict:
     }
 
 
+def runtime_payload(program, image):
+    """Remove all fixture entry bytes. Only ELF metadata survives compilation."""
+    if not program.linux_runtime or program.stack is None or program.entry.pc != image.entry:
+        raise ValueError("runtime arguments require Linux process entry")
+    payload = export_program(program)
+    payload["stack"]["initial"] = []
+    payload["initial_regs"] = [r for r in payload["initial_regs"] if r[0] != "rsp"]
+    payload["process_entry"] = {"phdr": image.phdr}
+    return payload
+
+
 def lift_elf_to_program(elf_path, *, allow_vector=False, allow_linux_runtime=False, guest_argv=None):
     from chimera.elf import load_supported_elf
     from chimera.lift import lift_image
@@ -209,6 +220,7 @@ def main(argv=None) -> int:
     source.add_argument("--elf")
     source.add_argument("--pe")
     parser.add_argument("--guest-entry", action="store_true")
+    parser.add_argument("--specialize-argv", action="store_true", help="embed fixed entry stack instead of native runtime argv")
     parser.add_argument("--guest-arg", action="append", default=[])
     parser.add_argument("--out", required=True)
     parser.add_argument("--evaluate", action="store_true", help="run the Python reference interpreter and print a summary")
@@ -226,7 +238,11 @@ def main(argv=None) -> int:
             args.elf, allow_vector=args.allow_vector, allow_linux_runtime=args.linux_runtime,
             guest_argv=guest_argv
         )
-    payload = export_program(program)
+    if args.guest_entry and args.linux_runtime and not args.specialize_argv:
+        from chimera.elf import load_supported_elf
+        payload = runtime_payload(program, load_supported_elf(args.elf, allow_tls_metadata=True))
+    else:
+        payload = export_program(program)
     Path(args.out).write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
     summary = {
         "binary": args.elf or args.pe,
