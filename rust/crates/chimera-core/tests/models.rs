@@ -45,10 +45,16 @@ fn target_spec_json_matches_python_contract() {
     assert!(value["native_abis"].is_null());
     assert_eq!(value["platforms"], serde_json::json!([]));
     assert_eq!(value["details"]["interpreter_status"], "present");
-    assert_eq!(value["details"]["dependency_source"], "PT_DYNAMIC/DT_NEEDED");
+    assert_eq!(
+        value["details"]["dependency_source"],
+        "PT_DYNAMIC/DT_NEEDED"
+    );
     // Only populated detail keys are serialized, matching the Python dict.
     assert!(value["details"].get("slices").is_none());
-    assert_eq!(value["warnings"][0], "Direct dependency/graphics fingerprint only");
+    assert_eq!(
+        value["warnings"][0],
+        "Direct dependency/graphics fingerprint only"
+    );
 }
 
 #[test]

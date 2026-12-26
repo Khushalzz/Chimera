@@ -65,7 +65,11 @@ struct Assessment {
     reason: String,
 }
 
-fn assess(host: &HostCapabilities, target: &TargetSpec, candidate: &RuntimeCandidate) -> Assessment {
+fn assess(
+    host: &HostCapabilities,
+    target: &TargetSpec,
+    candidate: &RuntimeCandidate,
+) -> Assessment {
     use CompatibilityStatus::*;
     let reject = |reason: String| Assessment {
         eligible: false,

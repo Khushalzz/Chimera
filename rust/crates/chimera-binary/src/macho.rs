@@ -105,11 +105,7 @@ fn read_lc_string(
 ) -> Result<String> {
     let bad = || ChimeraError::malformed("invalid Mach-O load command string");
     let cmd_end = cmd_start.checked_add(cmd_size).ok_or_else(bad)?;
-    if cmd_size < 12
-        || str_offset < 12
-        || str_offset >= cmd_size
-        || cmd_end > bytes.len()
-    {
+    if cmd_size < 12 || str_offset < 12 || str_offset >= cmd_size || cmd_end > bytes.len() {
         return Err(bad());
     }
     let start = cmd_start + str_offset;
@@ -202,6 +198,11 @@ fn slice_facts(bytes: &[u8], offset: usize) -> Result<SliceFacts> {
     }
     let mut dependencies: Vec<String> = Vec::new();
     for library in &macho.libs {
+        // goblin seeds `libs` with the synthetic entry "self" to stand for
+        // LC_ID_DYLIB; it is not a dependency and Python never reports it.
+        if *library == "self" {
+            continue;
+        }
         if dependencies.len() >= MAX_DEPENDENCIES {
             return Err(ChimeraError::malformed("too many Mach-O dylib entries"));
         }
@@ -312,8 +313,9 @@ pub fn inspect(bytes: &[u8]) -> Result<TargetSpec> {
     let mut arch_raw: Vec<(Arch, u32)> = Vec::new();
 
     for arch in multi.iter_arches() {
-        let arch = arch
-            .map_err(|err| ChimeraError::malformed(format!("invalid Mach universal slice: {err}")))?;
+        let arch = arch.map_err(|err| {
+            ChimeraError::malformed(format!("invalid Mach universal slice: {err}"))
+        })?;
         let offset = arch.offset as u64;
         let extent = arch.size as u64;
         let end = offset
@@ -342,10 +344,7 @@ pub fn inspect(bytes: &[u8]) -> Result<TargetSpec> {
     }
     let mut sorted = ranges.clone();
     sorted.sort_unstable();
-    if sorted
-        .windows(2)
-        .any(|pair| pair[0].1 > pair[1].0)
-    {
+    if sorted.windows(2).any(|pair| pair[0].1 > pair[1].0) {
         return Err(ChimeraError::malformed("overlapping Mach slices"));
     }
 

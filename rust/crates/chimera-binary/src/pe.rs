@@ -71,7 +71,8 @@ pub fn inspect(bytes: &[u8], limits: &Limits) -> Result<TargetSpec> {
                     }
                 }
                 if truncated {
-                    warnings.push("PE import scan incomplete: too many import descriptors".to_string());
+                    warnings
+                        .push("PE import scan incomplete: too many import descriptors".to_string());
                     details.dependency_source = Some("unavailable".to_string());
                 } else {
                     details.descriptor_counts = Some(DescriptorCounts {

@@ -63,9 +63,8 @@ fn limits_from(max_input_bytes: Option<usize>) -> chimera_core::Result<Limits> {
 #[pyfunction]
 #[pyo3(signature = (path, max_input_bytes = None))]
 fn inspect_path_json(path: String, max_input_bytes: Option<usize>) -> String {
-    let result = limits_from(max_input_bytes).and_then(|limits| {
-        inspect_path(Path::new(&path), &limits)
-    });
+    let result =
+        limits_from(max_input_bytes).and_then(|limits| inspect_path(Path::new(&path), &limits));
     run(result)
 }
 
@@ -73,8 +72,7 @@ fn inspect_path_json(path: String, max_input_bytes: Option<usize>) -> String {
 #[pyfunction]
 #[pyo3(signature = (data, max_input_bytes = None))]
 fn inspect_bytes_json(data: &[u8], max_input_bytes: Option<usize>) -> String {
-    let result = limits_from(max_input_bytes)
-        .and_then(|limits| inspect_bytes(data, &limits));
+    let result = limits_from(max_input_bytes).and_then(|limits| inspect_bytes(data, &limits));
     run(result)
 }
 
@@ -114,18 +112,12 @@ fn compatibility_statuses_json() -> String {
 
 /// Pure candidate ranking over typed models. Never launches anything.
 #[pyfunction]
-fn rank_candidates_json(
-    host_json: &str,
-    target_json: &str,
-    candidates_json: &str,
-) -> String {
+fn rank_candidates_json(host_json: &str, target_json: &str, candidates_json: &str) -> String {
     let parsed = (|| -> chimera_core::Result<chimera_core::ExecutionPlan> {
-        let host: HostCapabilities = serde_json::from_str(host_json).map_err(|err| {
-            ChimeraError::invalid_argument(format!("invalid host JSON: {err}"))
-        })?;
-        let target: TargetSpec = serde_json::from_str(target_json).map_err(|err| {
-            ChimeraError::invalid_argument(format!("invalid target JSON: {err}"))
-        })?;
+        let host: HostCapabilities = serde_json::from_str(host_json)
+            .map_err(|err| ChimeraError::invalid_argument(format!("invalid host JSON: {err}")))?;
+        let target: TargetSpec = serde_json::from_str(target_json)
+            .map_err(|err| ChimeraError::invalid_argument(format!("invalid target JSON: {err}")))?;
         let candidates: Vec<RuntimeCandidate> =
             serde_json::from_str(candidates_json).map_err(|err| {
                 ChimeraError::invalid_argument(format!("invalid candidates JSON: {err}"))

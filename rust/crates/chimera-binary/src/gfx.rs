@@ -96,7 +96,8 @@ fn gles(name: &str) -> bool {
         return false;
     };
     let rest = strip_version(rest);
-    let rest = rest.trim_start_matches(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
+    let rest =
+        rest.trim_start_matches(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
     // `^(?:lib)?gles(?:v[123])?(?:[_a-z0-9]*)\.` — a dot must follow the prefix.
     rest.starts_with('.')
 }
@@ -132,17 +133,31 @@ mod tests {
             vec!["DXGI", "Direct3D 11", "Direct3D 9"]
         );
         assert_eq!(
-            deps(&["libc.so.6", "libvulkan.so.1", "libGL.so.1", "libEGL.so.1", "libGLESv2.so.2"]).unwrap(),
+            deps(&[
+                "libc.so.6",
+                "libvulkan.so.1",
+                "libGL.so.1",
+                "libEGL.so.1",
+                "libGLESv2.so.2"
+            ])
+            .unwrap(),
             vec!["EGL", "OpenGL", "OpenGL ES", "Vulkan"]
         );
         assert_eq!(
-            deps(&["/System/Library/Frameworks/Metal.framework/Metal", "/System/Library/Frameworks/OpenGL.framework/OpenGL"]).unwrap(),
+            deps(&[
+                "/System/Library/Frameworks/Metal.framework/Metal",
+                "/System/Library/Frameworks/OpenGL.framework/OpenGL"
+            ])
+            .unwrap(),
             vec!["Metal", "OpenGL"]
         );
         assert_eq!(
             deps(&["MoltenVK.dylib", "opengl32.dll", "d2d1.dll", "vulkan-1.dll"]).unwrap(),
             vec!["Direct2D", "OpenGL", "Vulkan"]
         );
-        assert_eq!(deps(&["libc.so.6", "user32.dll"]).unwrap(), Vec::<String>::new());
+        assert_eq!(
+            deps(&["libc.so.6", "user32.dll"]).unwrap(),
+            Vec::<String>::new()
+        );
     }
 }

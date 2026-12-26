@@ -110,9 +110,8 @@ pub fn inspect(bytes: &[u8], limits: &Limits) -> Result<TargetSpec> {
     // module payloads contribute import/export/memory facts.
     let mut memory_count = 0usize;
     for payload in Parser::new(0).parse_all(bytes) {
-        let payload = payload.map_err(|err| {
-            ChimeraError::malformed(format!("WebAssembly parse failed: {err}"))
-        })?;
+        let payload = payload
+            .map_err(|err| ChimeraError::malformed(format!("WebAssembly parse failed: {err}")))?;
         if !core {
             continue;
         }
@@ -202,7 +201,8 @@ pub fn inspect(bytes: &[u8], limits: &Limits) -> Result<TargetSpec> {
     };
     if wasi_kind == "none" {
         warnings.push(
-            "no WASI imports detected; only WASI modules have an external runtime route".to_string(),
+            "no WASI imports detected; only WASI modules have an external runtime route"
+                .to_string(),
         );
     }
     warnings.push(DEPENDENCY_NOTE.to_string());
@@ -282,9 +282,9 @@ fn scan_sections(
                 "WebAssembly {name} section exceeds bounded payload size"
             )));
         }
-        let end = pos
-            .checked_add(length)
-            .ok_or_else(|| ChimeraError::malformed("WebAssembly header read exceeds bounded window"))?;
+        let end = pos.checked_add(length).ok_or_else(|| {
+            ChimeraError::malformed("WebAssembly header read exceeds bounded window")
+        })?;
         if end > window.len() {
             if !window_truncated && window.len() < 8 {
                 return Err(ChimeraError::malformed("truncated WebAssembly header"));

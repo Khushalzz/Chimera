@@ -7,7 +7,7 @@
 //! interpreter hints.
 
 use crate::gfx::graphics_apis;
-use crate::limits::{Bytes, MAX_DEPENDENCIES, MAX_METADATA_STRING, MAX_TABLE_ENTRIES};
+use crate::limits::{Bytes, MAX_DEPENDENCIES, MAX_METADATA_STRING};
 use chimera_core::{
     Arch, BinaryKind, ChimeraError, Endianness, ExecutableFormat, InspectionDetails,
     OperatingSystem, Result, TargetSpec,
@@ -21,46 +21,78 @@ pub const DEPENDENCY_NOTE: &str =
 /// Inspect an ELF image after its magic has been recognised.
 pub fn inspect(bytes: &[u8]) -> Result<TargetSpec> {
     let header = validate_header(bytes)?;
-    let elf = Elf::parse(bytes).map_err(|err| {
-        ChimeraError::malformed(format!("ELF parse failed: {err}")).with_detail("ELF")
-    })?;
-
-    let has_pt_dynamic = elf.program_headers.iter().any(|ph| ph.p_type == 2);
-    let interpreter = match elf.interpreter {
-        Some(value) => Some(bounded_string(value)?),
-        None => None,
-    };
-    let mut dependencies: Vec<String> = Vec::new();
-    if has_pt_dynamic {
-        for library in &elf.libraries {
-            if dependencies.len() >= MAX_DEPENDENCIES {
-                return Err(ChimeraError::malformed("too many DT_NEEDED entries"));
-            }
-            let library = bounded_string(library)?;
-            if !dependencies.contains(&library) {
-                dependencies.push(library);
-            }
-        }
-    }
-    let graphics = graphics_apis(Some(&dependencies));
-
-    let target_os = if header.abi.contains("GNU/Linux hint") {
-        Some(OperatingSystem::Linux)
-    } else if header.abi.contains("FreeBSD hint") {
-        Some(OperatingSystem::Freebsd)
-    } else if let Some(interp) = &interpreter {
-        // OSABI 0 does not identify an OS; only conventional interpreter names hint.
-        let loader = interp.rsplit('/').next().unwrap_or(interp);
-        if loader.starts_with("ld-linux") || loader.starts_with("ld-musl") {
-            Some(OperatingSystem::Linux)
-        } else if loader == "ld-elf.so.1" {
-            Some(OperatingSystem::Freebsd)
-        } else {
+    let mut warnings: Vec<String> = Vec::new();
+    let facts = match supplemental(bytes, &header) {
+        Ok(facts) => Some(facts),
+        Err(err) => {
+            // Mirror the Python inspector: base metadata is valid, but a
+            // supplemental failure becomes an explicit warning rather than a
+            // rejection of the whole file.
+            warnings.push(format!(
+                "supplemental inspection incomplete: {}",
+                err.message
+            ));
             None
         }
-    } else {
-        None
     };
+
+    let (interpreter, dependencies, graphics, details, target_os) = match facts {
+        Some(facts) => {
+            let dependencies = if facts.has_dynamic {
+                Some(facts.dependencies)
+            } else {
+                Some(Vec::new())
+            };
+            let graphics = graphics_apis(dependencies.as_deref());
+            let target_os = if header.abi.contains("GNU/Linux hint") {
+                Some(OperatingSystem::Linux)
+            } else if header.abi.contains("FreeBSD hint") {
+                Some(OperatingSystem::Freebsd)
+            } else if let Some(interp) = &facts.interpreter {
+                // OSABI 0 does not identify an OS; only conventional interpreter
+                // names hint at one.
+                let loader = interp.rsplit('/').next().unwrap_or(interp);
+                if loader.starts_with("ld-linux") || loader.starts_with("ld-musl") {
+                    Some(OperatingSystem::Linux)
+                } else if loader == "ld-elf.so.1" {
+                    Some(OperatingSystem::Freebsd)
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            let details = InspectionDetails {
+                interpreter_status: Some(
+                    if facts.interpreter.is_some() {
+                        "present"
+                    } else {
+                        "absent"
+                    }
+                    .to_string(),
+                ),
+                dependency_source: Some(
+                    if facts.has_dynamic {
+                        "PT_DYNAMIC/DT_NEEDED"
+                    } else {
+                        "no PT_DYNAMIC"
+                    }
+                    .to_string(),
+                ),
+                entry_point: facts.entry,
+                ..InspectionDetails::default()
+            };
+            (
+                facts.interpreter,
+                dependencies,
+                graphics,
+                details,
+                target_os,
+            )
+        }
+        None => (None, None, None, InspectionDetails::default(), None),
+    };
+    warnings.push(DEPENDENCY_NOTE.to_string());
 
     Ok(TargetSpec {
         format: ExecutableFormat::Elf,
@@ -70,27 +102,14 @@ pub fn inspect(bytes: &[u8]) -> Result<TargetSpec> {
         bits: Some(header.bits),
         endian: Some(header.endian),
         target_os,
-        interpreter: interpreter.clone(),
-        dependencies: Some(dependencies),
+        interpreter,
+        dependencies,
         graphics_apis: graphics,
         package_name: None,
         native_abis: None,
         platforms: Vec::new(),
-        details: InspectionDetails {
-            interpreter_status: Some(
-                if interpreter.is_some() { "present" } else { "absent" }.to_string(),
-            ),
-            dependency_source: Some(
-                if has_pt_dynamic {
-                    "PT_DYNAMIC/DT_NEEDED"
-                } else {
-                    "no PT_DYNAMIC"
-                }
-                .to_string(),
-            ),
-            ..InspectionDetails::default()
-        },
-        warnings: vec![DEPENDENCY_NOTE.to_string()],
+        details,
+        warnings,
     })
 }
 
@@ -100,6 +119,236 @@ struct ElfHeader {
     kind: BinaryKind,
     bits: u16,
     endian: Endianness,
+    phoff: u64,
+    phentsize: u16,
+    phnum: u16,
+}
+
+struct ElfFacts {
+    interpreter: Option<String>,
+    dependencies: Vec<String>,
+    has_dynamic: bool,
+    entry: Option<u64>,
+}
+
+const MAX_DYNAMIC_TABLE: u64 = 16 * 1024 * 1024;
+
+fn read_u32(raw: &[u8], little: bool) -> u32 {
+    let bytes = [raw[0], raw[1], raw[2], raw[3]];
+    if little {
+        u32::from_le_bytes(bytes)
+    } else {
+        u32::from_be_bytes(bytes)
+    }
+}
+
+fn read_u64(raw: &[u8], little: bool) -> u64 {
+    let bytes = [
+        raw[0], raw[1], raw[2], raw[3], raw[4], raw[5], raw[6], raw[7],
+    ];
+    if little {
+        u64::from_le_bytes(bytes)
+    } else {
+        u64::from_be_bytes(bytes)
+    }
+}
+
+/// Python `_cstring` semantics on an in-memory table.
+fn cstring(table: &[u8], offset: usize) -> Result<String> {
+    if offset >= table.len() {
+        return Err(ChimeraError::malformed("invalid string-table index"));
+    }
+    let limit = table
+        .len()
+        .min(offset.saturating_add(MAX_METADATA_STRING + 1));
+    let window = &table[offset..limit];
+    let Some(end) = window.iter().position(|byte| *byte == 0) else {
+        return Err(ChimeraError::malformed(
+            "unterminated/oversized metadata string",
+        ));
+    };
+    if end == 0 {
+        return Err(ChimeraError::malformed("empty metadata string"));
+    }
+    Ok(crate::limits::decode_lossy(&window[..end]))
+}
+
+/// Bounded supplemental ELF facts, mirroring `chimera.artifact_inspection._elf`.
+///
+/// `goblin` performs the maintained structural parse; the dynamic-table
+/// checks are explicit so invalid DT_STRTAB/DT_STRSZ combinations produce the
+/// same explicit warnings as the Python inspector instead of parser-specific
+/// errors or unchecked dependency names.
+fn supplemental(bytes: &[u8], header: &ElfHeader) -> Result<ElfFacts> {
+    let data = Bytes::new(bytes);
+    let size = bytes.len() as u64;
+    let little = header.endian == Endianness::Little;
+    let is32 = header.bits == 32;
+    let entry_size = if is32 { 32usize } else { 56usize };
+    let mut loads: Vec<(u64, u64, u64)> = Vec::new();
+    let mut interpreter: Option<String> = None;
+    let mut dynamic: Option<(u64, u64)> = None;
+
+    for index in 0..header.phnum as usize {
+        let base = (header.phoff as usize)
+            .checked_add(index.saturating_mul(header.phentsize as usize))
+            .ok_or_else(|| ChimeraError::malformed("metadata range outside file"))?;
+        let block = data.range(base, entry_size)?;
+        let (kind, offset, vaddr, filesz, memsz) = if is32 {
+            (
+                read_u32(&block[0..4], little) as u64,
+                read_u32(&block[4..8], little) as u64,
+                read_u32(&block[8..12], little) as u64,
+                read_u32(&block[16..20], little) as u64,
+                read_u32(&block[20..24], little) as u64,
+            )
+        } else {
+            (
+                read_u32(&block[0..4], little) as u64,
+                read_u64(&block[8..16], little),
+                read_u64(&block[16..24], little),
+                read_u64(&block[32..40], little),
+                read_u64(&block[40..48], little),
+            )
+        };
+        if !matches!(kind, 1..=3) {
+            continue;
+        }
+        if offset > size || filesz > size - offset || (kind == 1 && filesz > memsz) {
+            return Err(ChimeraError::malformed(
+                "ELF program segment exceeds file/memory",
+            ));
+        }
+        match kind {
+            1 => loads.push((vaddr, offset, filesz)),
+            3 => {
+                if interpreter.is_some() || !(2..=MAX_METADATA_STRING as u64).contains(&filesz) {
+                    return Err(ChimeraError::malformed("invalid/multiple PT_INTERP"));
+                }
+                let (off, len) = (offset as usize, filesz as usize);
+                let raw = data.range(off, len)?;
+                if raw.last() != Some(&0) || raw[..len - 1].contains(&0) {
+                    return Err(ChimeraError::malformed("malformed PT_INTERP string"));
+                }
+                interpreter = Some(crate::limits::decode_lossy(&raw[..len - 1]));
+            }
+            _ => {
+                if dynamic.is_some() {
+                    return Err(ChimeraError::malformed("multiple PT_DYNAMIC segments"));
+                }
+                dynamic = Some((offset, filesz));
+            }
+        }
+    }
+
+    let mut dependencies: Vec<String> = Vec::new();
+    if let Some((dyn_off, dyn_extent)) = dynamic {
+        let entry_size: u64 = if is32 { 8 } else { 16 };
+        if dyn_extent < entry_size || dyn_extent % entry_size != 0 || dyn_extent > MAX_DYNAMIC_TABLE
+        {
+            return Err(ChimeraError::malformed(
+                "invalid/oversized PT_DYNAMIC segment",
+            ));
+        }
+        let raw = data.range(dyn_off as usize, dyn_extent as usize)?;
+        let mut needed: Vec<u64> = Vec::new();
+        let mut strtab: Option<u64> = None;
+        let mut strsz: Option<u64> = None;
+        let mut terminated = false;
+        for chunk in raw.chunks_exact(entry_size as usize) {
+            let tag: i64 = if is32 {
+                read_u32(&chunk[0..4], little) as i32 as i64
+            } else {
+                read_u64(&chunk[0..8], little) as i64
+            };
+            let value: u64 = if is32 {
+                read_u32(&chunk[4..8], little) as u64
+            } else {
+                read_u64(&chunk[8..16], little)
+            };
+            if tag == 0 {
+                terminated = true;
+                break;
+            }
+            match tag {
+                1 => {
+                    if needed.len() >= MAX_DEPENDENCIES {
+                        return Err(ChimeraError::malformed("too many DT_NEEDED entries"));
+                    }
+                    needed.push(value);
+                }
+                5 => {
+                    if strtab.is_some_and(|existing| existing != value) {
+                        return Err(ChimeraError::malformed("inconsistent DT_STRTAB"));
+                    }
+                    strtab = Some(value);
+                }
+                10 => {
+                    if strsz.is_some_and(|existing| existing != value) {
+                        return Err(ChimeraError::malformed("inconsistent DT_STRSZ"));
+                    }
+                    strsz = Some(value);
+                }
+                _ => {}
+            }
+        }
+        if !terminated {
+            return Err(ChimeraError::malformed("PT_DYNAMIC has no DT_NULL"));
+        }
+        if !needed.is_empty() {
+            let (strtab, strsz) = match (strtab, strsz) {
+                (Some(table), Some(extent)) if (1..=MAX_DYNAMIC_TABLE).contains(&extent) => {
+                    (table, extent)
+                }
+                _ => {
+                    return Err(ChimeraError::malformed(
+                        "missing/oversized dynamic string table",
+                    ))
+                }
+            };
+            let mut offsets: Vec<u64> = loads
+                .iter()
+                .filter_map(|(vaddr, offset, extent)| {
+                    if *vaddr <= strtab
+                        && strtab - *vaddr <= *extent
+                        && strsz <= *extent - (strtab - *vaddr)
+                    {
+                        Some(offset.saturating_add(strtab - *vaddr))
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            offsets.sort_unstable();
+            offsets.dedup();
+            if offsets.len() != 1 {
+                return Err(ChimeraError::malformed(
+                    "dynamic string table is not uniquely file-backed",
+                ));
+            }
+            let strings = data.range(offsets[0] as usize, strsz as usize)?;
+            for item in needed {
+                let off = usize::try_from(item)
+                    .map_err(|_| ChimeraError::malformed("invalid string-table index"))?;
+                let name = cstring(strings, off)?;
+                if !dependencies.contains(&name) {
+                    dependencies.push(name);
+                }
+            }
+        }
+    }
+
+    // Maintained parser: validates the loadable structure and provides the
+    // entry virtual address; dependency facts above stay Python-compatible.
+    let elf = Elf::parse(bytes).map_err(|err| {
+        ChimeraError::malformed(format!("ELF parse failed: {err}")).with_detail("ELF")
+    })?;
+    Ok(ElfFacts {
+        interpreter,
+        dependencies,
+        has_dynamic: dynamic.is_some(),
+        entry: (elf.entry != 0).then_some(elf.entry),
+    })
 }
 
 /// Strict ELF identification/header/table validation (mirrors Python).
@@ -150,14 +399,12 @@ fn validate_header(bytes: &[u8]) -> Result<ElfHeader> {
     };
 
     if e_version != 1 || ehsize != expected_ehsize || !(1..=4).contains(&e_type) {
-        return Err(ChimeraError::malformed(
-            "invalid or unsupported ELF header",
-        ));
+        return Err(ChimeraError::malformed("invalid or unsupported ELF header"));
     }
     let size = bytes.len() as u64;
-    if phnum == 0xffff || phnum as usize > MAX_TABLE_ENTRIES {
+    if phnum > 4096 {
         return Err(ChimeraError::malformed(
-            "invalid ELF program header table",
+            "oversized ELF program-header table",
         ));
     }
     if phnum > 0 {
@@ -167,9 +414,7 @@ fn validate_header(bytes: &[u8]) -> Result<ElfHeader> {
             || phoff > size
             || table_bytes > size - phoff
         {
-            return Err(ChimeraError::malformed(
-                "invalid ELF program header table",
-            ));
+            return Err(ChimeraError::malformed("invalid ELF program header table"));
         }
     }
     if shoff != 0 {
@@ -202,9 +447,7 @@ fn validate_header(bytes: &[u8]) -> Result<ElfHeader> {
     };
     if let Some(expected) = expected_bits {
         if expected != bits {
-            return Err(ChimeraError::malformed(
-                "ELF architecture/class mismatch",
-            ));
+            return Err(ChimeraError::malformed("ELF architecture/class mismatch"));
         }
     }
     // Narrow architecture identifiers exactly as the Python inspector does.
@@ -243,15 +486,8 @@ fn validate_header(bytes: &[u8]) -> Result<ElfHeader> {
         kind,
         bits,
         endian,
+        phoff,
+        phentsize,
+        phnum,
     })
-}
-
-/// Bound an external string (interpreter/dylib) to the metadata cap.
-fn bounded_string(value: &str) -> Result<String> {
-    if value.is_empty() || value.len() > MAX_METADATA_STRING {
-        return Err(ChimeraError::malformed(
-            "unterminated/oversized metadata string",
-        ));
-    }
-    Ok(value.to_string())
 }
