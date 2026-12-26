@@ -182,7 +182,7 @@ class VirtualServices:
         return 0
 
 
-def lift_x86_process(image, argv: tuple[bytes, ...], envp: tuple[bytes, ...] = (), *, allow_vector: bool = False, allow_linux_runtime: bool = False):
+def lift_x86_process(image, argv: tuple[bytes, ...], envp: tuple[bytes, ...] = (), *, allow_vector: bool = False, allow_linux_runtime: bool = False, allow_unsupported_traps: bool = False):
     """Opt in to fixture-only entry state for an admitted static x86-64 ELF.
 
     The supplied argv/envp are embedded at translation time, not forwarded
@@ -193,7 +193,7 @@ def lift_x86_process(image, argv: tuple[bytes, ...], envp: tuple[bytes, ...] = (
     from .x86_lifter import lift_x86_image
     if image.machine != 62:
         raise ValueError('entry stack bridge only supports x86-64 guest')
-    program = lift_x86_image(image,linux_entry=True,allow_vector=allow_vector,allow_linux_runtime=allow_linux_runtime)
+    program = lift_x86_image(image,linux_entry=True,allow_vector=allow_vector,allow_linux_runtime=allow_linux_runtime,allow_unsupported_traps=allow_unsupported_traps)
     if program.stack is None:
         raise ValueError('entry stack bridge requires a guest memory operation')
     s = build_entry_stack(argv, envp, entry=image.entry,

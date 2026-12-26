@@ -8,8 +8,9 @@ from .memory import STACK_TOP, STACK_SIZE, VIRTUAL_ARENA_LO, VIRTUAL_ARENA_SIZE
 from .ir import schema as ir
 
 STACK_LO = STACK_TOP - STACK_SIZE
-MAX_CALL_DEPTH = 32
-MAX_CONTEXTS = 100000
+MAX_CALL_DEPTH = ir.MAX_CONTEXT
+MAX_CONTEXTS = ir.MAX_BLOCKS
+MAX_TRANSFERS = MAX_CONTEXTS * 8
 MAX_STACK_FACTS = 64
 MAX_CANDIDATES = 16
 
@@ -27,6 +28,16 @@ VECTOR_FORMS={'pxor':(0x66,0xef),'xorps':(None,0x57),'pand':(0x66,0xdb),'por':(0
 LOGIC_FLAGS=frozenset(ir.FLAGS)-{'AF'}
 ALL_FLAGS=frozenset(ir.FLAGS)
 class Unsupported(ValueError):pass
+class Unimplemented(Unsupported):
+    """Decoded instruction or service without an execution implementation."""
+
+def call_context(returns,nxt):
+    # Continuation tuples partition facts by call path. A repeated active
+    # call site denotes recursion, not an acyclic chain needing more depth.
+    if nxt in returns:raise Unsupported(f'static call depth: recursive continuation 0x{nxt:x}')
+    if len(returns)>=MAX_CALL_DEPTH:raise Unsupported('static call depth exceeds IR context limit')
+    return returns+(nxt,)
+
 @dataclass(frozen=True)
 class Facts:
     defined:frozenset[str]=frozenset()
@@ -199,20 +210,13 @@ def vector_encoding(ins):
     raw=bytes(ins.bytes)
     if not raw:return False
     if ins.mnemonic=='movq':
-        if len(raw)<5 or raw[0] not in (0x66,0xf3):return False
-        i=1
-        if i<len(raw) and 0x40<=raw[i]<=0x47:i+=1
-        if len(raw)<i+3 or raw[i]!=0x0f or raw[i+1] not in (0x7e,0xd6):return False
-        modrm=raw[i+2];mod=modrm>>6;rm=modrm&7;extra=0
-        if mod!=3:
-            if rm==4:
-                if len(raw)<=i+3:return False
-                extra+=1
-                if raw[i+3]&7==5:extra+=4
-            elif mod==0 and rm==5:extra+=4
-            elif mod==1:extra+=1
-            elif mod==2:extra+=4
-        return len(raw)==i+3+extra
+        # Capstone has already decoded the ModRM/SIB and displacement.
+        if len(raw)<4 or raw[0] not in (0x66,0xf3):return False
+        rex=raw[1] if 0x40<=raw[1]<=0x4f else 0
+        i=1+bool(rex)
+        if len(raw)<i+3 or raw[i]!=0x0f:return False
+        if rex&8:return raw[0]==0x66 and raw[i+1] in (0x6e,0x7e)
+        return (raw[0],raw[i+1]) in ((0xf3,0x7e),(0x66,0xd6))
     i=0
     if form[0] is not None:
         if raw[0]!=form[0]:return False
@@ -221,7 +225,7 @@ def vector_encoding(ins):
     codes=form[1] if isinstance(form[1],tuple) else (form[1],)
     if len(raw)<i+3 or raw[i]!=0x0f or raw[i+1] not in codes:return False
     mod=raw[i+2]>>6
-    if ins.mnemonic=='movd':return len(raw)==i+3
+    if ins.mnemonic=='movd':return True
     if ins.mnemonic in ('movdqu','movdqa','movups','movaps'):
         opcode=raw[i+1]
         if ins.mnemonic in ('movdqu','movdqa'):return mod!=3 or opcode==0x6f
@@ -289,7 +293,7 @@ def decode(image, cap, pc,*,allow_vector=False,allow_linux_runtime=False):
     nop_padding=(insn.mnemonic=='nop' and all(x in (0x66,0x2e) for x in prefixes) and (bytes(insn.bytes)==b'\x66\x90' or (tuple(insn.opcode[:2])==(0x0f,0x1f) and ((insn.modrm>>3)&7)==0)))
     locked_rmw=(allow_linux_runtime and insn.mnemonic in ('cmpxchg','lock cmpxchg','xadd','lock xadd') and len(insn.operands)==2
                 and insn.operands[0].type==X86_OP_MEM and all(x in (0xf0,0x66) for x in prefixes))
-    if prefixes and not nop_padding and not locked_rmw and (prefixes!=[0x66] or not (insn.mnemonic in ('mov','lea','movzx','movsx','add','sub','and','or','xor','cmp','test','not','neg','inc','dec','imul','shl','sal','shr','sar') or insn.mnemonic.startswith('cmov'))):
+    if prefixes and not nop_padding and not locked_rmw and (prefixes!=[0x66] or not (insn.mnemonic in ('mov','lea','movzx','movsx','add','sub','adc','sbb','div','idiv','and','or','xor','cmp','test','not','neg','inc','dec','imul','shl','sal','shr','sar') or insn.mnemonic.startswith('cmov'))):
         raise Unsupported(f'0x{pc:x}: legacy instruction prefix unsupported')
     return insn
 
@@ -397,8 +401,8 @@ def lower(ins,facts,returns=(),*,allow_read=False,allow_vector=False,allow_linux
         return out
     def signed64(value):return ((value+(1<<63))&MASK)-(1<<63)
     def equal(a,c,w):
-        b.binary('sub',a,c,w,True)
-        return next(op.src for op in reversed(b.ops) if type(op) is ir.WriteFlag and op.name=='ZF')
+        out=b.value('bool');b.ops.append(ir.Alu(b.value(w),'xor',a,c,(('zero',out),)))
+        return out
     def parity(v,w):
         out=b.value('bool');b.ops.append(ir.Alu(b.value(w),'or',v,b.const(0,w),(('parity',out),)))
         return out
@@ -508,30 +512,31 @@ def lower(ins,facts,returns=(),*,allow_read=False,allow_vector=False,allow_linux
             name=xmm(op)
             if name not in facts.vectors:err(f'read of undefined guest vector {name}')
             return b.vread(name)
-        if mn=='movq':
-            check(2)
-            if ops[0].type==X86_OP_MEM:
-                if ops[0].size!=8 or ops[1].type!=X86_OP_REG:err('MOVQ store requires XMM source and qword memory')
-                v=vr(ops[1]);b.ops.append(ir.VStoreQ(addr(ops[0]),v))
-                return go(nxt,after_store(ops[0],8),True)
-            dst=xmm(ops[0])
-            if ops[1].type!=X86_OP_MEM or ops[1].size!=8:err('MOVQ load requires qword memory')
-            v=b.vector();b.ops.append(ir.VLoadQ(v,addr(ops[1])));b.vwrite(dst,v)
-            return go(nxt,facts.with_vector(dst),True)
-        if mn=='movd':
-            if ops[1].type==X86_OP_REG and ops[1].size==16:
-                check(2);dst,dw,dl=reg(ops[0])
-                if dw!=32:err('MOVD extract requires r32 destination')
-                out=b.value(32);b.ops.append(ir.VExtractD(out,vr(ops[1])));b.write(dst,out,dl)
-                return go(nxt,facts.put(dst,w=32,lsb=dl))
-            if ops[0].type==X86_OP_MEM:
-                check(2)
-                if ops[0].size!=4 or ops[1].type!=X86_OP_REG:err('MOVD store requires XMM source and dword memory')
-                v=vr(ops[1]);b.ops.append(ir.VStoreD(addr(ops[0]),v))
-                return go(nxt,after_store(ops[0],4),True)
-            check(2);dst=xmm(ops[0])
-            if ops[1].type!=X86_OP_REG:err('only MOVD r32 to XMM supported')
-            scalar,_=read(ops[1],32);v=b.vector();b.ops.append(ir.VMovD(v,scalar))
+        if mn in ('movd','movq'):
+            check(2);w=32 if mn=='movd' else 64
+            dst_op,src_op=ops
+            if dst_op.type==X86_OP_MEM:
+                if dst_op.size*8!=w:err('invalid scalar vector store width')
+                v=vr(src_op)
+                b.ops.append((ir.VStoreD if w==32 else ir.VStoreQ)(addr(dst_op),v))
+                return go(nxt,after_store(dst_op,w//8),True)
+            if dst_op.size!=16:
+                if not allow_linux_runtime:err('scalar vector extraction requires Linux runtime')
+                dst,dw,dl=reg(dst_op)
+                if dw!=w:err('invalid scalar vector destination width')
+                out=b.value(w);b.ops.append(ir.VExtractD(out,vr(src_op)));b.write(dst,out,dl)
+                return go(nxt,facts.put(dst,w=w,lsb=dl))
+            dst=xmm(dst_op);v=b.vector()
+            if w==64 and src_op.type==X86_OP_MEM:
+                if src_op.size!=8:err('MOVQ requires qword memory')
+                b.ops.append(ir.VLoadQ(v,addr(src_op)));b.vwrite(dst,v)
+                return go(nxt,facts.with_vector(dst),True)
+            if not allow_linux_runtime and (w==64 or src_op.type!=X86_OP_REG):
+                err('extended scalar vector move requires Linux runtime')
+            if src_op.size==16:
+                scalar=b.value(w);b.ops.append(ir.VExtractD(scalar,vr(src_op)))
+            else:scalar,_=read(src_op,w)
+            b.ops.append(ir.VMovD(v,scalar))
         elif mn in ('pmuludq','punpckldq','pcmpgtd','pandn'):
             check(2);dst=xmm(ops[0]);a=vr(ops[0]);c=vr(ops[1]);v=b.vector()
             cls={'pmuludq':ir.VMulUDQ,'punpckldq':ir.VUnpackLo32,'pcmpgtd':ir.VCmpGt32,'pandn':ir.VPandN}[mn]
@@ -641,6 +646,33 @@ def lower(ins,facts,returns=(),*,allow_read=False,allow_vector=False,allow_linux
         delta=relative_address(ops[1]) if dst=='rsp' and w==64 and m.base and ins.reg_name(m.base)=='rsp' else None
         alias=relative_address(ops[1]) if dst!='rsp' and w==64 and (not m.index or facts.rsp_mod16 is not None) else None
         b.write(dst,v,lsb);return go(nxt,facts.put(dst,k,w=w,lsb=lsb,stack_delta=delta,stack_alias=alias))
+    if mn in ('adc','sbb'):
+        check(2);w=ops[0].size*8
+        if w not in (8,16,32,64):err('unsupported carry arithmetic width')
+        carry=condition('b')
+        a,av=read(ops[0],w);c,cv=read(ops[1],w)
+        op,cf=('add','carry') if mn=='adc' else ('sub','borrow')
+        # Two modular operations. Carry/borrow and nibble carry cannot
+        # occur twice. Signed overflow may occur twice, cancelling out.
+        def step(x,y,names):
+            value=b.value(w);flags={name:b.value('bool') for name in names}
+            b.ops.append(ir.Alu(value,op,x,y,tuple(flags.items())))
+            return value,flags
+        mid,first=step(a,c,(cf,'aux','overflow'))
+        result,last=step(mid,b.select(carry,b.const(1,w),b.const(0,w)),
+                         (cf,'aux','overflow','zero','sign','parity'))
+        if ops[0].type==X86_OP_MEM:
+            b.ops.append(ir.Store(addr(ops[0]),result));after=after_store(ops[0],w//8)
+        else:
+            dst,_,lsb=reg(ops[0]);b.write(dst,result,lsb)
+            cin=facts.flag_value('CF');known=None
+            if None not in (av,cv,cin):known=av+(cv+cin if mn=='adc' else -cv-cin)
+            after=facts.put(dst,known,w=w,lsb=lsb)
+        for name,keyname in (('CF',cf),('AF','aux'),('OF','overflow')):
+            b.ops.append(ir.WriteFlag(name,boolxor(first[keyname],last[keyname])))
+        for name,keyname in (('ZF','zero'),('SF','sign'),('PF','parity')):
+            b.ops.append(ir.WriteFlag(name,last[keyname]))
+        return go(nxt,after.with_flags(ALL_FLAGS))
     if mn in ('xor','add','sub','cmp','test','and','or'):
         check(2);w=ops[0].size*8
         if w not in (8,16,32,64):err('unsupported integer width')
@@ -705,16 +737,18 @@ def lower(ins,facts,returns=(),*,allow_read=False,allow_vector=False,allow_linux
         return go(nxt,f if mn=='not' else f.with_flags(ALL_FLAGS))
     if mn=='bt':
         check(2)
-        if ops[0].type!=X86_OP_REG or ops[1].type!=X86_OP_IMM:err('only register/immediate BT supported')
+        if ops[0].type!=X86_OP_REG or ops[1].type not in (X86_OP_REG,X86_OP_IMM):err('only register BT supported')
         _,w,_=reg(ops[0])
         if w not in (32,64):err('unsupported BT width')
-        source,known=read(ops[0],w);bit=ops[1].imm&(w-1)
-        extracted=b.binary('and',b.binary('lshr',source,b.const(bit,w),w),b.const(1,w),w)
+        source,known=read(ops[0],w)
+        index,bit=read(ops[1],w)
+        if bit is not None:bit&=w-1
+        extracted=b.binary('and',b.binary('lshr',source,index,w),b.const(1,w),w)
         zero=b.value('bool');b.ops.append(ir.Alu(b.value(w),'or',extracted,b.const(0,w),(('zero',zero),)))
         b.ops.append(ir.WriteFlag('CF',b.boolnot(zero)))
         for flag in ('OF','SF','AF','PF'):b.ops.append(ir.WriteFlag(flag,None))
         flags=(facts.flags&{'ZF'})|{'CF'}
-        values=(('CF',bool((known>>bit)&1)),) if known is not None else ()
+        values=(('CF',bool((known>>bit)&1)),) if known is not None and bit is not None else ()
         if facts.flag_value('ZF') is not None:values+=(('ZF',facts.flag_value('ZF')),)
         return go(nxt,facts.with_flags(flags,values))
     if mn=='xadd':
@@ -783,19 +817,17 @@ def lower(ins,facts,returns=(),*,allow_read=False,allow_vector=False,allow_linux
         if raw and raw[0]==0x66:i+=1
         if i<len(raw) and 0x40<=raw[i]<=0x4f:i+=1
         group=6 if mn=='div' else 7
-        if len(raw)!=i+2 or raw[i]!=(0xf6 if w==8 else 0xf7) or (raw[i+1]>>3)&7!=group:err('unsupported DIV encoding')
+        if len(raw)<i+2 or raw[i]!=0xf7 or (raw[i+1]>>3)&7!=group:err('unsupported DIV encoding')
         source,_=read(ops[0],w)
-        high,low={16:('dx','ax'),32:('edx','eax'),64:('rdx','rax')}[w]
-        if not facts.has(low,w) or not facts.has(high,w):err(f'undefined DIV dividend registers {low}/{high} low={facts.has(low,w)} high={facts.has(high,w)}')
-        lhs=b.read(low)
-        # Typed Div carries high:low explicitly and traps zero/overflow in
-        # every execution stage; flags are undefined after DIV/IDIV.
-        b.ops.append(ir.Div(b.value(w),lhs,b.read(high),source,mn=='idiv',False))
-        b.ops.append(ir.Div(b.value(w),lhs,b.read(high),source,mn=='idiv',True))
-        quotient=next(op.out for op in reversed(b.ops) if type(op) is ir.Div and not op.remainder)
-        remainder=next(op.out for op in reversed(b.ops) if type(op) is ir.Div and op.remainder)
-        b.write(low,quotient);b.write(high,remainder)
-        return go(nxt,facts.put(low,w=64).put(high,w=64).with_flags(()),True)
+        if not facts.has('rax',w) or not facts.has('rdx',w):err('undefined DIV dividend')
+        low,high=b.read('rax',w),b.read('rdx',w)
+        # Both results use the original operands. Commit only after all traps.
+        quotient,remainder=b.value(w),b.value(w)
+        b.ops.append(ir.Div(quotient,low,high,source,mn=='idiv',False))
+        b.ops.append(ir.Div(remainder,low,high,source,mn=='idiv',True))
+        b.write('rax',quotient);b.write('rdx',remainder)
+        for flag in ir.FLAGS:b.ops.append(ir.WriteFlag(flag,None))
+        return go(nxt,facts.put('rax',w=w).put('rdx',w=w).with_flags(()))
     if mn=='imul':
         if len(ops) not in (2,3):err('one-operand double-width IMUL unsupported')
         dst,w,lsb=reg(ops[0]);a,av=read(ops[0] if len(ops)==2 else ops[1],w);c,cv=read(ops[-1],w)
@@ -807,55 +839,43 @@ def lower(ins,facts,returns=(),*,allow_read=False,allow_vector=False,allow_linux
         if w not in (32,64):err('only 32/64-bit shifts supported')
         if ops[1].type==X86_OP_REG:
             if not allow_linux_runtime or ins.reg_name(ops[1].reg)!='cl':err('unsupported variable shift count')
-            raw_count,known_count=read(ops[1],8)
-            masked=b.binary('and',b.cast(raw_count,w,'zext'),b.const(w-1,w),w)
-            zero=b.value('bool');b.ops.append(ir.Alu(b.value(w),'or',masked,b.const(0,w),(('zero',zero),)))
-            op={'shl':'shl','sal':'shl','shr':'lshr','sar':'ashr'}[mn]
-            value=b.binary(op,a,masked,w);b.write(dst,value,lsb)
-            # CF is the last bit shifted out. SHL reads bit w-count;
-            # SHR/SAR read bit count-1. The value is irrelevant at count 0.
-            distance=b.binary('sub',b.const(w,w),masked,w) if op=='shl' else b.binary('sub',masked,b.const(1,w),w)
-            cf_bit=b.binary('and',b.binary('lshr',a,distance,w),b.const(1,w),w)
-            new={'ZF':equal(value,b.const(0,w),w),
-                 'SF':equal(b.binary('and',b.binary('lshr',value,b.const(w-1,w),w),b.const(1,w),w),b.const(1,w),w),
-                 'PF':parity(value,w),
-                 'CF':equal(cf_bit,b.const(1,w),w)}
-            # OF is defined only for count 1; AF is always undefined for a
-            # nonzero count. Conditional flag state preserves count-0 exactly.
-            if op=='shl':new['OF']=boolxor(new['SF'],new['CF'])
-            elif op=='lshr':new['OF']=equal(b.binary('and',b.binary('lshr',a,b.const(w-1,w),w),b.const(1,w),w),b.const(1,w),w)
-            else:new['OF']=ir.Const(False,'bool')
-            one=equal(masked,b.const(1,w),w)
-            for flag,new_value in new.items():
-                old_value=b.value('bool') if flag in facts.flags else None
-                if old_value is not None:b.ops.append(ir.ReadFlag(old_value,flag))
-                if flag=='OF':
-                    yes=b.select(one,new_value,old_value) if old_value is not None else new_value
-                    b.ops.append(ir.WriteFlagSelect(flag,one,yes,old_value))
-                else:
-                    b.ops.append(ir.WriteFlagSelect(flag,zero,old_value,new_value))
-            b.ops.append(ir.WriteFlagSelect('AF',zero,None,None))
-            known_result=None
-            if k is not None and known_count is not None:
-                count=known_count&(w-1)
-                if op=='ashr' and k&(1<<(w-1)):signed=k-(1<<w)
-                else:signed=k
-                known_result=((signed<<count) if op=='shl' else (signed>>count))&ir.mask(w)
-            count_may_be_zero=known_count is None or (known_count&(w-1))==0
-            flags={'ZF','SF','PF','CF'}
-            if count_may_be_zero:flags &= facts.flags
-            if known_count is not None and (known_count&(w-1))<=1:flags.add('OF')
-            return go(nxt,facts.put(dst,known_result,w=w,lsb=lsb).with_flags(flags))
-        if ops[1].type!=X86_OP_IMM:err('unsupported shift count')
-        count=ops[1].imm&(w-1)
-        if count==0:b.write(dst,a,lsb);return go(nxt,facts.put(dst,k,w=w,lsb=lsb))
+            raw,count=read(ops[1],8)
+            masked=b.binary('and',b.cast(raw,w,'zext'),b.const(w-1,w),w)
+        elif ops[1].type==X86_OP_IMM:
+            count=ops[1].imm;masked=b.const(count&(w-1),w)
+        else:err('unsupported shift count')
+        if count is not None:
+            count&=w-1
+            if count==0:
+                b.write(dst,a,lsb)
+                return go(nxt,facts.put(dst,k,w=w,lsb=lsb))
         op={'shl':'shl','sal':'shl','shr':'lshr','sar':'ashr'}[mn]
-        v=b.binary(op,a,b.const(count,w),w);b.binary('or',v,b.const(0,w),w,True)
-        for flag in ('CF','OF','AF'):b.ops.append(ir.WriteFlag(flag,None))
-        if k is not None:
+        value=b.binary(op,a,masked,w)
+        distance=b.binary('sub',b.const(w,w),masked,w) if op=='shl' else b.binary('sub',masked,b.const(1,w),w)
+        def bit(v,i):
+            low=b.binary('and',b.binary('lshr',v,i,w),b.const(1,w),w)
+            return equal(low,b.const(1,w),w)
+        sign=bit(value,b.const(w-1,w));carry=bit(a,distance)
+        overflow=(boolxor(sign,carry) if op=='shl' else
+                  bit(a,b.const(w-1,w)) if op=='lshr' else ir.Const(False,'bool'))
+        for name,v in (('CF',carry),('SF',sign),('PF',parity(value,w)),
+                       ('ZF',equal(value,b.const(0,w),w)),('AF',None)):
+            b.ops.append(ir.WriteFlag(name,v))
+        flags={'CF','SF','PF','ZF'}
+        if count is None:
+            # lower_multi guards this block with a nonzero count test.
+            if synth is None:err('variable shift requires a control-flow guard')
+            b.ops.append(ir.WriteFlagSelect('OF',equal(masked,b.const(1,w),w),overflow,None))
+            flags&=facts.flags
+        else:
+            b.ops.append(ir.WriteFlag('OF',overflow if count==1 else None))
+            if count==1:flags.add('OF')
+        if count is None:k=None
+        elif k is not None:
             if op=='ashr' and k&(1<<(w-1)):k-=1<<w
             k=((k<<count) if op=='shl' else (k>>count))&ir.mask(w)
-        b.write(dst,v,lsb);return go(nxt,facts.put(dst,k,w=w,lsb=lsb).with_flags(('ZF','SF','PF')))
+        b.write(dst,value,lsb)
+        return go(nxt,facts.put(dst,k,w=w,lsb=lsb).with_flags(flags))
     if mn.startswith('set'):
         check(1);cond=condition(mn[3:]);v=b.select(cond,b.const(1,8),b.const(0,8))
         if ops[0].type==X86_OP_MEM:
@@ -876,8 +896,7 @@ def lower(ins,facts,returns=(),*,allow_read=False,allow_vector=False,allow_linux
         check(1);dest=target(ops[0],'call')
         if ops[0].type==X86_OP_IMM and (bytes(ins.bytes[:1])!=b'\xe8' or ins.size!=5):err('only near rel32 call supported')
         if 'rsp' not in facts.defined:err('undefined guest RSP')
-        if len(returns)>=MAX_CALL_DEPTH:err('static call depth exceeds limit (recursive calls unsupported)')
-        context=returns+(nxt,)
+        context=call_context(returns,nxt)
         return block(ir.Call(ir.Key(dest,context),nxt,'rsp'),[(dest,context,facts.push_value(nxt))],True)
     if mn=='ret':
         check(0)
@@ -908,6 +927,8 @@ def lower(ins,facts,returns=(),*,allow_read=False,allow_vector=False,allow_linux
                              16:('ioctl_nontty',('rdi','rsi','rdx')),20:('writev_stdio',('rdi','rsi','rdx')),
                              202:('futex_wait_private',('rdi','rsi','rdx')),
                              231:('exit',('rdi',))})
+        if allow_linux_runtime and facts.rax is not None and facts.rax not in services:
+            raise Unimplemented(f'0x{ins.address:x} syscall {facts.rax}: service unsupported')
         if 'rax' not in facts.defined or facts.rax not in services:
             err('only statically resolved Linux x86-64 permitted syscalls supported' if allow_read or allow_linux_runtime else 'only statically resolved Linux x86-64 syscall write(1)/exit(60) supported')
         service,regs=services[facts.rax]
@@ -955,7 +976,7 @@ def lower(ins,facts,returns=(),*,allow_read=False,allow_vector=False,allow_linux
         if sv is not None:
             known=(ov if sv==0 else (sv.bit_length()-1 if mn=='bsr' else (sv&-sv).bit_length()-1))&ir.mask(w)
         return go(nxt,facts.put(dst,known,w=w,lsb=lsb).with_flags(('ZF',),(('ZF',sv==0),) if sv is not None else ()))
-    err('instruction unsupported')
+    raise Unimplemented(f'0x{ins.address:x} {mn} {ins.op_str}: instruction unsupported')
 
 SYNTH_PC_BASE=0x0000_0000_7E00_0000
 SYNTH_PC_LIMIT=SYNTH_PC_BASE+0x0010_0000
@@ -1115,8 +1136,8 @@ def _dispatch(ins,facts,returns,*,synth,kind):
     if not candidates:return None
     is_call=kind=='call'
     if is_call:
-        if 'rsp' not in facts.defined or len(returns)>=MAX_CALL_DEPTH:return None
-        context=returns+(nxt,)
+        if 'rsp' not in facts.defined:return None
+        context=call_context(returns,nxt)
     else:
         context=returns
     dispatch_pcs=[synth.next() for _ in candidates]
@@ -1158,10 +1179,23 @@ def lower_multi(ins,facts,returns=(),*,allow_read=False,allow_vector=False,allow
         result=_dispatch(ins,facts,returns,synth=synth,kind=ins.mnemonic)
         if result is not None:return result
     block,edges,needs=lower(ins,facts,returns,allow_read=allow_read,allow_vector=allow_vector,allow_linux_runtime=allow_linux_runtime,synth=synth)
+    if (ins.mnemonic in ('shl','sal','shr','sar') and ins.operands[1].type==X86_OP_REG
+            and facts.value('rcx') is None):
+        # A masked count of zero retains ALL prior flag values and definedness,
+        # including on mixed incoming paths. A 32-bit write still clears high bits.
+        dst,w,_=REGMAP[ins.reg_name(ins.operands[0].reg)]
+        b=Builder();zero=b.value('bool')
+        b.ops.append(ir.Alu(b.value(8),'and',b.read('rcx',8),b.const(w-1,8),(('zero',zero),)))
+        skip=Builder();skip.write(dst,skip.read(dst,w))
+        unchanged,shift=ir.Key(synth.next(),returns),ir.Key(synth.next(),returns)
+        guard=ir.Block(block.key,tuple(b.ops),ir.Branch(zero,unchanged,shift))
+        return guard,edges,needs,[(ir.Block(unchanged,tuple(skip.ops),block.terminator),[]),
+                                 (replace(block,key=shift),[])]
     return block,edges,needs,[]
 
 
-def lift_x86_image(image,*,allow_read=False,linux_entry=False,allow_vector=False,allow_linux_runtime=False):
+def lift_x86_image(image,*,allow_read=False,linux_entry=False,allow_vector=False,allow_linux_runtime=False,allow_unsupported_traps=False):
+    if allow_unsupported_traps and not allow_linux_runtime:raise Unsupported('unsupported traps require Linux runtime')
     if getattr(image,'tls',None) is not None and not (linux_entry and allow_linux_runtime):raise Unsupported('TLS metadata requires explicit Linux runtime and entry profile')
     if (linux_entry or allow_linux_runtime) and image.machine!=62:raise Unsupported('Linux entry profile requires static x86-64 guest')
     initial=(('rsp',STACK_TOP,MASK),)+tuple((r,0,MASK) for r in LINUX_ENTRY_ZERO if linux_entry)
@@ -1170,16 +1204,11 @@ def lift_x86_image(image,*,allow_read=False,linux_entry=False,allow_vector=False
     if any(s.vaddr<SYNTH_PC_LIMIT and SYNTH_PC_BASE<s.vaddr+s.memsz for s in image.segments):raise Unsupported('guest image overlaps synthetic dispatch block range')
     synth=Synth(image,cap,allow_vector=allow_vector,allow_linux_runtime=allow_linux_runtime)
     entry=(image.entry,());facts_at={entry:Facts(frozenset(r for r,_,_ in initial),rax=0 if linux_entry else None,constants=tuple((r,0) for r in LINUX_ENTRY_ZERO if r!='rax') if linux_entry and allow_linux_runtime else (),track_constants=allow_linux_runtime,rsp_mod16=0 if allow_linux_runtime and linux_entry else None)};pending=deque([entry]);queued={entry}
-    insns,owners,bodies={},{},{};has_memory=False;failed={};discovered=set()
-    recovery=0
-    while pending or recovery<8:
-        if not pending:
-            changed=[node for node,(state,_) in failed.items() if facts_at[node]!=state]
-            if not changed:break
-            for node in changed:
-                if node not in queued:pending.append(node);queued.add(node)
-            recovery+=1
-        if not pending:break
+    insns,owners,bodies={},{},{};has_memory=False;failed={}
+    transfers=0;synthetics={}
+    while pending:
+        transfers+=1
+        if transfers>MAX_TRANSFERS:raise Unsupported('static dataflow transfer limit exceeded')
         node=pending.popleft();queued.remove(node);pc,returns=node
         if pc not in insns:
             if len(insns)>=100000:raise Unsupported('instruction limit exceeded')
@@ -1191,19 +1220,15 @@ def lift_x86_image(image,*,allow_read=False,linux_entry=False,allow_vector=False
         try:
             body,edges,needs,extras=lower_multi(insns[pc],facts_at[node],returns,allow_read=allow_read,allow_vector=allow_vector,allow_linux_runtime=allow_linux_runtime,synth=synth)
         except Unsupported as exc:
-            failed[node]=(facts_at[node],exc)
-            # Discovery only: follow sequential code so a later backedge can
-            # refine loop-carried facts. No block is emitted for this path;
-            # retry must succeed before any Program is returned.
-            if not insns[pc].mnemonic.startswith('j') and insns[pc].mnemonic not in ('call','ret','syscall','hlt'):
-                dest=(pc+insns[pc].size)&MASK;k=(dest,returns)
-                if k not in facts_at:facts_at[k]=facts_at[node]
-                elif facts_at[k]!=facts_at[node]:facts_at[k]=facts_at[k].join(facts_at[node])
-                if k not in discovered:
-                    discovered.add(k)
-                    if k not in queued:pending.append(k);queued.add(k)
-            continue
+            if allow_unsupported_traps and isinstance(exc,Unimplemented):
+                body,edges,needs,extras=ir.Block(ir.Key(pc,returns),(),ir.GuestTrap()),[],False,[]
+            else:
+                # Revisit only on a real incoming edge, never assume a failed
+                # instruction falls through with its pre-instruction state.
+                failed[node]=exc
+                continue
         failed.pop(node,None)
+        for old_key in synthetics.pop(node,()):del bodies[old_key]
         bodies[node]=body;has_memory|=needs
         if extras:
             edges=list(edges);synth_keys=set()
@@ -1212,9 +1237,11 @@ def lift_x86_image(image,*,allow_read=False,linux_entry=False,allow_vector=False
                 if ekey in bodies:raise Unsupported('duplicate synthetic dispatch block')
                 bodies[ekey]=eblock;has_memory=True;synth_keys.add(ekey)
                 edges.extend(eedges)
+            synthetics[node]=synth_keys
             # Synthetic blocks are already materialized; never lift them as
             # guest instructions.
             edges=[edge for edge in edges if (edge[0],tuple(edge[1])) not in synth_keys]
+        if len(bodies)>ir.MAX_BLOCKS:raise Unsupported('static block limit exceeded')
         for dest,context,f in edges:
             k=(dest,context);old=facts_at.get(k)
             backedge=type(body.terminator) in (ir.Branch,ir.Goto) and dest<=pc
@@ -1224,8 +1251,7 @@ def lift_x86_image(image,*,allow_read=False,linux_entry=False,allow_vector=False
                 facts_at[k]=new
                 if k not in queued:pending.append(k);queued.add(k)
     if failed:
-        node,(_,exc)=min(failed.items(),key=lambda item:item[0][0])
-        raise exc
+        raise failed[min(failed)]
     # Preserve prior emitter's 4 MiB active-memory limit exactly.
     if has_memory and sum(s.memsz for s in image.segments if s.flags&(PF_R|PF_W))+STACK_SIZE>4*1024*1024:raise Unsupported('guest image exceeds 4 MiB emitter limit')
     vectors=tuple(ir.VRegDecl(r) for r in XMM) if any(type(op) in ir.VECTOR_EFFECTS for body in bodies.values() for op in body.effects) else ()
