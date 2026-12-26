@@ -1,5 +1,6 @@
 """x86-64 ELF admission and lifting into typed guest IR."""
 from collections import deque
+from heapq import heappush, heappop
 from dataclasses import dataclass,replace
 from capstone import Cs, CS_ARCH_X86, CS_MODE_64
 from capstone.x86_const import X86_OP_REG, X86_OP_IMM, X86_OP_MEM, X86_REG_RIP, X86_REG_FS
@@ -13,6 +14,7 @@ MAX_CONTEXTS = ir.MAX_BLOCKS
 MAX_TRANSFERS = MAX_CONTEXTS * 8
 MAX_STACK_FACTS = 64
 MAX_CANDIDATES = 16
+MAX_TABLE_SLOTS = 256  # A byte-indexed switch may repeat the same default target.
 
 MASK = (1 << 64) - 1
 REGS = ('rax','rbx','rcx','rdx','rsi','rdi','rbp','rsp', *(f'r{i}' for i in range(8,16)))
@@ -828,6 +830,17 @@ def lower(ins,facts,returns=(),*,allow_read=False,allow_vector=False,allow_linux
         b.write('rax',quotient);b.write('rdx',remainder)
         for flag in ir.FLAGS:b.ops.append(ir.WriteFlag(flag,None))
         return go(nxt,facts.put('rax',w=w).put('rdx',w=w).with_flags(()))
+    if mn=='mul':
+        check(1);w=ops[0].size*8
+        if not allow_linux_runtime or w not in (32,64):err('unsupported MUL width/profile')
+        if not facts.has('rax',w):err('undefined MUL accumulator')
+        lhs=b.read('rax',w);rhs,_=read(ops[0],w)
+        low=b.binary('mul',lhs,rhs,w);high=b.value(w)
+        b.ops.append(ir.MulHigh(high,lhs,rhs))
+        overflow=b.boolnot(equal(high,b.const(0,w),w))
+        b.write('rax',low);b.write('rdx',high)
+        for flag in ir.FLAGS:b.ops.append(ir.WriteFlag(flag,overflow if flag in ('CF','OF') else None))
+        return go(nxt,facts.put('rax',w=w).put('rdx',w=w).with_flags(('CF','OF')))
     if mn=='imul':
         if len(ops) not in (2,3):err('one-operand double-width IMUL unsupported')
         dst,w,lsb=reg(ops[0]);a,av=read(ops[0] if len(ops)==2 else ops[1],w);c,cv=read(ops[-1],w)
@@ -926,6 +939,7 @@ def lower(ins,facts,returns=(),*,allow_read=False,allow_vector=False,allow_linux
                              7:('poll_stdio',('rdi','rsi','rdx')),2:('open_denied',('rdi','rsi','rdx')),
                              16:('ioctl_nontty',('rdi','rsi','rdx')),20:('writev_stdio',('rdi','rsi','rdx')),
                              202:('futex_wait_private',('rdi','rsi','rdx')),
+                             204:('sched_getaffinity',('rdi','rsi','rdx')),
                              231:('exit',('rdi',))})
         if allow_linux_runtime and facts.rax is not None and facts.rax not in services:
             raise Unimplemented(f'0x{ins.address:x} syscall {facts.rax}: service unsupported')
@@ -941,6 +955,7 @@ def lower(ins,facts,returns=(),*,allow_read=False,allow_vector=False,allow_linux
         # Services with a potential guest-memory write may alias saved stack
         # values. mmap_anon is confined to the schema-disjoint virtual arena;
         # write/writev/open_denied/ioctl_nontty/set_tid_address never write guest memory.
+        if service=='sched_getaffinity' and not disjoint_stack(facts.value('rdx'),8):after=after.clear_stack()
         if service=='read' and not disjoint_stack(facts.value('rsi'),facts.value('rdx')):after=after.clear_stack()
         if service=='arch_prctl' and facts.value('rdi')!=0x1002 and not disjoint_stack(facts.value('rsi'),8):after=after.clear_stack()
         if service=='poll_stdio' and not disjoint_stack(facts.value('rdi'),24):after=after.clear_stack()
@@ -1061,12 +1076,13 @@ def _table_candidates(synth,address,entry_size):
     """Bounded read-only pointer/jump-table targets (never writable data)."""
     if entry_size not in (4,8):return ()
     out=[]
-    for i in range(MAX_CANDIDATES):
+    for i in range(MAX_TABLE_SLOTS):
         data,flags=_image_bytes(synth.segments,(address+i*entry_size)&MASK,entry_size)
         if data is None or flags&PF_W:break
         value=int.from_bytes(data,'little')
         if not _is_exec_target(synth.segments,value):break
         if value not in out:out.append(value)
+        if len(out)==MAX_CANDIDATES:break
     return tuple(out)
 
 
@@ -1203,13 +1219,21 @@ def lift_x86_image(image,*,allow_read=False,linux_entry=False,allow_vector=False
     if any(s.vaddr<STACK_TOP and STACK_LO<s.vaddr+s.memsz for s in image.segments):raise Unsupported('ELF overlaps synthetic stack')
     if any(s.vaddr<SYNTH_PC_LIMIT and SYNTH_PC_BASE<s.vaddr+s.memsz for s in image.segments):raise Unsupported('guest image overlaps synthetic dispatch block range')
     synth=Synth(image,cap,allow_vector=allow_vector,allow_linux_runtime=allow_linux_runtime)
-    entry=(image.entry,());facts_at={entry:Facts(frozenset(r for r,_,_ in initial),rax=0 if linux_entry else None,constants=tuple((r,0) for r in LINUX_ENTRY_ZERO if r!='rax') if linux_entry and allow_linux_runtime else (),track_constants=allow_linux_runtime,rsp_mod16=0 if allow_linux_runtime and linux_entry else None)};pending=deque([entry]);queued={entry}
+    entry=(image.entry,());facts_at={entry:Facts(frozenset(r for r,_,_ in initial),rax=0 if linux_entry else None,constants=tuple((r,0) for r in LINUX_ENTRY_ZERO if r!='rax') if linux_entry and allow_linux_runtime else (),track_constants=allow_linux_runtime,rsp_mod16=0 if allow_linux_runtime and linux_entry else None)};pending=[((image.entry,),entry)];queued={entry}
     insns,owners,bodies={},{},{};has_memory=False;failed={}
+    # Keep guarded indirect-target history only for values that could be
+    # actual instruction addresses. Never use this filter for scalar facts.
+    code=tuple((seg.vaddr,seg.vaddr+len(seg.data)) for seg in image.segments if seg.flags&PF_X)
+    def targets(groups):
+        return tuple((name,valid) for name,values in groups
+                     if (valid:=tuple(v for v in values if any(lo<=v<hi for lo,hi in code))))
     transfers=0;synthetics={}
     while pending:
         transfers+=1
         if transfers>MAX_TRANSFERS:raise Unsupported('static dataflow transfer limit exceeded')
-        node=pending.popleft();queued.remove(node);pc,returns=node
+        # Group call paths and process forward predecessors before their
+        # join where possible. The fixed point still includes all backedges.
+        _,node=heappop(pending);queued.remove(node);pc,returns=node
         if pc not in insns:
             if len(insns)>=100000:raise Unsupported('instruction limit exceeded')
             ins=decode(image,cap,pc,allow_vector=allow_vector,allow_linux_runtime=allow_linux_runtime)
@@ -1244,12 +1268,17 @@ def lift_x86_image(image,*,allow_read=False,linux_entry=False,allow_vector=False
         if len(bodies)>ir.MAX_BLOCKS:raise Unsupported('static block limit exceeded')
         for dest,context,f in edges:
             k=(dest,context);old=facts_at.get(k)
+            if f.track_constants:
+                candidates,hints,history=targets(f.candidates),targets(f.runtime_targets),targets(f.stack_history)
+                if (candidates,hints,history)!=(f.candidates,f.runtime_targets,f.stack_history):
+                    f=replace(f,candidates=candidates,runtime_targets=hints,stack_history=history)
+            if old==f:continue
             backedge=type(body.terminator) in (ir.Branch,ir.Goto) and dest<=pc
             new=f if old is None else old.join(f,backedge=backedge)
             if old is None and len(facts_at)>=MAX_CONTEXTS:raise Unsupported('static context limit exceeded')
             if old!=new:
                 facts_at[k]=new
-                if k not in queued:pending.append(k);queued.add(k)
+                if k not in queued:heappush(pending,(context+(dest,),k));queued.add(k)
     if failed:
         raise failed[min(failed)]
     # Preserve prior emitter's 4 MiB active-memory limit exactly.
