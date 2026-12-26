@@ -5,6 +5,7 @@ pub fn arity(service: &str) -> Option<usize> {
         "arch_prctl" => Some(2),
         "set_tid_address" => Some(1),
         "mmap_anon" => Some(6),
+        "sched_getaffinity" => Some(3),
         "writev_stdio" | "poll_stdio" | "open_denied" | "ioctl_nontty" | "futex_wait_private" => {
             Some(3)
         }
@@ -132,6 +133,35 @@ b .tid_return
 mov x0, #-14
 .tid_return:
 ldr x30, [sp], #16
+ret
+.service_sched_getaffinity:
+// Single virtual CPU for the current guest task. The raw syscall returns
+// the length of the mask written. Never inspect host scheduling state.
+cbnz x0, .affinity_invalid
+cmp x1, #8
+b.lo .affinity_invalid
+tst x1, #7
+b.ne .affinity_invalid
+str x30, [sp, #-16]!
+mov x12, x2
+mov x0, x12
+mov x1, #8
+bl .map_probe_write
+cbz x0, .affinity_fault
+mov x0, x12
+mov x1, #8
+bl .map_write
+mov x1, #1
+str x1, [x0]
+mov x0, #8
+b .affinity_return
+.affinity_fault:
+mov x0, #-14
+.affinity_return:
+ldr x30, [sp], #16
+ret
+.affinity_invalid:
+mov x0, #-22
 ret
 .service_futex_wait_private:
 // Linux argument order: address, FUTEX_WAIT_PRIVATE, expected.

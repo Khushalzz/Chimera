@@ -92,3 +92,11 @@ if __name__ == '__main__':
     for op in cross[:2]:
         probe('mmap cross-region ' + op['op'], call('mmap_anon', 0, 1, 3, 34, -1, 0),
               arena + 4096, effects=[op], trap=True, prefix=[first])
+
+    affinity = [dict(op='load', addr=const(8192), out=dict(id=2, ty=64)),
+                dict(op='check_target', src=dict(k='value', id=2, ty=64), expected=1)]
+    probe('affinity mask', call('sched_getaffinity', 0, 128, 8192), 8, effects=affinity)
+    probe('affinity invalid pid', call('sched_getaffinity', 1, 8, 8192), -22)
+    probe('affinity short buffer', call('sched_getaffinity', 0, 0, 8192), -22)
+    probe('affinity odd size', call('sched_getaffinity', 0, 9, 8192), -22)
+    probe('affinity unmapped', call('sched_getaffinity', 0, 8, 0), -14)
