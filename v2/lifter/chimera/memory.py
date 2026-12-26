@@ -69,6 +69,21 @@ class GuestMemory:
         self._regions.append(_Region(address,data,PF_R|PF_W))
         self._regions.sort(key=lambda r:r.base)
 
+    def unmap_arena(self,address:int,size:int)->None:
+        """Remove whole pages transactionally. Keep surviving allocation seams."""
+        end=address+size
+        if (size<=0 or address%PAGE_SIZE or size%PAGE_SIZE or address<VIRTUAL_ARENA_LO
+                or end>VIRTUAL_ARENA_LO+VIRTUAL_ARENA_SIZE):
+            raise MemoryFault('invalid virtual unmapping extent')
+        keep=[]
+        for r in self._regions:
+            if r.end<=address or r.base>=end:
+                keep.append(r)
+                continue
+            if r.base<address:keep.append(_Region(r.base,r.data[:address-r.base],r.flags))
+            if r.end>end:keep.append(_Region(end,r.data[end-r.base:],r.flags))
+        self._regions=keep
+
     def read(self,address:int,size:int)->bytes:
         r,i=self._resolve(address,size,PF_R)
         return bytes(r.data[i:i+size])

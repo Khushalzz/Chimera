@@ -21,3 +21,12 @@ class VirtualLinuxRuntime(VirtualLinuxTLS):
         except (MemoryFault,MemoryError):return ENOMEM
         addr=self._next;self._next+=size
         return addr
+
+    def munmap(self,addr,length):
+        # No address reuse. Unmapping holes succeeds inside the reserved arena.
+        if type(addr) is not int or type(length) is not int or length<=0:return EINVAL
+        size=(length+PAGE_SIZE-1)&~(PAGE_SIZE-1)
+        try:self._memory.unmap_arena(addr,size)
+        except MemoryFault:return EINVAL
+        except MemoryError:return ENOMEM
+        return 0

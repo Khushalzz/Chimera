@@ -219,6 +219,7 @@ def evaluate(p:Program,*,max_steps:int=1000000,output_limit:int=4*1024*1024,stdi
                 args=tuple(map(atom,t.args))
                 if t.service=='arch_prctl':result=runtime.arch_prctl(*args,store_bytes=store_bytes)
                 elif t.service=='set_tid_address':result=runtime.set_tid_address(*args)
+                elif t.service=='munmap':result=runtime.munmap(*args)
                 elif t.service=='mmap_anon':result=runtime.mmap_anon(*args)
                 elif t.service=='read':result=virtual_input.read_into(*args,store_bytes)
                 elif t.service=='poll_stdio':result=poll_stdio(mem,*args,read_bytes=mem_read,store_bytes=store_bytes)

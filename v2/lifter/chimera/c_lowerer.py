@@ -78,7 +78,6 @@ def runtime_memory_lines(p):
                   f'static unsigned char stack_bytes[{p.stack.size if p.stack else 1}],stack_defined[{p.stack.size if p.stack else 1}];',
                   f'static unsigned char virtual_arena[{VIRTUAL_ARENA_SIZE}];',
                   f'static uint64_t arena_ends[{VIRTUAL_ARENA_SIZE//PAGE_SIZE}],arena_used=0, mapped_total={u64(total)};',
-                  'static unsigned arena_count=0;',
                   'static uint64_t guest_fs=0,guest_tid_address=0,guest_output_count=0;',
                   'enum guest_fault { G_OK, G_RANGE, G_PERMISSION, G_UNMAPPED };',
                   'static unsigned char *guest_resolve(uint64_t addr,uint64_t count,unsigned permission,enum guest_fault *fault) {',
@@ -97,10 +96,8 @@ def runtime_memory_lines(p):
     lines.extend([
       '  if (addr>=ARENA_LO && addr-ARENA_LO<arena_used) {',
       '    uint64_t off=addr-ARENA_LO;',
-      '    for(unsigned i=0;i<arena_count;i++) if(off<arena_ends[i]){',
-      '      if(count<=arena_ends[i]-off) return virtual_arena+(size_t)off;',
-      '      break;',
-      '    }',
+      '    uint64_t end=arena_ends[off/PAGE_BYTES];',
+      '    if(off<end && count<=end-off) return virtual_arena+(size_t)off;',
       '  }',
       '  *fault=G_UNMAPPED;return NULL;',
       '}',
@@ -144,7 +141,15 @@ def runtime_memory_lines(p):
       '  uint64_t size=(length+PAGE_BYTES-1)&~(PAGE_BYTES-1);',
       '  if(size>ARENA_SIZE-arena_used || size>MAX_MAPPED-mapped_total)return (uint64_t)-12;',
       '  uint64_t result=ARENA_LO+arena_used;arena_used+=size;mapped_total+=size;',
-      '  arena_ends[arena_count++]=arena_used;return result;',
+      '  for(uint64_t i=arena_used-size;i<arena_used;i+=PAGE_BYTES)arena_ends[i/PAGE_BYTES]=arena_used;',
+      '  return result;',
+      '}',
+      'static uint64_t guest_munmap(uint64_t addr,uint64_t length){',
+      '  if(addr<ARENA_LO || addr-ARENA_LO>=ARENA_SIZE || addr%PAGE_BYTES || !length || length>ARENA_SIZE-(addr-ARENA_LO))return (uint64_t)-22;',
+      '  uint64_t start=addr-ARENA_LO;',
+      '  for(uint64_t i=start/PAGE_BYTES;i && arena_ends[i-1]>start;--i)arena_ends[i-1]=start;',
+      '  for(uint64_t i=start;i<start+length;i+=PAGE_BYTES){if(arena_ends[i/PAGE_BYTES])mapped_total-=PAGE_BYTES;arena_ends[i/PAGE_BYTES]=0;}',
+      '  return 0;',
       '}',
       'static uint64_t guest_fs_load(uint64_t disp,unsigned width,uint64_t pc){',
       '  uint64_t addr=0;int valid=guest_fs!=0;',
@@ -474,6 +479,7 @@ def emit_c(p:ir.Program,*,freestanding=False)->str:
             if t.service=='write':expr=f'guest_write({args},{pc})' if p.linux_runtime else f'guest_write({args})'
             elif p.linux_runtime and t.service=='arch_prctl':expr=f'guest_arch_prctl({args},{pc})'
             elif p.linux_runtime and t.service=='set_tid_address':expr=f'guest_set_tid_address({args})'
+            elif p.linux_runtime and t.service=='munmap':expr=f'guest_munmap({args})'
             elif p.linux_runtime and t.service=='mmap_anon':expr=f'guest_mmap_anon({args})'
             elif p.linux_runtime and t.service=='sched_getaffinity':
                 pid,size,addr=map(atom,t.args)
