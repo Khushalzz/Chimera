@@ -29,10 +29,11 @@ def _normalized(spec: TargetSpec) -> dict:
     data.pop("inspection_backend")
     data.pop("inspection_engine")
     details = dict(data["details"])
-    # Intentional additions in the Rust inspector: the raw entry point and
-    # the explicit source label for PE imports.
+    # Entry points and PE parser provenance are backend-specific.
     details.pop("entry_point", None)
-    details.pop("dependency_source", None)
+    if spec.format == "PE":
+        details.pop("dependency_source", None)
+        details.pop("pefile_version", None)
     data["details"] = details
     return data
 
