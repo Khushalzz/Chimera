@@ -2,7 +2,7 @@
 //! These are guest-local models, not host TLS/VM/file-system passthrough.
 pub fn arity(service: &str) -> Option<usize> {
     match service {
-        "arch_prctl" => Some(2),
+        "arch_prctl" | "munmap" => Some(2),
         "set_tid_address" => Some(1),
         "mmap_anon" => Some(6),
         "sched_getaffinity" => Some(3),
@@ -70,6 +70,49 @@ mov x0, #-22
 ret
 .mmap_full:
 mov x0, #-12
+ret
+.service_munmap:
+// Convert to arena offsets and validate before changing any page.
+// Both operands are bounded by 16 MiB before rounding or addition.
+movz x3, #0x6000, lsl #32
+subs x0, x0, x3
+b.lo .mmap_invalid
+tst x0, #4095
+b.ne .mmap_invalid
+mov x3, #0x1000000
+cmp x0, x3
+b.hs .mmap_invalid
+cbz x1, .mmap_invalid
+cmp x1, x3
+b.hi .mmap_invalid
+add x1, x1, #4095
+and x1, x1, #-4096
+add x2, x0, x1
+cmp x2, x3
+b.hi .mmap_invalid
+adrp x5, .arena_ends
+add x5, x5, :lo12:.arena_ends
+lsr x6, x0, #12
+lsr x7, x2, #12
+// Any left fragment must end at the new hole, including accesses
+// starting several pages earlier. Stop at a gap or an older allocation.
+mov x4, x6
+.munmap_trim:
+cbz x4, .munmap_clear
+sub x4, x4, #1
+ldr w3, [x5, x4, lsl #2]
+cmp x3, x0
+b.ls .munmap_clear
+str w0, [x5, x4, lsl #2]
+b .munmap_trim
+// Holes are valid. Right fragments retain their old exclusive ends.
+// Keep the allocation high-water mark x28 monotone.
+.munmap_clear:
+str wzr, [x5, x6, lsl #2]
+add x6, x6, #1
+cmp x6, x7
+b.lo .munmap_clear
+mov x0, #0
 ret
 .service_arch_prctl:
 str x30, [sp, #-16]!

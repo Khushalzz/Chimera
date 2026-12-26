@@ -1059,6 +1059,7 @@ lsr x4, x0, #12
 adrp x3, .arena_ends
 add x3, x3, :lo12:.arena_ends
 ldr w4, [x3, x4, lsl #2]
+cbz w4, {failure}
 cmp x2, x4
 b.hi {failure}
 adrp x3, .arena

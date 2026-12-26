@@ -100,3 +100,23 @@ if __name__ == '__main__':
     probe('affinity short buffer', call('sched_getaffinity', 0, 0, 8192), -22)
     probe('affinity odd size', call('sched_getaffinity', 0, 9, 8192), -22)
     probe('affinity unmapped', call('sched_getaffinity', 0, 8, 0), -14)
+
+    end = arena + (16 << 20)
+    for addr, length in [(arena - 4096, 1), (arena + 1, 1), (arena, 0), (arena, -1),
+                         (end - 4096, 4097), (end, 1)]:
+        probe(f'munmap invalid {addr:#x} / {length}', call('munmap', addr, length), -22)
+    probe('munmap entire hole', call('munmap', arena, end - arena), 0)
+    large = dict(key=dict(pc=3), effects=[], terminator=call('mmap_anon', 0, 16384, 3, 34, -1, 0, next_pc=1))
+    split = call('munmap', arena + 8192, 1)
+    survivors = cross + [dict(op='store', addr=const(arena + 12288), src=const(43))]
+    probe('munmap both fragments', split, 0, effects=survivors, prefix=[large])
+    for offset in (8188, 8192, 12280):
+        probe(f'munmap load {offset}', split, 0, prefix=[large], trap=True,
+              effects=[dict(op='load', addr=const(arena + offset), out=dict(id=2, ty=64))])
+    trim = dict(key=dict(pc=4), effects=check_result(arena),
+                terminator=call('munmap', arena + 8192, 1, next_pc=1))
+    prefix = [dict(large, terminator=dict(large['terminator'], next=dict(pc=4))), trim]
+    probe('munmap overlap hole', call('munmap', arena + 4096, 8193), 0, prefix=prefix)
+    probe('munmap no reuse', call('mmap_anon', 0, 4096, 3, 34, -1, 0), arena + 16384, prefix=prefix)
+    probe('munmap trimmed long read', call('write', 1, arena, 8193), 0, trap=True, prefix=prefix)
+    probe('munmap probe hole', call('sched_getaffinity', 0, 8, arena + 8192), -14, prefix=prefix)
