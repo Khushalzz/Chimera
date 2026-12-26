@@ -433,8 +433,8 @@ def validate(p:Program)->None:
                 if op.src is not None:vatom(op.src)
             elif type(op) is VConst:
                 need(type(op.data) is bytes and len(op.data)==16,'v128 constant requires exactly 16 bytes');vdefine(op.out)
-            elif type(op) is VMovD:atom(op.src);need(op.src.ty in (32,64),"invalid MOVD/Q source");vdefine(op.out)
-            elif type(op) is VExtractD:vatom(op.src);define(op.out);need(op.out.ty in (32,64),"invalid MOVD/Q destination")
+            elif type(op) is VMovD:atom(op.src);need(op.src.ty==32 or (p.linux_runtime and op.src.ty==64),"invalid MOVD/Q source");vdefine(op.out)
+            elif type(op) is VExtractD:vatom(op.src);define(op.out);need(op.out.ty==32 or (p.linux_runtime and op.out.ty==64),"invalid MOVD/Q destination")
             elif type(op) in (VMulUDQ,VUnpackLo32,VCmpGt32,VPandN,VUnpackLo8,VXor,VAnd,VOr):vatom(op.lhs);vatom(op.rhs);vdefine(op.out)
             elif type(op) in (VShuffleLo16,VShuffle32):
                 vatom(op.src);need(uint(op.imm8,8),'vector shuffle requires literal imm8');vdefine(op.out)

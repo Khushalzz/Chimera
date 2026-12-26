@@ -575,6 +575,7 @@ def lower(ins,facts,returns=(),*,allow_read=False,allow_vector=False,allow_linux
                 return go(nxt,after_store(ops[0],16),True)
             dst=xmm(ops[0])
             if ops[1].type==X86_OP_REG:
+                if not allow_linux_runtime:err('vector register copy requires Linux runtime profile')
                 source=vr(ops[1]);b.vwrite(dst,source);return go(nxt,facts.with_vector(dst))
             if ops[1].type!=X86_OP_MEM or ops[1].size!=16:err('vector move requires 16-byte memory operand')
             v=b.vector();b.ops.append(ir.VLoad(v,addr(ops[1]),alignment))

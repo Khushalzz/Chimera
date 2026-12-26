@@ -62,3 +62,21 @@ class VirtualLinuxRuntimeIR(unittest.TestCase):
         self.assertEqual(runtime.mmap_anon(0,1,3,0x22,(1<<64)-1,0),ENOMEM)
         self.assertEqual(runtime.mmap_anon(0,1,3,0x2,(1<<64)-1,0),EINVAL)
         with self.assertRaises(MemoryFault):memory.read(VIRTUAL_ARENA_LO+VIRTUAL_ARENA_SIZE,1)
+
+class UnmapTests(unittest.TestCase):
+    def test_split_preserves_both_tails_and_hole(self):
+        memory=GuestMemory([])
+        runtime=VirtualLinuxRuntime(memory)
+        base=runtime.mmap_anon(0,16384,3,34,(1<<64)-1,0)
+        memory.write(base,b'a')
+        memory.write(base+12288,b'b')
+        self.assertEqual(runtime.munmap(base+4096,4097),0)
+        self.assertEqual(runtime.munmap(base+4096,8192),0)
+        self.assertEqual(memory.read(base,1),b'a')
+        self.assertEqual(memory.read(base+12288,1),b'b')
+        for address,size in ((base+4095,2),(base+4096,1),(base+12287,2)):
+            with self.assertRaises(MemoryFault):memory.read(address,size)
+            with self.assertRaises(MemoryFault):memory.write(address,bytes(size))
+        for addr,size in ((base+1,4096),(base,0),(base,1<<64),(base-4096,1)):
+            self.assertEqual(runtime.munmap(addr,size),EINVAL)
+        self.assertEqual(runtime.mmap_anon(0,1,3,34,(1<<64)-1,0),base+16384)
