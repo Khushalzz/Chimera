@@ -54,6 +54,7 @@ if __name__ == '__main__':
     probe('TLS roundtrip', call('arch_prctl', 0x1002, 8196), 0, effects=effects)
     probe('TLS out of bounds', call('arch_prctl', 0x1002, 8193), 0,
           effects=effects, trap=True)
+    probe('futex unaligned', call('futex_wait_private', 4097, 128, 1), 0, trap=True)
     probe('futex mismatch', call('futex_wait_private', 4096, 128, 1), -11)
     probe('futex match', call('futex_wait_private', 4096, 128, 1 << 32), 0, trap=True)
     probe('futex undefined', call('futex_wait_private', 8192, 128, 1), 0, trap=True)
@@ -65,3 +66,12 @@ if __name__ == '__main__':
     probe('writev overflow first', call('writev_stdio', 1, 4096, 2), -22,
           data=struct.pack('<4Q', 0, 2, 0, 2**64-1))
     probe('writev undefined table', call('writev_stdio', 1, 8192, 2), 0, trap=True)
+    for w in (32, 64):
+        effects = [dict(op='alu', alu='ashr', out=dict(id=2, ty=w),
+                        lhs=const(1 << (w - 1), w), rhs=const(w + 1, w), flags=[])]
+        if w == 32:
+            effects.append(dict(op='cast', kind='zext', out=dict(id=3, ty=64),
+                                src=dict(k='value', id=2, ty=32)))
+        effects.append(dict(op='check_target', src=dict(k='value', id=3 if w == 32 else 2, ty=64),
+                            expected=3 << (w-2)))
+        probe(f'masked ASR {w}', call('writev_stdio', 1, 0, 0), 0, effects=effects)

@@ -26,6 +26,22 @@ impl Emitter {
     fn line(&mut self, s: impl AsRef<str>) {
         writeln!(self.text, "{}", s.as_ref()).unwrap();
     }
+    // Conditional branches have a +/-1 MiB reach. Redirect fault edges
+    // to a nearby unconditional branch at a non-fallthrough boundary.
+    // Local numeric label 9 is reserved for this purpose.
+    fn seal_fault_group(&mut self, start: usize) -> Result<usize, String> {
+        // Generated text here contains only instructions, labels and comments.
+        // One four-byte instruction uses at least four bytes of source.
+        if self.text.len() - start >= 1024 * 1024 {
+            return Err("native branch group too large".into());
+        }
+        let group = self.text[start..].replace(" .fault\n", " 9f\n");
+        self.text.truncate(start);
+        self.text.push_str(&group);
+        self.line("9: b .fault");
+        Ok(self.text.len())
+    }
+
     fn imm(&mut self, reg: u8, n: u64) {
         self.line(format!("movz x{reg}, #{}", n & 65535));
         for shift in [16, 32, 48] {
@@ -336,6 +352,10 @@ sub x1, x1, x4",
                 no,
             } => {
                 let off = self.flag(name)?;
+                if cond.ty() != Ty::Bool || yes.iter().chain(no.iter()).any(|a| a.ty() != Ty::Bool)
+                {
+                    return Err("invalid flag selection".into());
+                }
                 self.atom(cond, 10)?;
                 // Evaluate both possible atoms so either runtime branch is
                 // valid, then select value and definedness with the same cond.
@@ -418,21 +438,13 @@ sub x1, x1, x4",
                     "ashr" => "asrv",
                     _ => return Err(format!("unsupported ALU {alu}")),
                 };
-                if matches!(alu.as_str(), "shl" | "lshr" | "ashr") {
-                    // IR counts >= width produce zero/sign-fill, not ARM's
-                    // modulo-width variable shift behavior.
-                    if alu == "ashr" && w < 64 {
-                        self.line(format!("sbfx x0, x0, #0, #{w}"));
-                    }
-                    self.imm(10, u64::from(w));
-                    self.line("cmp x1, x10\ncset x9, hs");
-                    self.line(format!("{op} x2, x0, x1"));
-                    if alu == "ashr" {
-                        self.line("asr x10, x0, #63");
-                    } else {
-                        self.line("mov x10, #0");
-                    }
-                    self.line("cmp x9, #0\ncsel x2, x10, x2, ne");
+                if matches!(alu.as_str(), "shl" | "lshr" | "ashr") && !matches!(w, 32 | 64) {
+                    return Err("unsupported shift width".into());
+                }
+                // The IR masks shift counts modulo operand width. W-form
+                // variable shifts also sign-fill ASR from bit 31.
+                if w == 32 {
+                    self.line(format!("{op} w2, w0, w1"));
                 } else {
                     self.line(format!("{op} x2, x0, x1"));
                 }
@@ -747,7 +759,7 @@ sub x1, x1, x4",
                 }
                 self.atom(cond, 0)?;
                 let yes = self.blocks.get(yes).ok_or("missing branch target")?;
-                self.line(format!("cbnz x0, .block_{yes}"));
+                self.line(format!("cbz x0, 6f\nb .block_{yes}\n6:"));
                 self.jump(no)?;
             }
             Terminator::Call {
@@ -922,6 +934,7 @@ pub fn emit_aarch64(p: &Program, android: bool) -> Result<String, String> {
         startup::emit(&mut e, p, entry, android)?;
     }
     e.jump(&p.entry)?;
+    let mut group = e.seal_fault_group(0)?;
     for (i, b) in p.blocks.iter().enumerate() {
         e.temps.clear();
         e.vtemps.clear();
@@ -942,7 +955,11 @@ pub fn emit_aarch64(p: &Program, android: bool) -> Result<String, String> {
             e.effect(effect)?;
         }
         e.term(&b.terminator)?;
+        if e.text.len() - group >= 512 * 1024 {
+            group = e.seal_fault_group(group)?;
+        }
     }
+    e.seal_fault_group(group)?;
     let mut regions = Vec::new();
     let mut total = 0u64;
     for (i, s) in p.segments.iter().enumerate() {

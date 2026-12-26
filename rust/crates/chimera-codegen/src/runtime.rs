@@ -129,6 +129,8 @@ ret
 // Only a nonblocking mismatch can complete in the single-thread model.
 cmp x1, #128
 b.ne .fault
+tst x0, #3
+b.ne .fault
 str x30, [sp, #-16]!
 mov w12, w2
 mov x1, #4
