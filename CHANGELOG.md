@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+- Add an optional CPython 3.10+ ABI3 Rust inspector for ELF, PE, Mach-O, APK, WASM, and DOS MZ metadata. Select the inspector with `CHIMERA_INSPECT_BACKEND`.
+- Add locked Rust checks, differential tests, optional platform wheels, and reproducible inspection benchmarks. The standard Python installation continues to use Setuptools.
+
 ## [1.6.0] — Universal External Runtime Mesh — 2026-12-25
 
 ### Added
