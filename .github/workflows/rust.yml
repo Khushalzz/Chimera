@@ -84,14 +84,30 @@ jobs:
       - name: Full regression suites
         if: runner.os == 'Linux'
         run: |
-          CHIMERA_INSPECT_BACKEND=rust python -m pytest -q
-          CHIMERA_INSPECT_BACKEND=python python -m pytest -q
+          CHIMERA_INSPECT_BACKEND=rust python -m pytest -q --junitxml=rust-regression.xml
+          CHIMERA_INSPECT_BACKEND=python python -m pytest -q --junitxml=python-regression.xml
 
       - name: Portable inspection regression suites
         if: runner.os != 'Linux'
         run: |
-          CHIMERA_INSPECT_BACKEND=rust python -m pytest -q tests/test_phase3_rust_core.py tests/test_artifact_inspection.py tests/test_metadata.py
-          CHIMERA_INSPECT_BACKEND=python python -m pytest -q tests/test_phase3_rust_core.py tests/test_artifact_inspection.py tests/test_metadata.py
+          CHIMERA_INSPECT_BACKEND=rust python -m pytest -q --junitxml=rust-regression.xml tests/test_phase3_rust_core.py tests/test_artifact_inspection.py tests/test_metadata.py
+          CHIMERA_INSPECT_BACKEND=python python -m pytest -q --junitxml=python-regression.xml tests/test_phase3_rust_core.py tests/test_artifact_inspection.py tests/test_metadata.py
+
+      - name: Annotate regression failures
+        if: failure()
+        run: |
+          python - <<'PYTHON'
+          from pathlib import Path
+          from xml.etree import ElementTree
+
+          for report in Path.cwd().glob("*-regression.xml"):
+              for case in ElementTree.parse(report).iter("testcase"):
+                  for result in case:
+                      if result.tag in {"failure", "error"}:
+                          message = f"{report.stem} {case.get('classname')}::{case.get('name')}"
+                          detail = (result.get("message") or "").splitlines()[:1]
+                          print(f"::error::{message} {' '.join(detail)}".replace("%", "%25"))
+          PYTHON
 
       - uses: actions/upload-artifact@v4
         with:
