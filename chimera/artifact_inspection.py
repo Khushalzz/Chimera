@@ -5,7 +5,7 @@ loadability, OS compatibility, graphics use, or complete dependencies.
 """
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 import os
 import re
@@ -39,6 +39,10 @@ class TargetSpec:
     platforms: tuple[str, ...] = ()
     details: dict = field(default_factory=dict)
     warnings: tuple[str, ...] = ()
+    # Which inspection implementation produced this result, and its engine id.
+    # Rust is optional; "python" is always available.
+    inspection_backend: str = "python"
+    inspection_engine: str = "chimera-python-inspector"
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -426,22 +430,11 @@ def _mach(f, size: int) -> dict:
                         "slices": slices}}
 
 
-def _apk(path: Path, aapt2: str | Path | None) -> dict:
-    with zipfile.ZipFile(path) as z:
-        names = z.namelist()  # Already bounded/validated by classify_binary.
-        libs = tuple(sorted(name for name in names if len(name.split("/")) == 3
-                            and name.startswith("lib/") and name.endswith(".so")))
-        native_abis = tuple(sorted({name.split("/")[1] for name in libs}))
-        dex = tuple(sorted(name for name in names if re.fullmatch(r"classes(?:\d+)?\.dex", name)))
-    details = {"native_libraries_from_filenames": libs, "dex_filenames": dex,
-               "known_native_abis": tuple(a for a in native_abis if a in APK_ARCHES),
-               "package_source": "unknown"}
-    result = {"target_os": "android", "native_abis": native_abis, "details": details}
-    warnings = []
-    if not native_abis:
-        warnings.append("No conventional lib/<ABI>/*.so entries; this does not prove universal ABI compatibility")
-    if any(a not in APK_ARCHES for a in native_abis):
-        warnings.append("APK has unrecognized native ABI directory names")
+def _apk_manifest(path: Path, aapt2: str | Path | None) -> tuple[dict, dict, list[str]]:
+    """Decode only APK package hints from an Android manifest or explicit aapt2."""
+    details = {"package_source": "unknown"}
+    result: dict = {}
+    warnings: list[str] = []
     if aapt2 is None:
         try:
             from .android_manifest import read_manifest
@@ -472,18 +465,86 @@ def _apk(path: Path, aapt2: str | Path | None) -> dict:
                 warnings.append("aapt2 did not return a package name")
         except (OSError, ValueError, subprocess.TimeoutExpired, MetadataError) as exc:
             warnings.append(f"APK manifest inspection incomplete: {exc}")
+    return result, details, warnings
+
+
+def _apk(path: Path, aapt2: str | Path | None) -> dict:
+    with zipfile.ZipFile(path) as z:
+        names = z.namelist()  # Already bounded/validated by classify_binary.
+        libs = tuple(sorted(name for name in names if len(name.split("/")) == 3
+                            and name.startswith("lib/") and name.endswith(".so")))
+        native_abis = tuple(sorted({name.split("/")[1] for name in libs}))
+        dex = tuple(sorted(name for name in names if re.fullmatch(r"classes(?:\d+)?\.dex", name)))
+    details = {"native_libraries_from_filenames": libs, "dex_filenames": dex,
+               "known_native_abis": tuple(a for a in native_abis if a in APK_ARCHES),
+               "package_source": "unknown"}
+    result = {"target_os": "android", "native_abis": native_abis, "details": details}
+    warnings = []
+    if not native_abis:
+        warnings.append("No conventional lib/<ABI>/*.so entries; this does not prove universal ABI compatibility")
+    if any(a not in APK_ARCHES for a in native_abis):
+        warnings.append("APK has unrecognized native ABI directory names")
+    manifest_result, manifest_details, manifest_warnings = _apk_manifest(path, aapt2)
+    details.update(manifest_details)
+    result.update(manifest_result)
+    warnings.extend(manifest_warnings)
     result["warnings"] = tuple(warnings)
     return result
 
 
-def inspect_artifact(path: str | Path, *, aapt2: str | Path | None = None) -> TargetSpec:
+_DEPENDENCY_NOTE = "Direct dependency/graphics fingerprint only; dynamic and transitive use can be absent"
+_RUST_APK_MANIFEST_WARNING = (
+    "APK manifest/package not decoded: the Rust core does not decode Android binary XML"
+)
+
+
+def _supplement_rust_apk(spec: TargetSpec, path: Path, aapt2: str | Path | None) -> TargetSpec:
+    """Add the optional Python manifest/package hint to a Rust APK inspection.
+
+    The Rust core validates ZIP structure and ABI filenames; Android binary XML
+    decoding stays in the Python helper (or explicit aapt2) so APK package
+    hints keep working when Rust is the selected inspection backend.
+    """
+    manifest_result, manifest_details, manifest_warnings = _apk_manifest(path, aapt2)
+    details = dict(spec.details)
+    details.update(manifest_details)
+    warnings = [
+        warning for warning in spec.warnings
+        if warning not in (_RUST_APK_MANIFEST_WARNING, _DEPENDENCY_NOTE)
+    ]
+    warnings.extend(manifest_warnings)
+    warnings.append(_DEPENDENCY_NOTE)
+    return replace(
+        spec,
+        package_name=manifest_result.get("package_name", spec.package_name),
+        details=details,
+        warnings=tuple(warnings),
+    )
+
+
+def inspect_artifact(
+    path: str | Path, *, aapt2: str | Path | None = None, backend: str | None = None
+) -> TargetSpec:
     """Classify and inspect without launching the guest, resolving its imports,
     decompressing native APK libraries, or mapping executable pages.
 
     Unsupported supplemental metadata becomes an explicit warning and unknown
     value. Malformed base metadata still raises MetadataError.
+
+    ``backend`` (or ``CHIMERA_INSPECT_BACKEND``) selects ``auto``, ``python``
+    or ``rust``.  Rust is optional; ``auto`` uses it only when the compiled
+    extension is installed.  The result records ``inspection_backend`` and
+    ``inspection_engine``.  A Rust rejection raises MetadataError and is never
+    retried on the Python parser.
     """
     path = Path(path)
+    from .rust_core import ENGINE_NAME as RUST_ENGINE_NAME, inspect_path, resolve_backend
+    selected = resolve_backend(backend)
+    if selected == "rust":
+        spec = inspect_path(path)
+        if spec.format == "APK":
+            spec = _supplement_rust_apk(spec, path, aapt2)
+        return replace(spec, inspection_backend="rust", inspection_engine=RUST_ENGINE_NAME)
     meta = classify_binary(path)
     extra = {}
     try:
@@ -504,6 +565,8 @@ def inspect_artifact(path: str | Path, *, aapt2: str | Path | None = None) -> Ta
     except (OSError, MetadataError, ValueError, struct.error, KeyError, zipfile.BadZipFile) as exc:
         extra = {"warnings": (f"supplemental inspection incomplete: {exc}",)}
     extra["graphics_apis"] = _graphics(extra.get("dependencies"))
-    dependency_note = "Direct dependency/graphics fingerprint only; dynamic and transitive use can be absent"
-    extra["warnings"] = (*extra.get("warnings", ()), dependency_note)
-    return TargetSpec(**asdict(meta), **extra)
+    extra["warnings"] = (*extra.get("warnings", ()), _DEPENDENCY_NOTE)
+    return TargetSpec(
+        **asdict(meta), **extra,
+        inspection_backend="python", inspection_engine="chimera-python-inspector",
+    )
