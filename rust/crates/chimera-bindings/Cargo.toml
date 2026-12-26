@@ -19,3 +19,6 @@ chimera-binary = { path = "../chimera-binary" }
 pyo3 = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+
+[build-dependencies]
+pyo3-build-config = "=0.30.1"

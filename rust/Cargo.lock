@@ -27,6 +27,7 @@ dependencies = [
  "chimera-binary",
  "chimera-core",
  "pyo3",
+ "pyo3-build-config",
  "serde",
  "serde_json",
 ]

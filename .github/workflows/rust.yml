@@ -64,10 +64,22 @@ jobs:
       - name: Rust checks
         working-directory: rust
         run: |
-          cargo fmt --all --check
-          cargo check --workspace --all-targets --locked
-          cargo clippy --workspace --all-targets --locked -- -D warnings
-          cargo test --workspace --locked
+          cargo_check() {
+            local log exit_code
+            log="$(mktemp)"
+            if "$@" > "$log" 2>&1; then
+              cat "$log"
+            else
+              exit_code=$?
+              cat "$log"
+              python -c 'import pathlib, sys; lines = pathlib.Path(sys.argv[1]).read_text(errors="replace").splitlines(); errors = [line.strip() for line in lines if "error" in line.lower() or "undefined" in line.lower()]; print("::error::" + (sys.argv[2] + ": " + " | ".join(errors[:6])).replace("%", "%25"))' "$log" "$*"
+              exit "$exit_code"
+            fi
+          }
+          cargo_check cargo fmt --all --check
+          cargo_check cargo check --workspace --all-targets --locked
+          cargo_check cargo clippy --workspace --all-targets --locked -- -D warnings
+          cargo_check cargo test --workspace --locked
 
       - name: Build ABI3 wheel
         run: |
