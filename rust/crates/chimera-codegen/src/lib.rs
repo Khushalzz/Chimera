@@ -2,7 +2,9 @@
 //! Emits relocatable AArch64 assembly; an established assembler/linker produces
 //! machine code. No generated C, Python runtime or guest CPU emulator is used.
 #![forbid(unsafe_code)]
+use chimera_ir::ir::VValue;
 use chimera_ir::{Atom, ConstValue, Effect, Key, Program, Terminator, Ty, Value};
+mod runtime;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write;
 
@@ -15,6 +17,8 @@ struct Emitter {
     regs: HashMap<String, usize>,
     blocks: BTreeMap<Key, usize>,
     temps: HashMap<u16, (Ty, usize)>,
+    vregs: HashMap<String, usize>,
+    vtemps: HashMap<u16, usize>,
     serial: usize,
 }
 impl Emitter {
@@ -161,12 +165,12 @@ impl Emitter {
     fn stack_push(&mut self, stack: &str) -> Result<(), String> {
         self.line("mov x12, x0");
         self.read_reg(stack, 0, 64, 0)?;
-        self.line("subs x13, x0, #8\nb.lo .fault\nmov x0, x13\nmov x1, #8\nbl .map_stack\nstr x12, [x0]\nmov x0, x13");
+        self.line("subs x13, x0, #8\nb.lo .fault\nmov x0, x13\nmov x1, #8\nbl .map_stack_write\nstr x12, [x0]\nmov x0, x13");
         self.write_reg(stack, 0, 64, 0, "replace")
     }
     fn stack_pop(&mut self, stack: &str, expected: Option<u64>) -> Result<(), String> {
         self.read_reg(stack, 0, 64, 0)?;
-        self.line("mov x13, x0\nmov x1, #8\nbl .map_stack\nldr x12, [x0]");
+        self.line("mov x13, x0\nmov x1, #8\nbl .map_stack_read\nldr x12, [x0]");
         if let Some(pc) = expected {
             self.imm(10, pc);
             self.line("cmp x12, x10\nb.ne .fault");
@@ -174,6 +178,28 @@ impl Emitter {
         self.line("add x0, x13, #8");
         self.write_reg(stack, 0, 64, 0, "replace")?;
         self.line("mov x0, x12");
+        Ok(())
+    }
+    fn vread(&mut self, v: VValue, reg: u8) -> Result<(), String> {
+        let slot = self.vtemps.get(&v.id).ok_or("undefined vector SSA value")?;
+        self.line(format!("ldr q{reg}, [x25, #{}]", slot * 16));
+        Ok(())
+    }
+    fn vsave(&mut self, v: VValue, reg: u8) -> Result<(), String> {
+        let slot = self.vtemps.len();
+        if slot >= 2048 || self.vtemps.insert(v.id, slot).is_some() {
+            return Err("duplicate/oversized vector SSA".into());
+        }
+        self.line(format!("str q{reg}, [x25, #{}]", slot * 16));
+        Ok(())
+    }
+    fn vconst(&mut self, data: &[u8], reg: u8) -> Result<(), String> {
+        if data.len() != 16 {
+            return Err("vector constant must be 16 bytes".into());
+        }
+        self.imm(0, u64::from_le_bytes(data[..8].try_into().unwrap()));
+        self.imm(1, u64::from_le_bytes(data[8..].try_into().unwrap()));
+        self.line(format!("fmov d{reg}, x0\nmov v{reg}.d[1], x1"));
         Ok(())
     }
     fn effect(&mut self, e: &Effect) -> Result<(), String> {
@@ -381,7 +407,125 @@ impl Emitter {
                 self.imm(10, *expected);
                 self.line("cmp x0, x10\nb.ne .fault");
             }
-            _ => return Err(format!("native backend does not yet support {e:?}")),
+            Effect::FsLoad { out, disp } => {
+                let w = Self::width(out.ty)?;
+                if !out.ty.is_bits() {
+                    return Err("FS load requires integer type".into());
+                }
+                self.line("cbz x26, .fault");
+                self.imm(0, disp.unsigned_abs());
+                self.line(if *disp < 0 {
+                    "subs x0, x26, x0\nb.lo .fault"
+                } else {
+                    "adds x0, x26, x0\nb.cs .fault"
+                });
+                self.imm(1, u64::from(w / 8));
+                self.line("bl .map_read");
+                self.line(match w {
+                    8 => "ldrb w0, [x0]",
+                    16 => "ldrh w0, [x0]",
+                    32 => "ldr w0, [x0]",
+                    _ => "ldr x0, [x0]",
+                });
+                self.save(*out, 0)?;
+            }
+            Effect::VConst { out, data } => {
+                self.vconst(data, 0)?;
+                self.vsave(*out, 0)?;
+            }
+            Effect::VReadReg { out, reg } => {
+                let off = *self.vregs.get(reg).ok_or("undeclared vector register")?;
+                self.line(format!(
+                    "ldr x10, [x24, #{}]\ncbz x10, .fault\nldr q0, [x24, #{off}]",
+                    off + 16
+                ));
+                self.vsave(*out, 0)?;
+            }
+            Effect::VWriteReg { reg, src } => {
+                let off = *self.vregs.get(reg).ok_or("undeclared vector register")?;
+                if let Some(v) = src {
+                    self.vread(*v, 0)?;
+                    self.line(format!(
+                        "str q0, [x24, #{off}]\nmov x10, #1\nstr x10, [x24, #{}]",
+                        off + 16
+                    ));
+                } else {
+                    self.line(format!("str xzr, [x24, #{}]", off + 16));
+                }
+            }
+            Effect::VMovD { out, src } => {
+                if src.ty() != Ty::Bits(32) {
+                    return Err("MOVD requires i32".into());
+                }
+                self.atom(src, 0)?;
+                self.line("fmov s0, w0");
+                self.vsave(*out, 0)?;
+            }
+            Effect::VXor { out, lhs, rhs }
+            | Effect::VAnd { out, lhs, rhs }
+            | Effect::VOr { out, lhs, rhs }
+            | Effect::VUnpackLo8 { out, lhs, rhs } => {
+                self.vread(*lhs, 0)?;
+                self.vread(*rhs, 1)?;
+                let op = match e {
+                    Effect::VXor { .. } => "eor",
+                    Effect::VAnd { .. } => "and",
+                    Effect::VOr { .. } => "orr",
+                    _ => "zip1",
+                };
+                self.line(format!("{op} v2.16b, v0.16b, v1.16b"));
+                self.vsave(*out, 2)?;
+            }
+            Effect::VShuffleLo16 { out, src, imm8 } | Effect::VShuffle32 { out, src, imm8 } => {
+                self.vread(*src, 0)?;
+                let width = if matches!(e, Effect::VShuffle32 { .. }) {
+                    4
+                } else {
+                    2
+                };
+                let mut indices: Vec<u8> = (0..16).collect();
+                for i in 0..4 {
+                    for byte in 0..width {
+                        indices[i * width + byte] =
+                            (((usize::from(*imm8) >> (2 * i)) & 3) * width + byte) as u8;
+                    }
+                }
+                self.vconst(&indices, 1)?;
+                self.line("tbl v0.16b, {v0.16b}, v1.16b");
+                self.vsave(*out, 0)?;
+            }
+            Effect::VLoad {
+                out,
+                addr,
+                alignment,
+            } => {
+                if addr.ty() != Ty::Bits(64) || !matches!(alignment, 1 | 16) {
+                    return Err("invalid vector load".into());
+                }
+                self.atom(addr, 0)?;
+                if *alignment == 16 {
+                    self.line("tst x0, #15\nb.ne .fault");
+                }
+                self.imm(1, 16);
+                self.line("bl .map_read\nldr q0, [x0]");
+                self.vsave(*out, 0)?;
+            }
+            Effect::VStore {
+                addr,
+                src,
+                alignment,
+            } => {
+                if addr.ty() != Ty::Bits(64) || !matches!(alignment, 1 | 16) {
+                    return Err("invalid vector store".into());
+                }
+                self.vread(*src, 0)?;
+                self.atom(addr, 0)?;
+                if *alignment == 16 {
+                    self.line("tst x0, #15\nb.ne .fault");
+                }
+                self.imm(1, 16);
+                self.line("bl .map_write\nstr q0, [x0]");
+            }
         }
         Ok(())
     }
@@ -450,23 +594,35 @@ impl Emitter {
                 undef_regs,
                 undef_flags,
             } => {
-                if !matches!(service.as_str(), "read" | "write")
-                    || args.len() != 3
-                    || args.iter().any(|a| a.ty() != Ty::Bits(64))
-                {
+                let stream = matches!(service.as_str(), "read" | "write");
+                let arity = if stream {
+                    Some(3)
+                } else {
+                    runtime::arity(service)
+                };
+                if arity != Some(args.len()) || args.iter().any(|a| a.ty() != Ty::Bits(64)) {
                     return Err(format!("native runtime service unsupported: {service}"));
                 }
-                self.atom(&args[0], 14)?;
-                self.atom(&args[1], 0)?;
-                self.atom(&args[2], 1)?;
-                self.imm(10, LIMIT);
-                self.line("cmp x1, x10\nb.hi .fault\nmov x15, x1");
-                if service == "write" {
-                    self.line("cmp x14, #1\nb.lo .fault\ncmp x14, #2\nb.hi .fault\nadds x10, x23, x15\nb.cs .fault");
-                    self.imm(11, LIMIT);
-                    self.line("cmp x10, x11\nb.hi .fault\nbl .map_read\nmov x1, x0\nmov x0, x14\nmov x2, x15\nmov x8, #64\nsvc #0\ntbnz x0, #63, .fault\nadd x23, x23, x0");
+                if !stream {
+                    for (i, a) in args.iter().enumerate() {
+                        self.atom(a, i as u8)?;
+                    }
+                    self.line(format!("bl .service_{service}"));
                 } else {
-                    self.line("cbnz x14, .fault\nbl .map_write\nmov x1, x0\nmov x0, #0\nmov x2, x15\nmov x8, #63\nsvc #0");
+                    self.atom(&args[0], 14)?;
+                    self.atom(&args[1], 0)?;
+                    self.atom(&args[2], 1)?;
+                    self.imm(10, LIMIT);
+                    self.line("cmp x1, x10\nb.hi .fault\nmov x15, x1");
+                    if service == "write" {
+                        self.line("cmp x14, #1\nb.lo .fault\ncmp x14, #2\nb.hi .fault\nadds x10, x23, x15\nb.cs .fault");
+                        self.imm(11, LIMIT);
+                        self.line("cmp x10, x11\nb.hi .fault\nbl .map_read\nmov x1, x0\nmov x0, x14\nmov x2, x15\nmov x8, #64\nsvc #0\ncmp x0, #0\nb.lt .fault\nadd x23, x23, x0");
+                    } else {
+                        self.line("cbnz x14, .fault\nmov x16, x0\nbl .map_probe_write\ncbz x0, .fault\nmov x1, x0\nmov x0, #0\nmov x2, x15\nmov x8, #63\nsvc #0");
+                        let done = self.label();
+                        self.line(format!("cmp x0, #0\nb.le {done}\nmov x17, x0\nmov x1, x0\nmov x0, x16\nbl .map_write\nmov x0, x17\n{done}:"));
+                    }
                 }
                 self.write_reg(result_reg, 0, 64, 0, "replace")?;
                 for (reg, a) in set_regs {
@@ -514,6 +670,25 @@ pub fn emit_aarch64(p: &Program, android: bool) -> Result<String, String> {
     e.line(format!(".text\n.p2align 2\n.global {entry}\n.type {entry}, %function\n{entry}:\nadrp x20, .state\nadd x20, x20, :lo12:.state\nadrp x21, .scratch\nadd x21, x21, :lo12:.scratch"));
     e.imm(22, 1_000_000);
     e.imm(23, 0);
+    e.line("adrp x24, .vstate\nadd x24, x24, :lo12:.vstate\nadrp x25, .vscratch\nadd x25, x25, :lo12:.vscratch\nmov x26, #0\nmov x27, #0\nmov x28, #0");
+    if p.vector_registers.len() > 128 {
+        return Err("vector register resource limit".into());
+    }
+    for (i, r) in p.vector_registers.iter().enumerate() {
+        if e.vregs.insert(r.name.clone(), i * 32).is_some() {
+            return Err("duplicate vector register".into());
+        }
+    }
+    for (name, data) in &p.initial_vectors {
+        let off = *e.vregs.get(name).ok_or("undeclared initial vector")?;
+        if let Some(data) = data {
+            e.vconst(data, 0)?;
+            e.line(format!(
+                "str q0, [x24, #{off}]\nmov x0, #1\nstr x0, [x24, #{}]",
+                off + 16
+            ));
+        }
+    }
     for (name, n, defined) in &p.initial_regs {
         let off = e.reg(name)?;
         e.imm(0, *n);
@@ -534,6 +709,14 @@ pub fn emit_aarch64(p: &Program, android: bool) -> Result<String, String> {
     e.jump(&p.entry)?;
     for (i, b) in p.blocks.iter().enumerate() {
         e.temps.clear();
+        e.vtemps.clear();
+        if !p.linux_runtime
+            && (b.effects.iter().any(|e| matches!(e, Effect::FsLoad { .. }))
+                || matches!(&b.terminator, Terminator::GuestTrap)
+                || matches!(&b.terminator,Terminator::Syscall {service,..} if runtime::arity(service).is_some()))
+        {
+            return Err("virtual Linux runtime requires explicit opt-in".into());
+        }
         e.line(format!(".block_{i}:"));
         e.imm(10, b.effects.len() as u64 + 1);
         e.line("subs x22, x22, x10\nb.lo .fault");
@@ -568,24 +751,77 @@ pub fn emit_aarch64(p: &Program, android: bool) -> Result<String, String> {
             return Err("overlapping guest memory regions".into());
         }
     }
-    for (helper, permission) in [("read", 4), ("write", 2), ("stack", 6)] {
-        e.line(format!(".map_{helper}:\nadds x2, x0, x1\nb.cs .fault"));
+    if p.linux_runtime
+        && regions
+            .iter()
+            .any(|r| r.0 < runtime::ARENA_BASE + runtime::ARENA_SIZE && runtime::ARENA_BASE < r.1)
+    {
+        return Err("guest region overlaps virtual mmap arena".into());
+    }
+    for (helper, permission) in [
+        ("read", 4),
+        ("write", 2),
+        ("stack_read", 6),
+        ("stack_write", 6),
+        ("probe_read", 4),
+        ("probe_write", 2),
+        ("poll_read", 4),
+    ] {
+        let probe = helper.starts_with("probe") || helper == "poll_read";
+        let failure = if probe { e.label() } else { ".fault".into() };
+        e.line(format!(".map_{helper}:\nadds x2, x0, x1\nb.cs {failure}"));
         for (base, end, flags, label) in &regions {
-            if flags & permission != permission || (helper == "stack" && label != ".stack") {
+            if flags & permission != permission
+                || (helper.starts_with("stack") && label != ".stack")
+            {
                 continue;
             }
             let next = e.label();
             e.imm(3, *base);
             e.line(format!("cmp x0, x3\nb.lo {next}"));
             e.imm(4, *end);
-            e.line(format!("cmp x2, x4\nb.hi {next}\nsub x0, x0, x3\nadrp x3, {label}\nadd x3, x3, :lo12:{label}\nadd x0, x0, x3\nret\n{next}:"));
+            e.line(format!("cmp x2, x4\nb.hi {next}\nsub x0, x0, x3"));
+            if label == ".stack" && !helper.starts_with("probe") {
+                let loop_label = e.label();
+                let done = e.label();
+                e.line(format!("adrp x5, .stack_defined\nadd x5, x5, :lo12:.stack_defined\nadd x5, x5, x0\nmov x6, x1\ncbz x6, {done}\n{loop_label}:"));
+                if helper.ends_with("write") {
+                    e.line("mov w7, #1\nstrb w7, [x5], #1");
+                } else {
+                    e.line(format!("ldrb w7, [x5], #1\ncbz w7, {failure}"));
+                }
+                e.line(format!("subs x6, x6, #1\nb.ne {loop_label}\n{done}:"));
+            }
+            e.line(format!(
+                "adrp x3, {label}\nadd x3, x3, :lo12:{label}\nadd x0, x0, x3\nret\n{next}:"
+            ));
         }
-        e.line("b .fault");
+        if p.linux_runtime && !helper.starts_with("stack") {
+            e.imm(3, runtime::ARENA_BASE);
+            e.line(format!("cmp x0, x3\nb.lo {failure}\nadd x4, x3, x28\ncmp x2, x4\nb.hi {failure}\nsub x0, x0, x3\nadrp x3, .arena\nadd x3, x3, :lo12:.arena\nadd x0, x0, x3\nret"));
+        }
+        if probe {
+            e.line(format!("{failure}:\nmov x0, #0\nret"));
+        } else {
+            e.line("b .fault");
+        }
+    }
+    if p.linux_runtime {
+        e.line(runtime::helpers());
     }
     e.line(".fault:\nmov x0, #2\nadrp x1, .fault_message\nadd x1, x1, :lo12:.fault_message\nmov x2, #30\nmov x8, #64\nsvc #0\nmov x0, #125\nmov x8, #93\nsvc #0\nbrk #0\n.section .rodata\n.fault_message:\n.ascii \"CHIMERA: native runtime fault\\n\"");
     e.line(format!(
         ".bss\n.p2align 4\n.state: .zero {}\n.scratch: .zero 32768",
         p.registers.len() * 16 + 96
+    ));
+    e.line(format!(
+        ".vstate: .zero {}\n.vscratch: .zero 32768\n.arena: .zero {}",
+        p.vector_registers.len() * 32,
+        if p.linux_runtime {
+            runtime::ARENA_SIZE
+        } else {
+            0
+        }
     ));
     e.line(".data\n.p2align 4");
     for (i, s) in p.segments.iter().enumerate() {
@@ -599,6 +835,11 @@ pub fn emit_aarch64(p: &Program, android: bool) -> Result<String, String> {
             s.size - s.initial.len() as u64
         ));
         bytes(&mut e, &s.initial);
+        e.line(format!(
+            ".stack_defined:\n.zero {}\n.fill {},1,1",
+            s.size - s.initial.len() as u64,
+            s.initial.len()
+        ));
     }
     e.line(".section .note.GNU-stack,\"\",%progbits");
     Ok(e.text)

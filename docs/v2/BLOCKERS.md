@@ -11,7 +11,7 @@ Ordered by impact on real executable admission. Each entry: status, evidence, ne
 | B5 | GCC emits `endbr64` | Resolved in restored v2 lifter (`b64f06f`); archive unchanged | exact encoding no-op admission | Solo |
 | B6 | TLS / static TLS loader not integrated into main admission path | Open — audit `origin/feat/static-tls-loader` | git branches | Worker A |
 | B7 | Windows PE loading, relocations, imports, Win64 ABI and Win32 APIs | Limited foundation integrated (`d1fccdb`); real application compatibility open | v2/lifter/chimera/{pe_loader,pe_reloc,win32_abi,win32_imports}.py | Solo |
-| B8 | Rust native ARM64 backend | Functional scalar/memory/call/flags/stream subset and executable emission implemented; musl vector/TLS/services migration pending | rust/crates/chimera-codegen; native receipts | Solo |
+| B8 | Rust native ARM64 backend | Functional scalar/vector/NEON/TLS/startup runtime and executable emission; genuine musl string native parity achieved; broader instruction/runtime migration pending | rust/crates/chimera-codegen; native receipts | Solo |
 | B9 | Android NDK/Bionic executable emission | API 28 ARM64 PIE artifacts produced with official NDK r30; physical execution and broader OS compatibility open | Android ELF ident/interpreter/dependency validation | Solo |
 | B10 | Physical ARM64 Android device / Termux hardware evidence unavailable in this environment (no ADB device attached) | **External blocker** — must not be claimed as verified | environment audit | Main |
 | B11 | `v2.0.0-preview.1` release acceptance criteria cannot be fully satisfied without B10 (physical device execution) | Blocked by B10 | — | Main |

@@ -2,6 +2,15 @@
 
 ## 2026-12-26
 
+### Sprint II — genuine musl through Rust-native ARM64
+- Rust backend now executes the genuine 663-block musl string application: hello/status 0, world/status 3, empty/status 3 match original native x86 and Python oracle. No generated C in this path.
+- Added ARM NEON lowering for admitted vector loads/stores/registers, MOVD, unpack, logical operations and shuffles; guest-local FS loads, ARCH_SET/GET_FS, set_tid_address, bounded 16 MiB anonymous arena, exact secure-stdio poll and explicit open/ioctl policies.
+- Added stack-byte initializedness checks and write tracking. Native stdin marks only actual transferred bytes, not the requested buffer tail. mmap exposes only the allocated high-water region; existing region permissions and guards remain.
+- Fixed ARM64 short test-bit branch range failure seen at real musl code size by using a signed compare/conditional branch.
+- Real musl Android output produced through the same Rust backend using official NDK API 28 driver; linked/ELF-validated, NOT device-executed.
+- Evidence: `evidence/v2/musl-rust-sprint2.json`. Earlier C-backend receipt remains an independent comparison, not the native backend.
+- Next genuine application barriers: argv/stdio reaches LOCK CMPXCHG at `0x1002f4e`; allocator reaches SHL r14,CL at `0x1005c1b`. Both currently rejected, not claimed compatible.
+
 ### Sprint II — real musl, Rust ARM64 and Android milestone
 - Genuine static-musl string application now lifts (663 blocks) and matches original native x86 output for `hello` (exit 0), `world` (exit 3), empty input (exit 3). Python reference and C-backend x86/AArch64 outputs all agree. `tools/v2/verify_musl_native.py` performs focused AOT checks without requiring the blocked 512-block DBT route.
 - Saved-value history is a bounded, incomplete dispatch whitelist, NOT an exact stack fact. Unknown writes still invalidate constant facts; a restored value only becomes exact after a successful runtime target comparison. Known overlapping writes and unknown RSP changes invalidate the historical slot. Corruption tests reject the overwritten runtime value.

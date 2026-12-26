@@ -29,6 +29,13 @@ The archived lifter tree is `archive/lifter-research/` on `main` but is **missin
 `chimera/runner.py`, `chimera/metadata.py` (left behind by `7010b7d`). The complete tree is at commit
 `61113d6460851e469bd3572de4cfa5685ea522a9`, restored verbatim to `v2/lifter/`.
 
+## Latest Rust-native real-musl milestone
+
+- `tools/v2/verify_musl_native.py --elf build/sprint2/musl-string/libc-string-original-x86 --out <fresh-dir> --rust-native --skip-c --ndk-cc build/sprint2/android-ndk-r30/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android28-clang` verifies real musl Rust ARM64 outputs for hello/world/empty and produces the Android artifact.
+- Rust now owns NEON lowering and virtual Linux startup/TLS/mmap/poll policies; no C backend in the Rust-native path. Source binary frontend/export remains Python.
+- `evidence/v2/musl-rust-sprint2.json`: three native parity passes, Android link/validation pass; hardware unavailable.
+- Real next barriers: argv/stdio `0x1002f4e lock cmpxchg DWORD [rdi],r9d`; allocator `0x1005c1b shl r14,cl`, followed by a byte LOCK CMPXCHG. Preserve single-thread/private-memory contract if modeling atomics; do not claim general threaded execution.
+
 ## Sprint II latest milestone
 
 - Genuine static-musl string ELF: 663-block IR; hello/world/empty match original native x86 + Python reference + C-lowered x86/AArch64. Saved-stack historical values are runtime-checked whitelists only; constants remain invalidated on uncertain writes.
