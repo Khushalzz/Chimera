@@ -22,3 +22,40 @@
 ### Rust recompiler foundation (Main)
 - (pending commit) `chimera-ir`: shared architectural state + typed IR + JSON bridge + reference interpreter.
 - (pending commit) `chimera-codegen`: AArch64 native emitter + ELF64 writer.
+
+## 2026-12-26 (solo compiler sprint)
+
+### x86 lifter admission work (`v2/lifter/chimera/x86_lifter.py`)
+
+Implemented:
+- Bounded candidate-value analysis in `Facts` (`candidates` field, union at joins, dropped on
+  unknown writes, `MAX_CANDIDATES = 16`).
+- Bounded runtime-checked indirect dispatch for `call`/`jmp` (`_dispatch`, `lower_multi`,
+  `Synth` allocator): comparison chain over proven candidate targets using existing IR
+  (`Alu xor` + zero flag + `Branch`), explicit fail-closed fault block (stderr
+  `CHIMERA: guest indirect target mismatch` + status 125), read-only jump/pointer-table
+  candidate enumeration, injected read-only message segment.
+- `endbr64` admission (exact `F3 0F 1E FA`, no architectural state read/written).
+- `BSR`/`BSF` admission with branch-free SWAR popcount and `Select` on the zero source case
+  (destination unchanged, only ZF defined), so no conditional definedness is required.
+
+Verified (reference IR evaluation vs native execution on x86-64 host):
+- `endbr` fixture: exit 7 == native.
+- `bsr`/`bsf` fixture: exit 15 == native.
+
+Not yet verified (do not claim as working):
+- Bounded dispatch and jump-table fixtures: first run failed with
+  `0x7e000005: instruction outside executable bytes` because synthetic blocks' internal edges
+  were enqueued as real nodes; that wiring bug is fixed in this commit but the fixtures were
+  NOT re-run before the session stopped.
+- Targeted regression subset (`tests.test_cli`, `test_superopt`, `test_owned_stack_facts`,
+  `test_owned_stack_alias`, `test_linux_guest_abi`, `test_flag_optimization`,
+  `test_scalar_width_oracle`, `test_model_rewrites`) was started but interrupted; run it before
+  relying on this change set.
+
+Deferred commands:
+```
+cd ~/chimera/v2/lifter && ~/venvs/lifter/bin/python -m unittest -q tests.test_cli tests.test_superopt tests.test_owned_stack_facts tests.test_owned_stack_alias tests.test_linux_guest_abi tests.test_flag_optimization tests.test_scalar_width_oracle tests.test_model_rewrites
+python scripts/probe_libc_string.py --out /tmp/probe-string
+python scripts/probe_libc_owned.py --out /tmp/probe-owned
+```

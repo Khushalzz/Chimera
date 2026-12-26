@@ -3,7 +3,7 @@ from collections import deque
 from dataclasses import dataclass,replace
 from capstone import Cs, CS_ARCH_X86, CS_MODE_64
 from capstone.x86_const import X86_OP_REG, X86_OP_IMM, X86_OP_MEM, X86_REG_RIP, X86_REG_FS
-from .elf import load_elf, PF_R, PF_W
+from .elf import load_elf, PF_R, PF_W, PF_X, Segment
 from .memory import STACK_TOP, STACK_SIZE, VIRTUAL_ARENA_LO, VIRTUAL_ARENA_SIZE
 from .ir import schema as ir
 
@@ -11,6 +11,7 @@ STACK_LO = STACK_TOP - STACK_SIZE
 MAX_CALL_DEPTH = 8
 MAX_CONTEXTS = 100000
 MAX_STACK_FACTS = 64
+MAX_CANDIDATES = 16
 
 MASK = (1 << 64) - 1
 REGS = ('rax','rbx','rcx','rdx','rsi','rdi','rbp','rsp', *(f'r{i}' for i in range(8,16)))
@@ -41,6 +42,11 @@ class Facts:
     mmap_results:frozenset[str]=frozenset()
     # Exact process-entry alignment residue; unavailable in legacy profile.
     rsp_mod16:int|None=None
+    # Bounded candidate value sets per fully defined register. A set is only
+    # retained while every write to the register was a proven constant; joins
+    # union two finite sets and drop the register when either side is unknown
+    # or the union would exceed MAX_CANDIDATES.
+    candidates:tuple[tuple[str,tuple[int,...]],...]=()
     def mmap_result(self,name):
         return self.track_constants and name in self.defined and name in self.mmap_results
     def stack_alias(self,name):
@@ -72,14 +78,17 @@ class Facts:
         if r not in self.defined:return None
         if r=='rax':return self.rax
         return dict(self.constants).get(r) if self.track_constants and r!='rsp' else None
-    def with_vector(self,name):return Facts(self.defined,self.flags,self.rax,self.partial,self.vectors|{name},self.constants,self.track_constants,self.flag_values,self.stack_values,self.stack_aliases,self.mmap_results,self.rsp_mod16)
+    def candidate_set(self,name):
+        if not self.track_constants or name not in self.defined or name=='rsp':return ()
+        return dict(self.candidates).get(name,())
+    def with_vector(self,name):return replace(self,vectors=self.vectors|{name})
     def known(self,r):return MASK if r in self.defined else dict(self.partial).get(r,0)
     def has(self,r,w=64,lsb=0):
         m=ir.mask(w)<<lsb;return (self.known(r)&m)==m
     def with_flags(self,flags,values=()):
         known=frozenset(flags);values=dict(values)
         tracked=tuple((name,values[name]) for name in ir.FLAGS if self.track_constants and name in known and type(values.get(name)) is bool)
-        return Facts(self.defined,known,self.rax,self.partial,self.vectors,self.constants,self.track_constants,tracked,self.stack_values,self.stack_aliases,self.mmap_results,self.rsp_mod16)
+        return replace(self,flags=known,flag_values=tracked)
     def join(self,other):
         masks={r:self.known(r)&other.known(r) for r in REGS}
         full=frozenset(r for r,m in masks.items() if m==MASK);partial=tuple((r,m) for r,m in masks.items() if 0<m<MASK)
@@ -89,7 +98,17 @@ class Facts:
         values=tuple((name,self.flag_value(name)) for name in ir.FLAGS if track and name in flags and self.flag_value(name) is not None and self.flag_value(name)==other.flag_value(name))
         slots=tuple((offset,value) for offset,value in self.stack_values if track and (offset,value) in other.stack_values)
         aliases=tuple((name,offset) for name,offset in self.stack_aliases if track and name in full and (name,offset) in other.stack_aliases)
-        return Facts(full,flags,self.rax if 'rax' in full and self.rax==other.rax else None,partial,self.vectors&other.vectors,constants,track,values,slots,aliases,(self.mmap_results&other.mmap_results&full) if track else frozenset(),self.rsp_mod16 if track and 'rsp' in full and self.rsp_mod16==other.rsp_mod16 else None)
+        merged=()
+        if track:
+            mine=dict(self.candidates);theirs=dict(other.candidates);keep=[]
+            for r in REGS:
+                if r=='rsp' or r not in full:continue
+                a=mine.get(r,());c=theirs.get(r,())
+                if not a or not c:continue
+                union=tuple(sorted(set(a)|set(c)))
+                if len(union)<=MAX_CANDIDATES:keep.append((r,union))
+            merged=tuple(keep)
+        return Facts(full,flags,self.rax if 'rax' in full and self.rax==other.rax else None,partial,self.vectors&other.vectors,constants,track,values,slots,aliases,(self.mmap_results&other.mmap_results&full) if track else frozenset(),self.rsp_mod16 if track and 'rsp' in full and self.rsp_mod16==other.rsp_mod16 else None,merged)
     def put(self,dst,constant=None,*,w=64,lsb=0,stack_delta=None,stack_alias=None,mmap_result=False):
         old=self.known(dst);field=ir.mask(w)<<lsb;new=MASK if w>=32 else old|field
         full=(self.defined|{dst}) if new==MASK else (self.defined-{dst})
@@ -108,10 +127,20 @@ class Facts:
             aliases[dst]=stack_alias
         mapped=self.mmap_results-{dst}
         if self.track_constants and dst!='rsp' and w==64 and lsb==0 and mmap_result:mapped=mapped|{dst}
-        result=Facts(full,self.flags,rax,tuple((r,parts[r]) for r in REGS if r in parts),self.vectors,tuple((r,constants[r]) for r in REGS if r in constants),self.track_constants,self.flag_values,self.stack_values,tuple((r,aliases[r]) for r in REGS if r in aliases),mapped,self.rsp_mod16)
+        cands=dict(self.candidates);cands.pop(dst,None)
+        if self.track_constants and dst!='rsp' and dst in full and lsb==0 and w>=32 and value is not None:
+            cands[dst]=(value&MASK,)
+        result=Facts(full,self.flags,rax,tuple((r,parts[r]) for r in REGS if r in parts),self.vectors,tuple((r,constants[r]) for r in REGS if r in constants),self.track_constants,self.flag_values,self.stack_values,tuple((r,aliases[r]) for r in REGS if r in aliases),mapped,self.rsp_mod16,tuple((r,cands[r]) for r in REGS if r in cands))
         return result.shift_stack(stack_delta if w==64 and lsb==0 else None) if dst=='rsp' else result
     def forget(self,dst):
-        return Facts(self.defined-{dst},self.flags,None if dst=='rax' else self.rax,tuple((r,m) for r,m in self.partial if r!=dst),self.vectors,tuple((r,v) for r,v in self.constants if r!=dst),self.track_constants,self.flag_values,() if dst=='rsp' else self.stack_values,() if dst=='rsp' else tuple((r,a) for r,a in self.stack_aliases if r!=dst),self.mmap_results-{dst},None if dst=='rsp' else self.rsp_mod16)
+        return replace(self,defined=self.defined-{dst},rax=None if dst=='rax' else self.rax,
+                        partial=tuple((r,m) for r,m in self.partial if r!=dst),
+                        constants=tuple((r,v) for r,v in self.constants if r!=dst),
+                        stack_values=() if dst=='rsp' else self.stack_values,
+                        stack_aliases=() if dst=='rsp' else tuple((r,a) for r,a in self.stack_aliases if r!=dst),
+                        mmap_results=self.mmap_results-{dst},
+                        rsp_mod16=None if dst=='rsp' else self.rsp_mod16,
+                        candidates=tuple((r,c) for r,c in self.candidates if r!=dst))
 
 
 def mmap_store_disjoint(width):
@@ -174,6 +203,13 @@ def decode(image, cap, pc,*,allow_vector=False,allow_linux_runtime=False):
         raise Unsupported(f'0x{pc:x}: instruction outside executable bytes') from exc
     if insn is None or insn.address != pc:
         raise Unsupported(f'0x{pc:x}: cannot decode instruction')
+    if insn.mnemonic == 'endbr64':
+        # CET indirect-branch-tracking landing pad. When IBT is not enforced it
+        # reads and writes no architectural state; the guest contract models a
+        # non-enforcing host, so the exact encoding is admitted as a no-op.
+        if bytes(insn.bytes) == b'\xf3\x0f\x1e\xfa':
+            return insn
+        raise Unsupported(f'0x{pc:x}: unsupported endbr encoding')
     if fs_load_disp(insn) is not None:
         if allow_linux_runtime:return insn
         raise Unsupported(f'0x{pc:x}: virtual FS load disabled')
@@ -229,6 +265,15 @@ class Builder:
     def trunc(self,v,w):
         if w==v.ty:return v
         out=self.value(w);self.ops.append(ir.Cast(out,v,'trunc'));return out
+
+def popcount64(b,x):
+    """Branch-free 64-bit popcount over the admitted ALU subset (no loops)."""
+    v=b.binary('sub',x,b.binary('and',b.binary('lshr',x,b.const(1,64),64),b.const(0x5555555555555555,64),64),64)
+    v=b.binary('add',b.binary('and',v,b.const(0x3333333333333333,64),64),
+               b.binary('and',b.binary('lshr',v,b.const(2,64),64),b.const(0x3333333333333333,64),64),64)
+    v=b.binary('and',b.binary('add',v,b.binary('lshr',v,b.const(4,64),64),64),b.const(0x0F0F0F0F0F0F0F0F,64),64)
+    return b.binary('lshr',b.binary('mul',v,b.const(0x0101010101010101,64),64),b.const(56,64),64)
+
 
 def lower(ins,facts,returns=(),*,allow_read=False,allow_vector=False,allow_linux_runtime=False):
     """Decode one admitted instruction into typed effects and a terminator."""
@@ -605,7 +650,204 @@ def lower(ins,facts,returns=(),*,allow_read=False,allow_vector=False,allow_linux
         if service=='poll_stdio' and not disjoint_stack(facts.value('rdi'),24):after=after.clear_stack()
         args=tuple(b.read(r) for r in regs)
         return block(ir.Syscall(service,args,'rax',ir.Key(nxt,returns),(('rcx',b.const(nxt)),),('r11',),ir.FLAGS),[(nxt,returns,after)],True)
+    if mn=='endbr64':
+        check(0)
+        if bytes(ins.bytes)!=b'\xf3\x0f\x1e\xfa':err('unsupported endbr encoding')
+        # CET landing pad: no architectural state read or written.
+        return go(nxt,facts)
+    if mn in ('bsr','bsf'):
+        check(2);dst,w,lsb=reg(ops[0])
+        if w not in (32,64) or lsb:err('unsupported BSR/BSF destination')
+        src,sv=read(ops[1],w);old,ov=read(ops[0],w)
+        # x86: when the source is zero the destination is left unchanged and
+        # only ZF is defined. Modeled exactly with Select, so no conditional
+        # definedness is required.
+        is_zero=b.value('bool');tmp=b.value(w)
+        b.ops.append(ir.Alu(tmp,'or',src,b.const(0,w),(('zero',is_zero),)))
+        x=b.cast(src,64,'zext')
+        if mn=='bsr':
+            for shift in (1,2,4,8,16,32):
+                x=b.binary('or',x,b.binary('lshr',x,b.const(shift,64),64),64)
+            index=b.binary('sub',popcount64(b,x),b.const(1,64),64)
+        else:
+            neg=b.binary('sub',b.const(0,64),x,64)
+            lowest=b.binary('and',x,neg,64)
+            index=popcount64(b,b.binary('sub',lowest,b.const(1,64),64))
+        b.write(dst,b.select(is_zero,old,b.trunc(index,w)),lsb)
+        b.ops.append(ir.WriteFlag('ZF',is_zero))
+        for flag in ('CF','PF','AF','SF','OF'):b.ops.append(ir.WriteFlag(flag,None))
+        known=None
+        if sv is not None:
+            known=(ov if sv==0 else (sv.bit_length()-1 if mn=='bsr' else (sv&-sv).bit_length()-1))&ir.mask(w)
+        return go(nxt,facts.put(dst,known,w=w,lsb=lsb).with_flags(('ZF',),(('ZF',sv==0),) if sv is not None else ()))
     err('instruction unsupported')
+
+SYNTH_PC_BASE=0x0000_0000_7E00_0000
+SYNTH_PC_LIMIT=SYNTH_PC_BASE+0x0010_0000
+MSG_SEG_BASE=0x0000_0000_7D00_0000
+MSG_SEG_SIZE=0x1000
+DISPATCH_FAULT_MESSAGE=b'CHIMERA: guest indirect target mismatch\n'
+
+
+class Synth:
+    """Deterministic allocator for synthetic dispatch blocks and fault data."""
+
+    def __init__(self,image,cap,*,allow_vector=False,allow_linux_runtime=False):
+        self.image=image
+        self.cap=cap
+        self.allow_vector=allow_vector
+        self.allow_linux_runtime=allow_linux_runtime
+        self.segments=tuple(image.segments)
+        self._next=SYNTH_PC_BASE
+        self.msg_addr=None
+
+    def next(self):
+        pc=self._next;self._next+=1
+        if self._next>=SYNTH_PC_LIMIT:raise Unsupported('synthetic dispatch block limit exceeded')
+        return pc
+
+    def message(self):
+        """Allocate a read-only guest segment holding the dispatch fault text."""
+        if self.msg_addr is not None:return self.msg_addr,len(DISPATCH_FAULT_MESSAGE)
+        base=MSG_SEG_BASE
+        for _ in range(0x1000):
+            if (all(base+MSG_SEG_SIZE<=s.vaddr or base>=s.vaddr+s.memsz for s in self.segments)
+                    and (base+MSG_SEG_SIZE<=STACK_LO or base>=STACK_TOP)
+                    and (base+MSG_SEG_SIZE<=VIRTUAL_ARENA_LO or base>=VIRTUAL_ARENA_LO+VIRTUAL_ARENA_SIZE)
+                    and (base+MSG_SEG_SIZE<=SYNTH_PC_BASE or base>=SYNTH_PC_LIMIT)):
+                break
+            base+=0x1000
+        else:
+            raise Unsupported('cannot allocate dispatch fault message segment')
+        self.segments=self.segments+(Segment(base,DISPATCH_FAULT_MESSAGE,MSG_SEG_SIZE,PF_R),)
+        self.msg_addr=base
+        return base,len(DISPATCH_FAULT_MESSAGE)
+
+
+def _image_bytes(segments,address,length):
+    for seg in segments:
+        if seg.vaddr<=address and address+length<=seg.vaddr+seg.memsz:
+            offset=address-seg.vaddr
+            data=seg.data[offset:offset+length]
+            if len(data)<length:data=data+bytes(length-len(data))
+            return data,seg.flags
+    return None,0
+
+
+def _is_exec_target(segments,address):
+    return any(seg.flags&PF_X and seg.vaddr<=address<seg.vaddr+seg.memsz for seg in segments)
+
+
+def _table_candidates(synth,address,entry_size):
+    """Bounded read-only pointer/jump-table targets (never writable data)."""
+    if entry_size not in (4,8):return ()
+    out=[]
+    for i in range(MAX_CANDIDATES):
+        data,flags=_image_bytes(synth.segments,(address+i*entry_size)&MASK,entry_size)
+        if data is None or flags&PF_W:break
+        value=int.from_bytes(data,'little')
+        if _is_exec_target(synth.segments,value) and value not in out:out.append(value)
+    return tuple(out)
+
+
+def _dispatch(ins,facts,returns,*,synth,kind):
+    """Bounded runtime-checked indirect call/jmp over proven candidate targets.
+
+    Returns (block, edges, needs, extras) or None when no sound candidate set
+    exists, in which case the caller keeps the existing singleton/refusal path.
+    Any runtime value outside the proven set takes an explicit fault block that
+    mirrors the reference fault (stderr message plus status 125).
+    """
+    if len(ins.operands)!=1:return None
+    op=ins.operands[0]
+    nxt=(ins.address+ins.size)&MASK
+    if op.type==X86_OP_REG:
+        info=REGMAP.get(ins.reg_name(op.reg))
+        if info is None or info[1]!=64 or info[2]:return None
+        name=info[0]
+        if not facts.has(name,64,0) or facts.value(name) is not None:return None
+        candidates=facts.candidate_set(name)
+        if not candidates:return None
+        def read_target(b):
+            out=b.value(64);b.ops.append(ir.ReadReg(out,name,0));return out
+    elif op.type==X86_OP_MEM:
+        m=op.mem
+        if m.segment or op.size not in (4,8):return None
+        base=nxt if m.base==X86_REG_RIP else (facts.value(ins.reg_name(m.base)) if m.base else 0)
+        index=facts.value(ins.reg_name(m.index)) if m.index else 0
+        if base is None or index is None:return None
+        table=(base+index*m.scale+m.disp)&MASK
+        data,flags=_image_bytes(synth.segments,table,op.size)
+        if data is None or flags&PF_W:return None
+        candidates=_table_candidates(synth,table,op.size)
+        if not candidates:return None
+        base_name=ins.reg_name(m.base) if m.base and m.base!=X86_REG_RIP else None
+        index_name=ins.reg_name(m.index) if m.index else None
+        if base_name and base_name not in facts.defined:return None
+        if index_name and index_name not in facts.defined:return None
+        def read_target(b):
+            addr=b.const(m.disp)
+            if m.base==X86_REG_RIP:addr=b.binary('add',addr,b.const(nxt),64)
+            elif base_name:addr=b.binary('add',addr,b.read(base_name),64)
+            if index_name:addr=b.binary('add',addr,b.binary('mul',b.read(index_name),b.const(m.scale),64),64)
+            out=b.value(op.size*8);b.ops.append(ir.Load(out,addr))
+            return b.cast(out,64,'zext')
+    else:
+        return None
+    keep=[]
+    for candidate in candidates:
+        if candidate in keep:continue
+        try:
+            decode(synth.image,synth.cap,candidate,allow_vector=synth.allow_vector,allow_linux_runtime=synth.allow_linux_runtime)
+        except Unsupported:
+            continue
+        keep.append(candidate)
+    candidates=tuple(keep)
+    if not candidates:return None
+    is_call=kind=='call'
+    if is_call:
+        if 'rsp' not in facts.defined or len(returns)>=MAX_CALL_DEPTH:return None
+        context=returns+(nxt,)
+    else:
+        context=returns
+    dispatch_pcs=[synth.next() for _ in candidates]
+    try_pcs=[synth.next() for _ in candidates]
+    fail_pc=synth.next();exit_pc=synth.next()
+    extras=[]
+
+    def compare_block(pc,candidate,yes_pc,no_pc):
+        b=Builder()
+        zf=b.value('bool')
+        b.ops.append(ir.Alu(b.value(64),'xor',read_target(b),b.const(candidate,64),(('zero',zf),)))
+        return ir.Block(ir.Key(pc,returns),tuple(b.ops),ir.Branch(zf,ir.Key(yes_pc,returns),ir.Key(no_pc,returns)))
+
+    main_block=compare_block(ins.address,candidates[0],dispatch_pcs[0],try_pcs[1] if len(candidates)>1 else fail_pc)
+    for i in range(1,len(candidates)):
+        extras.append((compare_block(try_pcs[i],candidates[i],dispatch_pcs[i],try_pcs[i+1] if i+1<len(candidates) else fail_pc),[]))
+    for i,candidate in enumerate(candidates):
+        if is_call:
+            extras.append((ir.Block(ir.Key(dispatch_pcs[i],returns),(),ir.Call(ir.Key(candidate,context),nxt,'rsp')),
+                           [(candidate,context,facts.push_value(nxt))]))
+        else:
+            extras.append((ir.Block(ir.Key(dispatch_pcs[i],returns),(),ir.Goto(ir.Key(candidate,returns))),
+                           [(candidate,returns,facts)]))
+    msg_addr,msg_len=synth.message()
+    extras.append((ir.Block(ir.Key(fail_pc,returns),(),
+                            ir.Syscall('write',(ir.Const(2,64),ir.Const(msg_addr,64),ir.Const(msg_len,64)),'rax',
+                                       ir.Key(exit_pc,returns),(),(),ir.FLAGS)),
+                   [(exit_pc,returns,facts)]))
+    extras.append((ir.Block(ir.Key(exit_pc,returns),(),ir.Exit(ir.Const(125,64))),[]))
+    return main_block,[],True,extras
+
+
+def lower_multi(ins,facts,returns=(),*,allow_read=False,allow_vector=False,allow_linux_runtime=False,synth=None):
+    """Lower one instruction, optionally emitting bounded runtime-checked dispatch."""
+    if synth is not None and ins.mnemonic in ('call','jmp') and len(ins.operands)==1 and ins.operands[0].type!=X86_OP_IMM:
+        result=_dispatch(ins,facts,returns,synth=synth,kind=ins.mnemonic)
+        if result is not None:return result
+    block,edges,needs=lower(ins,facts,returns,allow_read=allow_read,allow_vector=allow_vector,allow_linux_runtime=allow_linux_runtime)
+    return block,edges,needs,[]
+
 
 def lift_x86_image(image,*,allow_read=False,linux_entry=False,allow_vector=False,allow_linux_runtime=False):
     if getattr(image,'tls',None) is not None and not (linux_entry and allow_linux_runtime):raise Unsupported('TLS metadata requires explicit Linux runtime and entry profile')
@@ -613,6 +855,8 @@ def lift_x86_image(image,*,allow_read=False,linux_entry=False,allow_vector=False
     initial=(('rsp',STACK_TOP,MASK),)+tuple((r,0,MASK) for r in LINUX_ENTRY_ZERO if linux_entry)
     cap=Cs(CS_ARCH_X86,CS_MODE_64);cap.detail=True
     if any(s.vaddr<STACK_TOP and STACK_LO<s.vaddr+s.memsz for s in image.segments):raise Unsupported('ELF overlaps synthetic stack')
+    if any(s.vaddr<SYNTH_PC_LIMIT and SYNTH_PC_BASE<s.vaddr+s.memsz for s in image.segments):raise Unsupported('guest image overlaps synthetic dispatch block range')
+    synth=Synth(image,cap,allow_vector=allow_vector,allow_linux_runtime=allow_linux_runtime)
     entry=(image.entry,());facts_at={entry:Facts(frozenset(r for r,_,_ in initial),rax=0 if linux_entry else None,constants=tuple((r,0) for r in LINUX_ENTRY_ZERO if r!='rax') if linux_entry and allow_linux_runtime else (),track_constants=allow_linux_runtime,rsp_mod16=0 if allow_linux_runtime and linux_entry else None)};pending=deque([entry]);queued={entry}
     insns,owners,bodies={},{},{};has_memory=False
     while pending:
@@ -624,7 +868,18 @@ def lift_x86_image(image,*,allow_read=False,linux_entry=False,allow_vector=False
                 if a in owners and owners[a]!=pc:raise Unsupported(f'0x{pc:x}: overlapping instruction decode')
                 owners[a]=pc
             insns[pc]=ins
-        body,edges,needs=lower(insns[pc],facts_at[node],returns,allow_read=allow_read,allow_vector=allow_vector,allow_linux_runtime=allow_linux_runtime);bodies[node]=body;has_memory|=needs
+        body,edges,needs,extras=lower_multi(insns[pc],facts_at[node],returns,allow_read=allow_read,allow_vector=allow_vector,allow_linux_runtime=allow_linux_runtime,synth=synth)
+        bodies[node]=body;has_memory|=needs
+        if extras:
+            edges=list(edges);synth_keys=set()
+            for eblock,eedges in extras:
+                ekey=(eblock.key.pc,tuple(eblock.key.context))
+                if ekey in bodies:raise Unsupported('duplicate synthetic dispatch block')
+                bodies[ekey]=eblock;has_memory=True;synth_keys.add(ekey)
+                edges.extend(eedges)
+            # Synthetic blocks are already materialized; never lift them as
+            # guest instructions.
+            edges=[edge for edge in edges if (edge[0],tuple(edge[1])) not in synth_keys]
         for dest,context,f in edges:
             k=(dest,context);old=facts_at.get(k);new=f if old is None else old.join(f)
             if old is None and len(facts_at)>=MAX_CONTEXTS:raise Unsupported('static context limit exceeded')
@@ -634,7 +889,7 @@ def lift_x86_image(image,*,allow_read=False,linux_entry=False,allow_vector=False
     # Preserve prior emitter's 4 MiB active-memory limit exactly.
     if has_memory and sum(s.memsz for s in image.segments if s.flags&(PF_R|PF_W))+STACK_SIZE>4*1024*1024:raise Unsupported('guest image exceeds 4 MiB emitter limit')
     vectors=tuple(ir.VRegDecl(r) for r in XMM) if any(type(op) in ir.VECTOR_EFFECTS for body in bodies.values() for op in body.effects) else ()
-    program=ir.Program(tuple(ir.RegDecl(r) for r in REGS),initial,tuple((f,None) for f in ir.FLAGS),image.segments,ir.Stack(STACK_LO,STACK_SIZE) if has_memory else None,ir.Key(image.entry),tuple(bodies[k] for k in sorted(bodies)),vectors,linux_runtime=allow_linux_runtime)
+    program=ir.Program(tuple(ir.RegDecl(r) for r in REGS),initial,tuple((f,None) for f in ir.FLAGS),synth.segments,ir.Stack(STACK_LO,STACK_SIZE) if has_memory else None,ir.Key(image.entry),tuple(bodies[k] for k in sorted(bodies)),vectors,linux_runtime=allow_linux_runtime)
     ir.validate(program);return program
 
 def lift_x86_dynamic(image):
