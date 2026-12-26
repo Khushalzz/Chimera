@@ -1,1 +1,61 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="540" viewBox="0 0 1000 540"><defs><linearGradient id="g" x2="1" y2="1"><stop stop-color="#22d3ee"/><stop offset="1" stop-color="#a78bfa"/></linearGradient><pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse"><path d="M40 0H0V40" fill="none" stroke="#243247" stroke-width="1"/></pattern><radialGradient id="bg"><stop stop-color="#17243b"/><stop offset="1" stop-color="#080c14"/></radialGradient></defs><rect width="1000" height="540" rx="20" fill="#0b111c"/><rect width="1000" height="540" fill="url(#grid)" opacity=".25"/><g font-family="DejaVu Sans,Arial,sans-serif"><text x="500" y="40" text-anchor="middle" fill="#67e8f9" font-size="17" letter-spacing="4">EXECUTION ARCHITECTURE</text><g stroke="#64748b" stroke-width="2" fill="none"><path d="M250 137V155H750V137 M500 155V180 M500 360V405 M125 430V405H875V430 M375 405V430 M625 405V430"/></g><rect x="100" y="65" width="300" height="72" rx="10" fill="#172235" stroke="#818cf8"/><text x="250.0" y="101.0" text-anchor="middle" fill="#e2e8f0" font-size="20" font-weight="bold">Developer CLI</text><text x="250.0" y="125.0" text-anchor="middle" fill="#a5b4fc" font-size="14">inspect / explain / run</text><rect x="600" y="65" width="300" height="72" rx="10" fill="#172235" stroke="#818cf8"/><text x="750.0" y="101.0" text-anchor="middle" fill="#e2e8f0" font-size="20" font-weight="bold">AI agents</text><text x="750.0" y="125.0" text-anchor="middle" fill="#a5b4fc" font-size="14">Local stdio MCP</text><rect x="245" y="180" width="510" height="180" rx="15" fill="#151d32" stroke="#a78bfa"/><text x="500" y="210" text-anchor="middle" fill="#a5b4fc" font-size="18" font-weight="bold">CHIMERA ENGINE</text><rect x="275" y="222" width="450" height="36" rx="10" fill="#172235" stroke="#818cf8"/><text x="500.0" y="246.0" text-anchor="middle" fill="#e2e8f0" font-size="20" font-weight="bold">Binary inspection</text><rect x="275" y="265" width="450" height="36" rx="10" fill="#172235" stroke="#818cf8"/><text x="500.0" y="289.0" text-anchor="middle" fill="#e2e8f0" font-size="20" font-weight="bold">Host capability detection</text><rect x="275" y="308" width="450" height="36" rx="10" fill="#172235" stroke="#818cf8"/><text x="500.0" y="332.0" text-anchor="middle" fill="#e2e8f0" font-size="20" font-weight="bold">Deterministic runtime routing</text><rect x="15" y="430" width="220" height="65" rx="10" fill="#172235" stroke="#22d3ee"/><text x="125.0" y="468.5" text-anchor="middle" fill="#e2e8f0" font-size="20" font-weight="bold">Native</text><rect x="265" y="430" width="220" height="65" rx="10" fill="#172235" stroke="#22d3ee"/><text x="375.0" y="468.5" text-anchor="middle" fill="#e2e8f0" font-size="20" font-weight="bold">QEMU-user</text><rect x="515" y="430" width="220" height="65" rx="10" fill="#172235" stroke="#22d3ee"/><text x="625.0" y="468.5" text-anchor="middle" fill="#e2e8f0" font-size="20" font-weight="bold">Wine</text><rect x="765" y="430" width="220" height="65" rx="10" fill="#172235" stroke="#22d3ee"/><text x="875.0" y="468.5" text-anchor="middle" fill="#e2e8f0" font-size="20" font-weight="bold">WSL2 / QEMU</text><text x="500" y="522" text-anchor="middle" fill="#94a3b8" font-size="14">Local runtimes · Explicit trust · Supported sandboxing</text></g></svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="760" viewBox="0 0 1200 760" role="img">
+<title>Chimera v1.7 architecture</title><desc>CLI and MCP feed artifact inspection; optional Rust and Python paths return a TargetSpec. Host capabilities and admission select one external backend. Proof is kept separately.</desc>
+<rect x="1" y="1" width="1198" height="758" rx="18" fill="#101215" stroke="#353B42"/>
+<text x="44" y="47" font-family="DejaVu Sans, Arial, sans-serif" font-size="30" font-weight="700" fill="#F3F1EE" text-anchor="start">Execution architecture</text>
+<text x="44" y="73" font-family="DejaVu Sans Mono, monospace" font-size="14" font-weight="400" fill="#ABB3BD" text-anchor="start">v1.7.0  /  Released components</text>
+<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#727B86"/></marker><marker id="arrow-r" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#F28B58"/></marker></defs>
+<path d="M256 169V183H600V193" stroke="#727B86" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+<path d="M944 169V183H600V193" stroke="#727B86" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+<path d="M600 204V210H335V218" stroke="#727B86" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+<path d="M600 204V210H865V218" stroke="#727B86" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+<path d="M335 311V339H600V368" stroke="#F28B58" stroke-width="2" fill="none" marker-end="url(#arrow-r)"/>
+<path d="M865 311V339H600V368" stroke="#727B86" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+<path d="M600 442V471" stroke="#727B86" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+<path d="M220 442V471H423" stroke="#727B86" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+<path d="M980 442V471H777" stroke="#727B86" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+<path d="M600 545V560H218V585" stroke="#727B86" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+<path d="M600 545V585" stroke="#727B86" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+<path d="M600 560H982V585" stroke="#727B86" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+<path d="M218 660V678H600V692" stroke="#727B86" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+<path d="M600 660V692" stroke="#727B86" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+<path d="M982 660V678H600V692" stroke="#727B86" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+<rect x="44" y="98" width="424" height="71" rx="10" fill="#1D2126" stroke="#353B42"/>
+<text x="62" y="131" font-family="DejaVu Sans, Arial, sans-serif" font-size="19" font-weight="700" fill="#F3F1EE" text-anchor="start">Developer CLI</text>
+<text x="62" y="155" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" font-weight="400" fill="#ABB3BD" text-anchor="start">inspect · explain · plan · run</text>
+<rect x="732" y="98" width="424" height="71" rx="10" fill="#1D2126" stroke="#353B42"/>
+<text x="750" y="131" font-family="DejaVu Sans, Arial, sans-serif" font-size="19" font-weight="700" fill="#F3F1EE" text-anchor="start">Local stdio MCP</text>
+<text x="750" y="155" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" font-weight="400" fill="#ABB3BD" text-anchor="start">inspect · explain · run · setup</text>
+<rect x="479" y="184" width="242" height="24" rx="5" fill="#101215" stroke="#353B42"/>
+<text x="600" y="201" font-family="DejaVu Sans Mono, monospace" font-size="12" font-weight="400" fill="#ABB3BD" text-anchor="middle">Select inspection backend</text>
+<rect x="80" y="218" width="510" height="93" rx="10" fill="#241D19" stroke="#C76537"/>
+<text x="98" y="251" font-family="DejaVu Sans, Arial, sans-serif" font-size="19" font-weight="700" fill="#F28B58" text-anchor="start">Rust binary core</text>
+<text x="98" y="275" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" font-weight="400" fill="#ABB3BD" text-anchor="start">Optional ABI3 extension · bounded read-only parsing</text>
+<text x="98" y="294" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" font-weight="400" fill="#ABB3BD" text-anchor="start">ELF · PE · Mach-O · APK · WASM · DOS MZ</text>
+<rect x="610" y="218" width="510" height="93" rx="10" fill="#1D2126" stroke="#353B42"/>
+<text x="628" y="251" font-family="DejaVu Sans, Arial, sans-serif" font-size="19" font-weight="700" fill="#F3F1EE" text-anchor="start">Python inspector</text>
+<text x="628" y="275" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" font-weight="400" fill="#ABB3BD" text-anchor="start">Standard installation · compatibility backend</text>
+<text x="628" y="294" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" font-weight="400" fill="#ABB3BD" text-anchor="start">Same application-facing metadata contract</text>
+<rect x="423" y="368" width="354" height="74" rx="10" fill="#1D2126" stroke="#353B42"/>
+<text x="441" y="401" font-family="DejaVu Sans, Arial, sans-serif" font-size="19" font-weight="700" fill="#F3F1EE" text-anchor="start">TargetSpec</text>
+<text x="441" y="425" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" font-weight="400" fill="#ABB3BD" text-anchor="start">Format · ISA · dependencies · warnings</text>
+<rect x="44" y="368" width="352" height="74" rx="10" fill="#1D2126" stroke="#353B42"/>
+<text x="62" y="401" font-family="DejaVu Sans, Arial, sans-serif" font-size="19" font-weight="700" fill="#F3F1EE" text-anchor="start">Host capabilities</text>
+<text x="62" y="425" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" font-weight="400" fill="#ABB3BD" text-anchor="start">OS · ISA · installed runtimes</text>
+<rect x="804" y="368" width="352" height="74" rx="10" fill="#1D2126" stroke="#353B42"/>
+<text x="822" y="401" font-family="DejaVu Sans, Arial, sans-serif" font-size="19" font-weight="700" fill="#F3F1EE" text-anchor="start">Execution policy</text>
+<text x="822" y="425" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" font-weight="400" fill="#ABB3BD" text-anchor="start">Trust · paths · sandbox · prerequisites</text>
+<rect x="423" y="471" width="354" height="74" rx="10" fill="#1D2126" stroke="#353B42"/>
+<text x="441" y="504" font-family="DejaVu Sans, Arial, sans-serif" font-size="19" font-weight="700" fill="#F3F1EE" text-anchor="start">Deterministic router</text>
+<text x="441" y="528" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" font-weight="400" fill="#ABB3BD" text-anchor="start">Select one eligible runtime</text>
+<rect x="44" y="585" width="348" height="75" rx="10" fill="#1D2126" stroke="#353B42"/>
+<text x="62" y="618" font-family="DejaVu Sans, Arial, sans-serif" font-size="19" font-weight="700" fill="#F3F1EE" text-anchor="start">Native / compatibility</text>
+<text x="62" y="642" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" font-weight="400" fill="#ABB3BD" text-anchor="start">Native · Wine · Rosetta · WSL2</text>
+<rect x="426" y="585" width="348" height="75" rx="10" fill="#1D2126" stroke="#353B42"/>
+<text x="444" y="618" font-family="DejaVu Sans, Arial, sans-serif" font-size="19" font-weight="700" fill="#F3F1EE" text-anchor="start">Cross-ISA / virtualization</text>
+<text x="444" y="642" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" font-weight="400" fill="#ABB3BD" text-anchor="start">QEMU · CPU adapters · VM / microVM</text>
+<rect x="808" y="585" width="348" height="75" rx="10" fill="#1D2126" stroke="#353B42"/>
+<text x="826" y="618" font-family="DejaVu Sans, Arial, sans-serif" font-size="19" font-weight="700" fill="#F3F1EE" text-anchor="start">Scoped guest runtimes</text>
+<text x="826" y="642" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" font-weight="400" fill="#ABB3BD" text-anchor="start">Android · iOS · DOS · WASI</text>
+<rect x="423" y="692" width="354" height="52" rx="10" fill="#1D2126" stroke="#353B42"/>
+<text x="441" y="725" font-family="DejaVu Sans, Arial, sans-serif" font-size="19" font-weight="700" fill="#F3F1EE" text-anchor="start">Execution result / lab evidence</text>
+</svg>

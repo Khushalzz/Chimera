@@ -1,1 +1,35 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="420" viewBox="0 0 1280 420"><defs><linearGradient id="g" x2="1" y2="1"><stop stop-color="#22d3ee"/><stop offset="1" stop-color="#a78bfa"/></linearGradient><pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse"><path d="M40 0H0V40" fill="none" stroke="#243247" stroke-width="1"/></pattern><radialGradient id="bg"><stop stop-color="#17243b"/><stop offset="1" stop-color="#080c14"/></radialGradient></defs><rect width="1280" height="420" rx="24" fill="url(#bg)"/><rect width="1280" height="420" rx="24" fill="url(#grid)" opacity=".35"/><path d="M0 355H1280" stroke="#263449"/><g transform="translate(550 24) scale(1.5)"><g fill="none" stroke="url(#g)" stroke-width="4" stroke-linejoin="round"><path d="M60 5 110 34 110 92 60 121 10 92 10 34Z M10 34 60 63 110 34 M60 63V121"/><path d="M35 20 85 49 85 78 60 92 35 78 35 49 85 20"/><circle cx="60" cy="63" r="5" fill="#b9f7ff"/></g></g><g text-anchor="middle" font-family="DejaVu Sans,Arial,sans-serif"><text x="640" y="260" fill="#f1f5f9" font-size="64" font-weight="bold" letter-spacing="15">CHIMERA</text><text x="640" y="305" fill="#a5b4fc" font-size="28">Break the architecture barrier.</text><text x="640" y="337" fill="#a0aec0" font-size="18">Deterministic cross-platform execution router and sandboxed MCP server</text><text x="640" y="390" fill="#67e8f9" font-size="15" letter-spacing="4">INSPECT  /  ROUTE  /  EXECUTE</text></g></svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="340" viewBox="0 0 1200 340" role="img">
+<title>Chimera – Rust-powered cross-platform execution engine</title><desc>Inspect binaries. Select runtimes. Execute with explicit policy.</desc>
+<rect x="1" y="1" width="1198" height="338" rx="18" fill="#101215" stroke="#353B42"/>
+<path d="M2 15Q2 2 16 2H150" fill="none" stroke="#F28B58" stroke-width="3"/>
+<g opacity=".75" stroke="#2C3137"><path d="M772 28V312 M830 28V312 M888 28V312 M946 28V312 M1004 28V312 M1062 28V312 M1120 28V312 M1178 28V312"/><path d="M772 54H1178 M772 112H1178 M772 170H1178 M772 228H1178 M772 286H1178"/></g>
+<g transform="translate(54 51) scale(.40)"><g stroke-linecap="square" stroke-linejoin="bevel" fill="none">
+<path d="M108 30 74 10 12 46 12 110 74 146 108 126" stroke="#E67D48" stroke-width="13"/>
+<path d="M127 48 74 18 30 44 30 103 74 128 127 98" stroke="#AC572F" stroke-width="9" transform="translate(0 7)"/>
+<path d="M111 67 74 46 51 59 51 91 74 104 111 83" stroke="#E67D48" stroke-width="10"/>
+<rect x="121" y="71" width="14" height="14" fill="#E67D48" stroke="none" transform="rotate(45 128 78)"/>
+</g></g>
+<text x="132" y="82" font-family="DejaVu Sans, Arial, sans-serif" font-size="34" font-weight="700" fill="#F3F1EE" text-anchor="start" letter-spacing="3">CHIMERA</text>
+<text x="132" y="108" font-family="DejaVu Sans Mono, monospace" font-size="12" font-weight="700" fill="#F28B58" text-anchor="start">RUST CORE  /  EXTERNAL RUNTIME MESH</text>
+<text x="54" y="181" font-family="DejaVu Sans, Arial, sans-serif" font-size="40" font-weight="700" fill="#F3F1EE" text-anchor="start">One execution interface.</text>
+<text x="54" y="224" font-family="DejaVu Sans, Arial, sans-serif" font-size="29" font-weight="400" fill="#ABB3BD" text-anchor="start">Across formats and architectures.</text>
+<path d="M54 260H710" stroke="#353B42"/>
+<text x="54" y="292" font-family="DejaVu Sans Mono, monospace" font-size="13" font-weight="700" fill="#F28B58" text-anchor="start">INSPECT</text>
+<text x="161" y="292" font-family="DejaVu Sans Mono, monospace" font-size="13" font-weight="400" fill="#ABB3BD" text-anchor="start">→  PLAN</text>
+<text x="261" y="292" font-family="DejaVu Sans Mono, monospace" font-size="13" font-weight="400" fill="#ABB3BD" text-anchor="start">→  ROUTE</text>
+<text x="375" y="292" font-family="DejaVu Sans Mono, monospace" font-size="13" font-weight="400" fill="#ABB3BD" text-anchor="start">→  EXECUTE</text>
+<text x="710" y="292" font-family="DejaVu Sans Mono, monospace" font-size="13" font-weight="400" fill="#ABB3BD" text-anchor="end">v1.7.0</text>
+<g fill="none" stroke="#676E77" stroke-width="1.6"><path d="M866 91H903L934 150H965 M866 170H965 M866 249H903L934 190H965"/><path d="M1057 170H1112"/></g>
+<rect x="778" y="72" width="88" height="38" rx="6" fill="#171A1E" stroke="#353B42"/>
+<text x="822" y="96" font-family="DejaVu Sans Mono, monospace" font-size="14" font-weight="700" fill="#F3F1EE" text-anchor="middle">ELF</text>
+<rect x="778" y="151" width="88" height="38" rx="6" fill="#171A1E" stroke="#353B42"/>
+<text x="822" y="175" font-family="DejaVu Sans Mono, monospace" font-size="14" font-weight="700" fill="#F3F1EE" text-anchor="middle">PE</text>
+<rect x="778" y="230" width="88" height="38" rx="6" fill="#171A1E" stroke="#353B42"/>
+<text x="822" y="254" font-family="DejaVu Sans Mono, monospace" font-size="12" font-weight="700" fill="#F3F1EE" text-anchor="middle">Mach-O</text>
+<rect x="965" y="124" width="92" height="92" rx="10" fill="#251C18" stroke="#C76537"/>
+<text x="1011" y="166" font-family="DejaVu Sans Mono, monospace" font-size="16" font-weight="700" fill="#F28B58" text-anchor="middle">RUST</text>
+<text x="1011" y="187" font-family="DejaVu Sans Mono, monospace" font-size="12" font-weight="400" fill="#ABB3BD" text-anchor="middle">CORE</text>
+<rect x="1112" y="151" width="65" height="38" rx="6" fill="#1D2126" stroke="#353B42"/>
+<text x="1144" y="175" font-family="DejaVu Sans Mono, monospace" font-size="12" font-weight="700" fill="#F3F1EE" text-anchor="middle">PLAN</text>
+<circle cx="934" cy="170" r="4" fill="#F28B58"/><circle cx="1112" cy="170" r="3" fill="#F28B58"/>
+</svg>

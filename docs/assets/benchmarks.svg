@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="370" viewBox="0 0 1200 370" role="img">
+<title>Warm ELF inspection latency</title><desc>Logarithmic horizontal scale. Python 33.47 and Rust 31.01 microseconds for 1 KiB ELF. Python 33.59 microseconds and Rust 16.85 milliseconds for 32 MiB ELF.</desc>
+<rect x="1" y="1" width="1198" height="368" rx="18" fill="#101215" stroke="#353B42"/>
+<text x="44" y="47" fill="#F3F1EE" font-family="DejaVu Sans, sans-serif" font-size="27" font-weight="700" text-anchor="start">Warm ELF inspection latency</text>
+<text x="44" y="73" fill="#ABB3BD" font-family="DejaVu Sans, sans-serif" font-size="15" font-weight="400" text-anchor="start">Lower is better  ·  v1.7.0 benchmark record  ·  logarithmic time axis</text>
+<circle cx="895" cy="42" r="6" fill="#A5B5C8"/>
+<text x="909" y="48" fill="#A5B5C8" font-family="DejaVu Sans, sans-serif" font-size="15" font-weight="400" text-anchor="start">Python</text>
+<circle cx="1007" cy="42" r="6" fill="#F28B58"/>
+<text x="1021" y="48" fill="#F28B58" font-family="DejaVu Sans, sans-serif" font-size="15" font-weight="400" text-anchor="start">Rust</text>
+<path d="M270.0 105V305" stroke="#30363D" stroke-width="1"/>
+<text x="270.0" y="329" fill="#ABB3BD" font-family="DejaVu Sans Mono, monospace" font-size="14" font-weight="400" text-anchor="middle">10 µs</text>
+<path d="M477.5 105V305" stroke="#30363D" stroke-width="1"/>
+<text x="477.5" y="329" fill="#ABB3BD" font-family="DejaVu Sans Mono, monospace" font-size="14" font-weight="400" text-anchor="middle">100 µs</text>
+<path d="M685.0 105V305" stroke="#30363D" stroke-width="1"/>
+<text x="685.0" y="329" fill="#ABB3BD" font-family="DejaVu Sans Mono, monospace" font-size="14" font-weight="400" text-anchor="middle">1 ms</text>
+<path d="M892.5 105V305" stroke="#30363D" stroke-width="1"/>
+<text x="892.5" y="329" fill="#ABB3BD" font-family="DejaVu Sans Mono, monospace" font-size="14" font-weight="400" text-anchor="middle">10 ms</text>
+<path d="M1100.0 105V305" stroke="#30363D" stroke-width="1"/>
+<text x="1100.0" y="329" fill="#ABB3BD" font-family="DejaVu Sans Mono, monospace" font-size="14" font-weight="400" text-anchor="middle">100 ms</text>
+<text x="44" y="153" fill="#F3F1EE" font-family="DejaVu Sans, sans-serif" font-size="20" font-weight="700" text-anchor="start">1 KiB ELF</text>
+<path d="M270 129H1100 M270 163H1100" stroke="#2C3137" stroke-width="1"/>
+<path d="M270 129H378.8660603142388" stroke="#A5B5C8" stroke-width="4" opacity=".8"/>
+<circle cx="378.8660603142388" cy="129" r="6" fill="#A5B5C8"/>
+<text x="391.8660603142388" y="134" fill="#A5B5C8" font-family="DejaVu Sans Mono, monospace" font-size="15" font-weight="400" text-anchor="start">33.47 µs</text>
+<path d="M270 163H371.98661649424525" stroke="#F28B58" stroke-width="4" opacity=".8"/>
+<circle cx="371.98661649424525" cy="163" r="6" fill="#F28B58"/>
+<text x="384.98661649424525" y="168" fill="#F28B58" font-family="DejaVu Sans Mono, monospace" font-size="15" font-weight="400" text-anchor="start">31.01 µs</text>
+<text x="44" y="249" fill="#F3F1EE" font-family="DejaVu Sans, sans-serif" font-size="20" font-weight="700" text-anchor="start">32 MiB ELF</text>
+<path d="M270 225H1100 M270 259H1100" stroke="#2C3137" stroke-width="1"/>
+<path d="M270 225H379.18857579714535" stroke="#A5B5C8" stroke-width="4" opacity=".8"/>
+<circle cx="379.18857579714535" cy="225" r="6" fill="#A5B5C8"/>
+<text x="392.18857579714535" y="230" fill="#A5B5C8" font-family="DejaVu Sans Mono, monospace" font-size="15" font-weight="400" text-anchor="start">33.59 µs</text>
+<path d="M270 259H939.5194803305267" stroke="#F28B58" stroke-width="4" opacity=".8"/>
+<circle cx="939.5194803305267" cy="259" r="6" fill="#F28B58"/>
+<text x="952.5194803305267" y="264" fill="#F28B58" font-family="DejaVu Sans Mono, monospace" font-size="15" font-weight="400" text-anchor="start">16.85 ms</text>
+<text x="44" y="350" fill="#ABB3BD" font-family="DejaVu Sans, sans-serif" font-size="13" font-weight="400" text-anchor="start">Synthetic dynamic ELF fixtures; same input content, different file size. Full methodology below.</text>
+</svg>
