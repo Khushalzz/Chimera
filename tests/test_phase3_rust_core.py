@@ -114,7 +114,8 @@ class DifferentialTests(_TempMixin, unittest.TestCase):
 
     def test_native_file_names(self):
         names = ["exécutable"]
-        if os.name == "posix":
+        # The Linux test filesystem accepts raw filename bytes. APFS requires Unicode.
+        if sys.platform.startswith("linux"):
             names.append(os.fsdecode(b"input-\xff"))
         for name in names:
             with self.subTest(name=repr(name)):
