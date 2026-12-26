@@ -939,6 +939,7 @@ def lower(ins,facts,returns=(),*,allow_read=False,allow_vector=False,allow_linux
                              7:('poll_stdio',('rdi','rsi','rdx')),2:('open_denied',('rdi','rsi','rdx')),
                              16:('ioctl_nontty',('rdi','rsi','rdx')),20:('writev_stdio',('rdi','rsi','rdx')),
                              202:('futex_wait_private',('rdi','rsi','rdx')),
+                             11:('munmap',('rdi','rsi')),
                              204:('sched_getaffinity',('rdi','rsi','rdx')),
                              231:('exit',('rdi',))})
         if allow_linux_runtime and facts.rax is not None and facts.rax not in services:
