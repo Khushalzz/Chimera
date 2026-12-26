@@ -104,6 +104,25 @@ def evaluate(p:Program,*,max_steps:int=1000000,output_limit:int=4*1024*1024,stdi
                     if v is None:raise IRFault(f'undefined architecture flag {op.name}')
                     temps[op.out.id]=v
                 elif type(op) is WriteFlag:flags[op.name]=None if op.src is None else atom(op.src)
+                elif type(op) is WriteFlagSelect:
+                    selected=op.yes if atom(op.cond) else op.no
+                    flags[op.name]=None if selected is None else atom(selected)
+                elif type(op) is Div:
+                    lhs,high,rhs=atom(op.lhs),atom(op.high),atom(op.rhs);w=op.out.ty;lo=mask(w)
+                    lhs|=high<<w
+                    if rhs==0:raise IRFault('guest divide error: zero divisor')
+                    if op.signed:
+                        a=lhs-(1<<(2*w)) if lhs&(1<<(2*w-1)) else lhs
+                        d=rhs-(1<<w) if rhs&(1<<(w-1)) else rhs
+                        if a==-(1<<(2*w-1)) and d==-1:raise IRFault('guest divide error: overflow')
+                        q=abs(a)//abs(d)
+                        if (a<0)!=(d<0):q=-q
+                        r=a-q*d
+                        value=r if op.remainder else q
+                    else:
+                        if lhs//rhs>lo:raise IRFault('guest divide error: quotient overflow')
+                        value=lhs%rhs if op.remainder else lhs//rhs
+                    temps[op.out.id]=value&lo
                 elif type(op) is Alu:
                     val,fs=alu_flags(op.op,op.out.ty,atom(op.lhs),atom(op.rhs));temps[op.out.id]=val
                     for kind,dst in op.flags:temps[dst.id]=fs[kind]
@@ -120,6 +139,9 @@ def evaluate(p:Program,*,max_steps:int=1000000,output_limit:int=4*1024*1024,stdi
                     try:addr=runtime.fs_address(op.disp,op.out.ty//8)
                     except MemoryFault as exc:raise IRFault('invalid virtual FS read') from exc
                     temps[op.out.id]=int.from_bytes(mem_read(addr,op.out.ty//8),'little')
+                elif type(op) is FSStore:
+                    try:runtime.write_fs(op.disp,op.src.ty//8,atom(op.src))
+                    except MemoryFault as exc:raise IRFault('invalid virtual FS write') from exc
                 elif type(op) is Store:mem_store(atom(op.addr),op.src.ty//8,atom(op.src))
                 elif type(op) is Push64:push(op.stack_reg,atom(op.src))
                 elif type(op) is Pop64:temps[op.out.id]=peek(op.stack_reg);advance(op.stack_reg)
@@ -130,6 +152,23 @@ def evaluate(p:Program,*,max_steps:int=1000000,output_limit:int=4*1024*1024,stdi
                 elif type(op) is VWriteReg:vectors[op.reg]=None if op.src is None else vatom(op.src)
                 elif type(op) is VConst:vtemps[op.out.id]=op.data
                 elif type(op) is VMovD:vtemps[op.out.id]=atom(op.src).to_bytes(4,'little')+bytes(12)
+                elif type(op) is VExtractD:temps[op.out.id]=int.from_bytes(vatom(op.src)[:4],'little')
+                elif type(op) is VMulUDQ:
+                    a,c=vatom(op.lhs),vatom(op.rhs);data=bytearray(16)
+                    for i in range(4):
+                        av=int.from_bytes(a[4*i:4*i+4],'little');cv=int.from_bytes(c[4*i:4*i+4],'little')
+                        data[8*i:8*i+8]=((av*cv)&((1<<64)-1)).to_bytes(8,'little')
+                    vtemps[op.out.id]=bytes(data)
+                elif type(op) is VUnpackLo32:
+                    a,c=vatom(op.lhs),vatom(op.rhs);vtemps[op.out.id]=a[:4]+c[:4]+a[4:8]+c[4:8]+a[8:]
+                elif type(op) is VCmpGt32:
+                    a,c=vatom(op.lhs),vatom(op.rhs);data=bytearray(16)
+                    for i in range(4):
+                        av=int.from_bytes(a[4*i:4*i+4],'little',signed=True);cv=int.from_bytes(c[4*i:4*i+4],'little',signed=True)
+                        data[4*i:4*i+4]=(0xffffffff if av>cv else 0).to_bytes(4,'little')
+                    vtemps[op.out.id]=bytes(data)
+                elif type(op) is VPandN:
+                    a,c=vatom(op.lhs),vatom(op.rhs);vtemps[op.out.id]=bytes((~x)&y for x,y in zip(a,c))
                 elif type(op) is VXor:
                     vtemps[op.out.id]=bytes(a^b for a,b in zip(vatom(op.lhs),vatom(op.rhs)))
                 elif type(op) is VAnd:
@@ -148,6 +187,9 @@ def evaluate(p:Program,*,max_steps:int=1000000,output_limit:int=4*1024*1024,stdi
                     lanes=[data[i:i+4] for i in range(0,16,4)]
                     vtemps[op.out.id]=b''.join(lanes[(op.imm8>>(2*i))&3] for i in range(4))
                 elif type(op) is VLoad:vtemps[op.out.id]=mem_read(vector_address(op.addr,op.alignment),16)
+                elif type(op) is VLoadQ:vtemps[op.out.id]=mem_read(atom(op.addr),8)+bytes(8)
+                elif type(op) is VStoreQ:mem_store(atom(op.addr),8,int.from_bytes(vatom(op.src)[:8],'little'))
+                elif type(op) is VStoreD:mem_store(atom(op.addr),4,int.from_bytes(vatom(op.src)[:4],'little'))
                 elif type(op) is VStore:mem_store(vector_address(op.addr,op.alignment),16,int.from_bytes(vatom(op.src),'little'))
                 else:raise AssertionError('unknown effect')
             t=b.terminator
@@ -180,6 +222,12 @@ def evaluate(p:Program,*,max_steps:int=1000000,output_limit:int=4*1024*1024,stdi
                 elif t.service=='poll_stdio':result=poll_stdio(mem,*args,read_bytes=mem_read,store_bytes=store_bytes)
                 elif t.service=='open_denied':result=open_denied(*args)
                 elif t.service=='ioctl_nontty':result=ioctl_nontty(*args)
+                elif t.service=='futex_wait_private':
+                    addr,expected,op=args
+                    if op!=128:raise IRFault('unsupported futex operation')
+                    current=int.from_bytes(mem_read(addr,4),'little')
+                    if current!=expected&0xffffffff:result=-11
+                    else:raise IRFault('unsupported blocking futex wait in single-thread runtime')
                 elif t.service=='writev_stdio':
                     result,data=writev_stdio(mem,*args,output_limit-len(out)-len(err),read_bytes=mem_read)
                     if result>=0:(out if args[0]==1 else err).extend(data)

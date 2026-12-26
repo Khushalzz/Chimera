@@ -243,6 +243,71 @@ impl Emitter {
                     self.line(format!("str xzr, [x20, #{}]", off + 8));
                 }
             }
+            Effect::WriteFlagSelect {
+                name,
+                cond,
+                yes,
+                no,
+            } => {
+                let off = self.flag(name)?;
+                self.atom(cond, 10)?;
+                // Evaluate both possible atoms so either runtime branch is
+                // valid, then select value and definedness with the same cond.
+                self.atom(yes.as_ref().unwrap_or(&Atom::bool(false)), 0)?;
+                self.atom(no.as_ref().unwrap_or(&Atom::bool(false)), 1)?;
+                let yes_defined = u64::from(yes.is_some());
+                let no_defined = u64::from(no.is_some());
+                self.imm(2, yes_defined);
+                self.imm(3, no_defined);
+                self.line("cmp x10, #0\ncsel x0, x0, x1, ne\ncsel x2, x2, x3, ne");
+                self.line(format!("str x0, [x20, #{off}]\nstr x2, [x20, #{}]", off + 8));
+            }
+            Effect::Div {
+                out,
+                lhs,
+                high,
+                rhs,
+                signed,
+                remainder,
+            } => {
+                let w = Self::width(out.ty)?;
+                if !matches!(w, 16 | 32 | 64) {
+                    return Err("invalid native DIV width".into());
+                }
+                self.atom(lhs, 0)?;
+                self.atom(high, 1)?;
+                self.atom(rhs, 2)?;
+                if w < 64 {
+                    self.line(format!("mov w0, w0\nmov w1, w1\nmov w2, w2"));
+                    if *signed {
+                        self.line("sxtw x0, w0\nsxtw x1, w1\nsxtw x2, w2");
+                    }
+                }
+                if !*signed && w == 64 {
+                    self.line("cbz x2, .fault\ncmp x1, x2\nb.hs .fault");
+                } else {
+                    self.line("cbz x2, .fault");
+                }
+                let op = if *signed { "sdiv" } else { "udiv" };
+                self.line(format!("{op} x3, x0, x2"));
+                if w < 64 {
+                    if *signed {
+                        self.line(format!("sxtw x4, w3\ncmp x4, x3\nb.ne .fault"));
+                    } else {
+                        self.imm(4, (1u64 << w) - 1);
+                        self.line("cmp x3, x4\nb.hi .fault");
+                    }
+                } else if *signed {
+                    self.imm(4, 1u64 << 63);
+                    self.line("cmp x0, x4\nb.ne .ok_div\ncmp x2, x4\nb.ne .ok_div\nneg x4, x4\ncmp x2, x4\nb.eq .fault\nok_div:");
+                }
+                if *remainder {
+                    self.line(format!("msub x0, x3, x2, x0"));
+                } else {
+                    self.line("mov x0, x3");
+                }
+                self.save(*out, 0)?;
+            }
             Effect::Alu {
                 out,
                 alu,
@@ -368,6 +433,23 @@ impl Emitter {
                     _ => "ldr x0, [x0]",
                 });
                 self.save(*out, 0)?;
+            }
+            Effect::FsStore { disp, src } => {
+                if !src.ty().is_bits() {
+                    return Err("FS store requires integer type".into());
+                }
+                let w = Self::width(src.ty())?;
+                self.atom(src, 0)?;
+                self.line("mov x5, x0");
+                self.line("cbz x26, .fault");
+                self.imm(0, disp.unsigned_abs());
+                self.line(if *disp < 0 {
+                    "subs x0, x26, x0\nb.lo .fault"
+                } else {
+                    "adds x0, x26, x0\nb.cs .fault"
+                });
+                self.imm(1, u64::from(w / 8));
+                self.line("bl .map_probe_write\ncbz x0, .fault\nmov x1, x5\nbl .map_write");
             }
             Effect::Store { addr, src } => {
                 if addr.ty() != Ty::Bits(64) || !src.ty().is_bits() {
@@ -509,6 +591,63 @@ impl Emitter {
                 self.imm(1, 16);
                 self.line("bl .map_read\nldr q0, [x0]");
                 self.vsave(*out, 0)?;
+            }
+            Effect::VLoadQ { out, addr } => {
+                if addr.ty() != Ty::Bits(64) {
+                    return Err("invalid vector qword load".into());
+                }
+                self.atom(addr, 0)?;
+                self.imm(1, 8);
+                self.line("bl .map_read\nldr d0, [x0]");
+                self.vsave(*out, 0)?;
+            }
+            Effect::VStoreQ { addr, src } => {
+                if addr.ty() != Ty::Bits(64) {
+                    return Err("invalid vector qword store".into());
+                }
+                self.vread(*src, 0)?;
+                self.atom(addr, 0)?;
+                self.imm(1, 8);
+                self.line("bl .map_write\nstr d0, [x0]");
+            }
+            Effect::VMulUDQ { out, lhs, rhs } => {
+                self.vread(*lhs, 0)?;
+                self.vread(*rhs, 1)?;
+                self.line("umull v0.4s, v0.4s, v1.4s");
+                self.vsave(*out, 0)?;
+            }
+            Effect::VUnpackLo32 { out, lhs, rhs } => {
+                self.vread(*lhs, 0)?;
+                self.line("mov v3.16b, v0.16b");
+                self.vread(*rhs, 1)?;
+                self.line("zip1 v0.4s, v0.4s, v1.4s\nins v0.s[2], v3.s[2]\nins v0.s[3], v3.s[3]");
+                self.vsave(*out, 0)?;
+            }
+            Effect::VCmpGt32 { out, lhs, rhs } => {
+                self.vread(*lhs, 0)?;
+                self.vread(*rhs, 1)?;
+                self.line("cmgt v0.4s, v0.4s, v1.4s");
+                self.vsave(*out, 0)?;
+            }
+            Effect::VPandN { out, lhs, rhs } => {
+                self.vread(*lhs, 0)?;
+                self.vread(*rhs, 1)?;
+                self.line("bic v0.16b, v1.16b, v0.16b");
+                self.vsave(*out, 0)?;
+            }
+            Effect::VExtractD { out, src } => {
+                self.vread(*src, 0)?;
+                self.line("umov w0, v0.s[0]");
+                self.save(*out, 0)?;
+            }
+            Effect::VStoreD { addr, src } => {
+                if addr.ty() != Ty::Bits(64) {
+                    return Err("invalid vector dword store".into());
+                }
+                self.vread(*src, 0)?;
+                self.atom(addr, 0)?;
+                self.imm(1, 4);
+                self.line("bl .map_write\nstr d0, [x0]");
             }
             Effect::VStore {
                 addr,
@@ -711,7 +850,7 @@ pub fn emit_aarch64(p: &Program, android: bool) -> Result<String, String> {
         e.temps.clear();
         e.vtemps.clear();
         if !p.linux_runtime
-            && (b.effects.iter().any(|e| matches!(e, Effect::FsLoad { .. }))
+            &&                 (b.effects.iter().any(|e| matches!(e, Effect::FsLoad { .. } | Effect::FsStore { .. }))
                 || matches!(&b.terminator, Terminator::GuestTrap)
                 || matches!(&b.terminator,Terminator::Syscall {service,..} if runtime::arity(service).is_some()))
         {

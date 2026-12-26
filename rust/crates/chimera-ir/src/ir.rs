@@ -218,6 +218,22 @@ pub enum Effect {
         #[serde(default)]
         src: Option<Atom>,
     },
+    /// Conditionally update a flag value and definedness together.
+    WriteFlagSelect {
+        name: String,
+        cond: Atom,
+        yes: Option<Atom>,
+        no: Option<Atom>,
+    },
+    /// Whole high:low division; zero divisor and overflow trap.
+    Div {
+        out: Value,
+        lhs: Atom,
+        high: Atom,
+        rhs: Atom,
+        signed: bool,
+        remainder: bool,
+    },
     /// Typed arithmetic / logic operation with optional flag outputs.
     Alu {
         /// Result value.
@@ -280,6 +296,13 @@ pub enum Effect {
         out: Value,
         /// Signed displacement.
         disp: i64,
+    },
+    /// Thread-local (FS-relative) store.
+    FsStore {
+        /// Signed displacement.
+        disp: i64,
+        /// Value to store.
+        src: Atom,
     },
     /// Little-endian typed store to guest memory.
     Store {
@@ -394,6 +417,50 @@ pub enum Effect {
         /// Required alignment (1 or 16).
         #[serde(default = "default_one")]
         alignment: u8,
+    },
+    /// Low 64-bit vector lane load.
+    VLoadQ {
+        out: VValue,
+        addr: Atom,
+    },
+    /// Low 64-bit vector lane store.
+    VStoreQ {
+        addr: Atom,
+        src: VValue,
+    },
+    /// Low 32-bit vector lane store.
+    VStoreD {
+        addr: Atom,
+        src: VValue,
+    },
+    /// Unsigned multiply of low 32-bit lanes into 64-bit lanes.
+    VMulUDQ {
+        out: VValue,
+        lhs: VValue,
+        rhs: VValue,
+    },
+    /// Interleave low 32-bit lanes.
+    VUnpackLo32 {
+        out: VValue,
+        lhs: VValue,
+        rhs: VValue,
+    },
+    /// Signed 32-bit lane greater-than comparison.
+    VCmpGt32 {
+        out: VValue,
+        lhs: VValue,
+        rhs: VValue,
+    },
+    /// Bitwise (~lhs) & rhs.
+    VPandN {
+        out: VValue,
+        lhs: VValue,
+        rhs: VValue,
+    },
+    /// Extract low 32-bit vector lane.
+    VExtractD {
+        out: Value,
+        src: VValue,
     },
     /// 16-byte vector store.
     VStore {

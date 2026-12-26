@@ -104,5 +104,12 @@ class VirtualLinuxTLS:
         except MemoryFault as exc:
             raise MemoryFault('invalid virtual FS read') from exc
 
+    def write_fs(self,offset:int,width:int,value:int)->None:
+        if type(value) is not int or not 0<=value<(1<<(8*width)):raise MemoryFault('invalid virtual FS write value')
+        addr=self.fs_base+offset if self._fs_base else 0
+        if not self._fs_base or not _addr(addr) or width>USER_LIMIT-addr:raise MemoryFault('invalid virtual FS write')
+        self._check(addr,width,PF_W)
+        self._memory.store_int(addr,width,value)
+
     def read_fs(self,offset:int,width:int)->int:
         return self._memory.load_int(self.fs_address(offset,width),width)

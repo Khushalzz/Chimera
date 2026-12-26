@@ -29,7 +29,15 @@ The archived lifter tree is `archive/lifter-research/` on `main` but is **missin
 `chimera/runner.py`, `chimera/metadata.py` (left behind by `7010b7d`). The complete tree is at commit
 `61113d6460851e469bd3572de4cfa5685ea522a9`, restored verbatim to `v2/lifter/`.
 
-## Final checkpoint / next session
+## Latest semantic milestone / immediate continuation
+
+- Preserved recovered checkpoint `24fc478`, then added shift flag-state, DIV/IDIV traps, XADD/XCHG, FS stores, futex policy, object-field dispatch, loop recovery and vector lane/arithmetic support.
+- Focused checks: 19 Python tests passed; Rust native build/workspace tests passed; `py_compile` passed.
+- Current genuine allocator blocker: static call depth 8 at `0x1003367 call 0x100337c`. Current argv probe advances past XADD; rerun after the latest PAND/POR encoding fix before claiming a specific next blocker.
+- Reproduce:
+  `~/venvs/lifter/bin/python tools/v2/ir_export.py --elf build/sprint2/musl-alloc-original --guest-entry --guest-arg x --allow-vector --linux-runtime --out build/sprint2/resume-alloc.ir.json --evaluate`
+  `~/venvs/lifter/bin/python tools/v2/ir_export.py --elf build/sprint2/musl-argv-original --guest-entry --guest-arg 'hello world' --guest-arg=--literal --allow-vector --linux-runtime --out build/sprint2/resume-argv.ir.json --evaluate`
+
 
 - User paused work for credits. Pushed milestones: `f4ca545`, `f9bbdd1`, `9ddb3a9`; final instruction-admission checkpoint follows them on the same branch. `main`/archive unchanged; no subagents used.
 - Latest code adds tested single-thread memory LOCK CMPXCHG, CL shifts (conditional flags conservatively unavailable) and register/immediate BT. Allocator currently reaches unsupported `0x1005c84 div ecx`. Stdio must be rerun after BT admission; do not assume the full argv app works.

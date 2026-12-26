@@ -54,6 +54,22 @@ class WriteFlag:
     name:str
     src:Atom|None
 @dataclass(frozen=True,slots=True)
+class WriteFlagSelect:
+    """Conditionally update a flag value and its definedness together."""
+    name:str
+    cond:Atom
+    yes:Atom|None
+    no:Atom|None
+@dataclass(frozen=True,slots=True)
+class Div:
+    """Whole-dividend division; zero divisor/overflow are guest traps."""
+    out:Value
+    lhs:Atom
+    high:Atom
+    rhs:Atom
+    signed:bool=False
+    remainder:bool=False
+@dataclass(frozen=True,slots=True)
 class Alu:
     out:Value
     op:str
@@ -88,6 +104,10 @@ class CheckTarget:
 class FSLoad:
     out:Value
     disp:int
+@dataclass(frozen=True,slots=True)
+class FSStore:
+    disp:int
+    src:Atom
 @dataclass(frozen=True,slots=True)
 class Store:
     addr:Atom
@@ -141,6 +161,30 @@ class VOr:
     lhs:VValue
     rhs:VValue
 @dataclass(frozen=True,slots=True)
+class VMulUDQ:
+    out:VValue
+    lhs:VValue
+    rhs:VValue
+@dataclass(frozen=True,slots=True)
+class VUnpackLo32:
+    out:VValue
+    lhs:VValue
+    rhs:VValue
+@dataclass(frozen=True,slots=True)
+class VCmpGt32:
+    out:VValue
+    lhs:VValue
+    rhs:VValue
+@dataclass(frozen=True,slots=True)
+class VPandN:
+    out:VValue
+    lhs:VValue
+    rhs:VValue
+@dataclass(frozen=True,slots=True)
+class VExtractD:
+    out:Value
+    src:VValue
+@dataclass(frozen=True,slots=True)
 class VUnpackLo8:
     out:VValue
     lhs:VValue
@@ -161,13 +205,25 @@ class VLoad:
     addr:Atom
     alignment:Literal[1,16]=1
 @dataclass(frozen=True,slots=True)
+class VLoadQ:
+    out:VValue
+    addr:Atom
+@dataclass(frozen=True,slots=True)
+class VStoreQ:
+    addr:Atom
+    src:VValue
+@dataclass(frozen=True,slots=True)
+class VStoreD:
+    addr:Atom
+    src:VValue
+@dataclass(frozen=True,slots=True)
 class VStore:
     addr:Atom
     src:VValue
     alignment:Literal[1,16]=1
-VECTOR_EFFECTS=(VReadReg,VWriteReg,VConst,VMovD,VXor,VAnd,VOr,VUnpackLo8,VShuffleLo16,VShuffle32,VLoad,VStore)
+VECTOR_EFFECTS=(VReadReg,VWriteReg,VConst,VMovD,VExtractD,VMulUDQ,VUnpackLo32,VCmpGt32,VPandN,VXor,VAnd,VOr,VUnpackLo8,VShuffleLo16,VShuffle32,VLoad,VLoadQ,VStoreD,VStoreQ,VStore)
 VectorEffect=VReadReg|VWriteReg|VConst|VMovD|VXor|VAnd|VOr|VUnpackLo8|VShuffleLo16|VShuffle32|VLoad|VStore
-Effect=ReadReg|WriteReg|ReadFlag|WriteFlag|Alu|Cast|BoolNot|Select|Load|FSLoad|CheckTarget|Store|Push64|Pop64|VectorEffect
+Effect=ReadReg|WriteReg|ReadFlag|WriteFlag|WriteFlagSelect|Alu|Div|Cast|BoolNot|Select|Load|FSLoad|FSStore|CheckTarget|Store|Push64|Pop64|VectorEffect
 @dataclass(frozen=True,slots=True)
 class Goto:
     target:Key
@@ -207,7 +263,7 @@ class DynamicRet:
     stack_reg:str
 @dataclass(frozen=True,slots=True)
 class Syscall:
-    service:Literal['write','read','arch_prctl','set_tid_address','mmap_anon','poll_stdio','open_denied','ioctl_nontty','writev_stdio']
+    service:Literal['write','read','arch_prctl','set_tid_address','mmap_anon','poll_stdio','open_denied','ioctl_nontty','writev_stdio','futex_wait_private']
     args:tuple[Atom,...]
     result_reg:str
     next:Key
@@ -334,6 +390,13 @@ def validate(p:Program)->None:
             elif type(op) is WriteFlag:
                 need(op.name in FLAGS,'unknown flag')
                 if op.src is not None:atom(op.src,'bool')
+            elif type(op) is WriteFlagSelect:
+                need(op.name in FLAGS,'unknown flag');atom(op.cond,'bool')
+                if op.yes is not None:atom(op.yes,'bool')
+                if op.no is not None:atom(op.no,'bool')
+            elif type(op) is Div:
+                define(op.out);atom(op.lhs,op.out.ty);atom(op.high,op.out.ty);atom(op.rhs,op.out.ty)
+                need(op.out.ty in (16,32,64) and type(op.signed) is bool and type(op.remainder) is bool,'invalid DIV operation')
             elif type(op) is Alu:
                 need(op.op in ALU_FLAGS and is_bits(op.out.ty),'invalid ALU op');need(op.op not in ('shl','lshr','ashr') or op.out.ty in (32,64),'shift width unsupported');atom(op.lhs,op.out.ty);atom(op.rhs,op.out.ty)
                 define(op.out);need(type(op.flags) is tuple,'flag tuple');seen=set()
@@ -351,6 +414,8 @@ def validate(p:Program)->None:
                 atom(op.src,64)
             elif type(op) is FSLoad:
                 need(p.linux_runtime and type(op.disp) is int and -(1<<63)<=op.disp<(1<<63) and is_bits(op.out.ty),'invalid or disabled FS load');define(op.out)
+            elif type(op) is FSStore:
+                need(p.linux_runtime and type(op.disp) is int and -(1<<63)<=op.disp<(1<<63),'invalid or disabled FS store');atom(op.src)
             elif type(op) is Store:atom(op.addr,64);need(is_bits(atom(op.src)),'invalid store width')
             elif type(op) is Push64:stack_reg(op.stack_reg);atom(op.src,64)
             elif type(op) is Pop64:stack_reg(op.stack_reg);define(op.out,64)
@@ -361,10 +426,14 @@ def validate(p:Program)->None:
             elif type(op) is VConst:
                 need(type(op.data) is bytes and len(op.data)==16,'v128 constant requires exactly 16 bytes');vdefine(op.out)
             elif type(op) is VMovD:atom(op.src,32);vdefine(op.out)
-            elif type(op) in (VUnpackLo8,VXor,VAnd,VOr):vatom(op.lhs);vatom(op.rhs);vdefine(op.out)
+            elif type(op) is VExtractD:vatom(op.src);define(op.out,32)
+            elif type(op) in (VMulUDQ,VUnpackLo32,VCmpGt32,VPandN,VUnpackLo8,VXor,VAnd,VOr):vatom(op.lhs);vatom(op.rhs);vdefine(op.out)
             elif type(op) in (VShuffleLo16,VShuffle32):
                 vatom(op.src);need(uint(op.imm8,8),'vector shuffle requires literal imm8');vdefine(op.out)
             elif type(op) is VLoad:atom(op.addr,64);valign(op.alignment);vdefine(op.out)
+            elif type(op) is VLoadQ:atom(op.addr,64);vdefine(op.out)
+            elif type(op) is VStoreQ:atom(op.addr,64);vatom(op.src)
+            elif type(op) is VStoreD:atom(op.addr,64);vatom(op.src)
             elif type(op) is VStore:atom(op.addr,64);vatom(op.src);valign(op.alignment)
             else:raise InvalidIR('unknown effect')
         t=b.terminator;ctx=b.key.context
@@ -381,7 +450,7 @@ def validate(p:Program)->None:
             for target in t.allowed:edge(target,())
         elif type(t) is Syscall:
             services={'write':3,'read':3}
-            if p.linux_runtime:services.update(arch_prctl=2,set_tid_address=1,mmap_anon=6,poll_stdio=3,open_denied=3,ioctl_nontty=3,writev_stdio=3)
+            if p.linux_runtime:services.update(arch_prctl=2,set_tid_address=1,mmap_anon=6,poll_stdio=3,open_denied=3,ioctl_nontty=3,writev_stdio=3,futex_wait_private=3)
             need(type(t.service) is str and t.service in services and type(t.args) is tuple and len(t.args)==services[t.service] and regs.get(t.result_reg)==64,'unsupported syscall')
             for a in t.args:atom(a,64)
             edge(t.next,ctx);seen={t.result_reg}

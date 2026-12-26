@@ -483,6 +483,61 @@ fn apply_effect(
             };
             state.write_flag(flag, value);
         }
+        Effect::WriteFlagSelect {
+            name,
+            cond,
+            yes,
+            no,
+        } => {
+            let flag = Flag::parse(name)
+                .ok_or_else(|| Fault::InvalidIr(format!("unknown flag {name}")))?;
+            let selected = if truthy(atom(cond, frame)?) { yes } else { no };
+            let value = match selected {
+                None => None,
+                Some(a) => Some(truthy(atom(a, frame)?)),
+            };
+            state.write_flag(flag, value);
+        }
+        Effect::Div {
+            out,
+            lhs,
+            high,
+            rhs,
+            signed,
+            remainder,
+        } => {
+            let width = bits_of(out.ty)?;
+            if !matches!(width, 16 | 32 | 64) {
+                return Err(Fault::InvalidIr("invalid DIV width".into()));
+            }
+            let low = atom(lhs, frame)?;
+            let upper = atom(high, frame)?;
+            let divisor = atom(rhs, frame)?;
+            if divisor == 0 {
+                return Err(Fault::DivisionFault);
+            }
+            let dividend = (i128::from(upper) << width) | i128::from(low);
+            let result = if *signed {
+                let signed_divisor = if divisor & (1u64 << (width - 1)) != 0 {
+                    i128::from(divisor) - (1i128 << width)
+                } else {
+                    i128::from(divisor)
+                };
+                if dividend == -(1i128 << (2 * width - 1)) && signed_divisor == -1 {
+                    return Err(Fault::DivisionFault);
+                }
+                let q = dividend / signed_divisor;
+                if *remainder { dividend % signed_divisor } else { q }
+            } else {
+                let d = i128::from(divisor);
+                let q = dividend / d;
+                if q > i128::from(mask(width)) {
+                    return Err(Fault::DivisionFault);
+                }
+                if *remainder { dividend % d } else { q }
+            };
+            frame.temps.insert(out.id, (result as u64) & mask(width));
+        }
         Effect::Alu {
             out: v,
             alu: op,
@@ -657,6 +712,61 @@ fn apply_effect(
             let mut arr = [0u8; 16];
             arr.copy_from_slice(&bytes);
             frame.vtemps.insert(v.id, arr);
+        }
+        Effect::FsStore { .. } => {
+            return Err(Fault::Unsupported(
+                "virtual TLS stores require the Linux runtime interpreter".into(),
+            ));
+        }
+        Effect::VMulUDQ { out, lhs, rhs } => {
+            let (a, b) = (vatom(lhs, frame)?, vatom(rhs, frame)?);
+            let mut arr = [0u8; 16];
+            for i in 0..4 {
+                let av = u32::from_le_bytes(a[4*i..4*i+4].try_into().unwrap()) as u64;
+                let bv = u32::from_le_bytes(b[4*i..4*i+4].try_into().unwrap()) as u64;
+                arr[8*i..8*i+8].copy_from_slice(&(av*bv).to_le_bytes());
+            }
+            frame.vtemps.insert(out.id, arr);
+        }
+        Effect::VUnpackLo32 { out, lhs, rhs } => {
+            let (a, b) = (vatom(lhs, frame)?, vatom(rhs, frame)?);
+            let mut arr = [0u8; 16];
+            arr[..4].copy_from_slice(&a[..4]); arr[4..8].copy_from_slice(&b[..4]);
+            arr[8..12].copy_from_slice(&a[4..8]); arr[12..16].copy_from_slice(&b[4..8]);
+            frame.vtemps.insert(out.id, arr);
+        }
+        Effect::VCmpGt32 { out, lhs, rhs } => {
+            let (a, b) = (vatom(lhs, frame)?, vatom(rhs, frame)?);
+            let mut arr = [0u8; 16];
+            for i in 0..4 {
+                let av = i32::from_le_bytes(a[4*i..4*i+4].try_into().unwrap());
+                let bv = i32::from_le_bytes(b[4*i..4*i+4].try_into().unwrap());
+                arr[4*i..4*i+4].copy_from_slice(&if av > bv { [0xff;4] } else { [0;4] });
+            }
+            frame.vtemps.insert(out.id, arr);
+        }
+        Effect::VPandN { out, lhs, rhs } => {
+            let (a, b) = (vatom(lhs, frame)?, vatom(rhs, frame)?);
+            let mut arr = [0u8; 16];
+            for i in 0..16 { arr[i] = (!a[i]) & b[i]; }
+            frame.vtemps.insert(out.id, arr);
+        }
+        Effect::VExtractD { out, src } => {
+            frame.temps.insert(out.id, u32::from_le_bytes(vatom(src, frame)?[..4].try_into().unwrap()) as u64);
+        }
+        Effect::VLoadQ { out, addr } => {
+            let data = state.memory.read(atom(addr, frame)?, 8, frame.key.pc)?;
+            let mut arr = [0u8; 16];
+            arr[..8].copy_from_slice(&data);
+            frame.vtemps.insert(out.id, arr);
+        }
+        Effect::VStoreQ { addr, src } => {
+            let value = vatom(src, frame)?;
+            return state.memory.write(atom(addr, frame)?, &value[..8], frame.key.pc);
+        }
+        Effect::VStoreD { addr, src } => {
+            let value = vatom(src, frame)?;
+            return state.memory.write(atom(addr, frame)?, &value[..4], frame.key.pc);
         }
         Effect::VStore {
             addr,

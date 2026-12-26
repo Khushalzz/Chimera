@@ -58,6 +58,12 @@ def _effect(op):
         return {"op": "read_flag", "out": _val(op.out), "name": op.name}
     if name == "WriteFlag":
         return {"op": "write_flag", "name": op.name, "src": None if op.src is None else _atom(op.src)}
+    if name == "WriteFlagSelect":
+        return {"op": "write_flag_select", "name": op.name, "cond": _atom(op.cond),
+                "yes": None if op.yes is None else _atom(op.yes), "no": None if op.no is None else _atom(op.no)}
+    if name == "Div":
+        return {"op": "div", "out": _val(op.out), "lhs": _atom(op.lhs), "high": _atom(op.high), "rhs": _atom(op.rhs),
+                "signed": op.signed, "remainder": op.remainder}
     if name == "Alu":
         return {
             "op": "alu",
@@ -79,6 +85,8 @@ def _effect(op):
         return {"op": "check_target", "src": _atom(op.src), "expected": int(op.expected)}
     if name == "FSLoad":
         return {"op": "fs_load", "out": _val(op.out), "disp": int(op.disp)}
+    if name == "FSStore":
+        return {"op": "fs_store", "disp": int(op.disp), "src": _atom(op.src)}
     if name == "Store":
         return {"op": "store", "addr": _atom(op.addr), "src": _atom(op.src)}
     if name == "Push64":
@@ -93,6 +101,11 @@ def _effect(op):
         return {"op": "v_const", "out": _vval(op.out), "data": list(op.data)}
     if name == "VMovD":
         return {"op": "v_mov_d", "out": _vval(op.out), "src": _atom(op.src)}
+    if name in ("VMulUDQ", "VUnpackLo32", "VCmpGt32", "VPandN"):
+        return {"op": "v_" + {"VMulUDQ":"mul_udq","VUnpackLo32":"unpack_lo32","VCmpGt32":"cmp_gt32","VPandN":"pandn"}[name],
+                "out": _vval(op.out), "lhs": _vval(op.lhs), "rhs": _vval(op.rhs)}
+    if name == "VExtractD":
+        return {"op": "v_extract_d", "out": _val(op.out), "src": _vval(op.src)}
     if name in ("VXor", "VAnd", "VOr", "VUnpackLo8"):
         return {"op": "v_" + {"VXor": "xor", "VAnd": "and", "VOr": "or", "VUnpackLo8": "unpack_lo8"}[name],
                 "out": _vval(op.out), "lhs": _vval(op.lhs), "rhs": _vval(op.rhs)}
@@ -101,6 +114,12 @@ def _effect(op):
                 "out": _vval(op.out), "src": _vval(op.src), "imm8": int(op.imm8)}
     if name == "VLoad":
         return {"op": "v_load", "out": _vval(op.out), "addr": _atom(op.addr), "alignment": int(op.alignment)}
+    if name == "VLoadQ":
+        return {"op": "v_load_q", "out": _vval(op.out), "addr": _atom(op.addr)}
+    if name == "VStoreQ":
+        return {"op": "v_store_q", "addr": _atom(op.addr), "src": _vval(op.src)}
+    if name == "VStoreD":
+        return {"op": "v_store_d", "addr": _atom(op.addr), "src": _vval(op.src)}
     if name == "VStore":
         return {"op": "v_store", "addr": _atom(op.addr), "src": _vval(op.src), "alignment": int(op.alignment)}
     raise TypeError(f"unsupported effect {name}")

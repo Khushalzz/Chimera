@@ -173,6 +173,8 @@ pub enum Fault {
     OutputBudget,
     /// Modeled guest HLT trap.
     GuestTrap,
+    /// DIV/IDIV zero divisor or quotient overflow.
+    DivisionFault,
     /// Feature explicitly unsupported by this stage.
     Unsupported(String),
     /// Malformed or invalid IR.
@@ -198,6 +200,7 @@ impl fmt::Display for Fault {
             Fault::BudgetExceeded => write!(f, "reference execution budget exceeded"),
             Fault::OutputBudget => write!(f, "reference output budget exceeded"),
             Fault::GuestTrap => write!(f, "guest HLT trap"),
+            Fault::DivisionFault => write!(f, "guest divide error"),
             Fault::Unsupported(what) => write!(f, "unsupported {what}"),
             Fault::InvalidIr(message) => write!(f, "invalid IR: {message}"),
         }

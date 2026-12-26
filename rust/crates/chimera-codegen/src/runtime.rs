@@ -5,7 +5,7 @@ pub fn arity(service: &str) -> Option<usize> {
         "arch_prctl" => Some(2),
         "set_tid_address" => Some(1),
         "mmap_anon" => Some(6),
-        "poll_stdio" | "open_denied" | "ioctl_nontty" => Some(3),
+        "poll_stdio" | "open_denied" | "ioctl_nontty" | "futex_wait_private" => Some(3),
         _ => None,
     }
 }
@@ -116,6 +116,31 @@ b .tid_return
 .tid_fault:
 mov x0, #-14
 .tid_return:
+ldr x30, [sp], #16
+ret
+.service_futex_wait_private:
+str x30, [sp, #-16]!
+cmp x0, #128
+b.ne .futex_invalid
+cbnz x2, .futex_invalid
+mov x4, x1
+mov x1, #4
+bl .map_probe_read
+cbz x0, .futex_fault
+ldr w3, [x0]
+cmp w3, w4
+b.ne .futex_eagain
+// A matching wait would block forever in the admitted single-thread model.
+b .fault
+.futex_eagain:
+mov x0, #-11
+b .futex_return
+.futex_invalid:
+mov x0, #-22
+b .futex_return
+.futex_fault:
+mov x0, #-14
+.futex_return:
 ldr x30, [sp], #16
 ret
 .service_poll_stdio:

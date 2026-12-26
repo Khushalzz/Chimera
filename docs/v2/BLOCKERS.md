@@ -16,7 +16,12 @@ Ordered by impact on real executable admission. Each entry: status, evidence, ne
 | B10 | Physical ARM64 Android device / Termux hardware evidence unavailable in this environment (no ADB device attached) | **External blocker** — must not be claimed as verified | environment audit | Main |
 | B11 | `v2.0.0-preview.1` release acceptance criteria cannot be fully satisfied without B10 (physical device execution) | Blocked by B10 | — | Main |
 
-## Final paused-state details
+## Latest semantic milestone
+
+- Original `SHL r14,CL`, `DIV ECX`, locked byte CMPXCHG, XADD and FS-store barriers are lowered. Allocator now stops at the independent static call-depth limit (`0x1003367`, depth 8); argv has advanced through XADD into vector admission.
+- CL-shift AF and count>1 OF remain conditionally undefined; later reads are rejected unless a defining instruction intervenes. DIV/IDIV zero and overflow are explicit traps.
+- Full native argv/allocator execution and compile-once runtime arguments remain open. No physical Android claim.
+
 
 - Real musl string: working through Python frontend + Rust native ARM64 backend (3 input cases); Android NDK artifact linked, hardware not verified.
 - Broader musl: allocator reaches unsupported `DIV ECX` at `0x1005c84`; stdio requires a new admission run after tested BT/LOCK CMPXCHG support.

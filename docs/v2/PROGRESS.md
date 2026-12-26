@@ -2,6 +2,13 @@
 
 ## 2026-12-26
 
+### Sprint II — musl semantic expansion milestone
+- Added exact conditional flag state for CL shifts (masked counts, count-0 preservation, CF, count-1 OF, undefined AF), typed DIV/IDIV with zero/overflow traps, locked XADD/CMPXCHG, XCHG, virtual FS stores, and bounded runtime-checked object-field dispatch.
+- Added MOVD/MOVQ lane transfers, memory/register MOVDQA, PAND/POR memory forms, PMULUDQ, PUNPCKLDQ, PCMPGTD, PANDN and vector lane extraction across Python IR/reference/C and Rust ARM64 codegen.
+- Added nonblocking single-thread futex-wait policy: mismatched value returns EAGAIN; a matching wait fails closed instead of blocking.
+- Added recovery worklist for loop-carried may-defined registers; constants remain must-defined and every runtime read retains definedness checks.
+- Verification: 19 focused Python tests passed; Rust workspace/native build passed; Python syntax checks passed. Genuine allocator advances past DIV/vector/TLS code to the separate static call-depth limit at `0x1003367`; argv advances past XADD to vector admission. Full native musl parity is not yet claimed.
+
 ### Sprint II — final credit-limited checkpoint
 - Pushed milestones: `f4ca545` checked dispatch; `f9bbdd1` genuine musl C-AOT + Rust/Windows/Android foundation; `9ddb3a9` genuine musl Rust-native NEON/TLS/runtime output.
 - Added exact locked CMPXCHG memory encodings for the explicit single-thread/private-memory runtime; preserve the full accumulator on successful 32-bit compare-exchange and require checked read/write access. No general multithreaded atomic execution claimed.
