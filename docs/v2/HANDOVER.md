@@ -29,6 +29,16 @@ The archived lifter tree is `archive/lifter-research/` on `main` but is **missin
 `chimera/runner.py`, `chimera/metadata.py` (left behind by `7010b7d`). The complete tree is at commit
 `61113d6460851e469bd3572de4cfa5685ea522a9`, restored verbatim to `v2/lifter/`.
 
+## Sprint II latest milestone
+
+- Genuine static-musl string ELF: 663-block IR; hello/world/empty match original native x86 + Python reference + C-lowered x86/AArch64. Saved-stack historical values are runtime-checked whitelists only; constants remain invalidated on uncertain writes.
+- Functional Rust native backend: `rust/crates/chimera-codegen`, CLI `chimera-native INPUT.ir.json --output OUTPUT --cc <zig>`; `--target aarch64-linux-android --cc <official NDK aarch64-linux-android28-clang>` uses Bionic CRT and validates Android PIE/interpreter. Python binary frontend remains temporary, no generated C in Rust backend outputs.
+- Windows ReadFile/WriteFile support now handles variable stdin, byte-count/BOOL distinction and empty I/O. New `pe_stream.c` passes independent XOR-byte oracle (3 inputs). Arbitrary file handles, async/overlapped I/O, DLL execution and full Win32 remain unsupported.
+- Durable build/NDK cache: `~/chimera/build/sprint2/`; official NDK r30 under `android-ndk-r30/` (SHA1 verified). Not `/tmp`.
+- Receipts: `evidence/v2/{musl-aot-sprint2,native-stream-sprint2,native-foundation-sprint2}.json`. Foundation receipt records the earlier PE relowering failure; stream receipt supersedes that one failed case after the fix.
+- Highest impact next: Rust NEON lowering of admitted vector IR; virtual FS/TLS, mmap_anon, poll_stdio/open_denied services needed by real musl; then genuine musl argv/stdio and allocation admission.
+- Deferred: broad historical suite, external execution of original Windows PE and physical ARM64 Android/Termux. No production release.
+
 ## Sprint II continuation
 
 - Solo agent resumed from clean `b64f06f`; no workers spawned or stable-main changes.

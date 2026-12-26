@@ -124,6 +124,40 @@ table: .quad first,second
         self.assertEqual(ir_eval(changed).status, 125)
         self.assertIsNotNone(ir_eval(changed).fault)
 
+    def test_uncertain_saved_value_requires_runtime_guard(self):
+        for offset in (32, 0):
+            elf = self.build(f'''_start:
+sub $64,%rsp
+lea leaf(%rip),%r14
+push %r14
+movq ${offset},16(%rsp)
+mov 16(%rsp),%rax
+movq $0x1234,(%rsp,%rax)
+pop %r14
+call *%r14
+mov $60,%eax
+syscall
+leaf:
+mov $37,%edi
+ret
+''')
+            p = lift_x86_image(load_supported_elf(elf), allow_linux_runtime=True)
+            result = ir_eval(p)
+            if offset:
+                original = subprocess.run([str(elf)], capture_output=True, timeout=10)
+                self.assertEqual((original.returncode, result.status, result.fault), (37, 37, None))
+            else:
+                # Never execute the corrupted original guest; translated code
+                # must reject its actual overwritten value, not assume a save.
+                self.assertEqual((result.status, result.stderr),
+                                 (125, b'CHIMERA: guest indirect target mismatch\n'))
+            self.assertEqual(self.native_backend(p), (result.status, result.stdout, result.stderr))
+        f = Facts(defined=frozenset({'rsp'}), track_constants=True).push_value(0x1000).clear_stack()
+        self.assertIsNone(f.pop_value()[0])
+        self.assertEqual(dict(f.stack_history)[0], (0x1000,))
+        self.assertFalse(f.store_relative(0, 8).stack_history)
+        self.assertFalse(f.shift_stack(None).stack_history)
+
     def test_candidate_bounds_and_unknown_joins(self):
         f = Facts(track_constants=True).put('r14', 1)
         self.assertEqual(f.join(f.put('r14', 2)).candidate_set('r14'), (1, 2))

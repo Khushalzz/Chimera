@@ -1,0 +1,164 @@
+{
+  "guest": "/home/etamania/chimera/build/sprint2/musl-string/libc-string-original-x86",
+  "libc": "genuine statically linked musl from pinned Zig",
+  "physical_android": false,
+  "cases": [
+    {
+      "argv": "hello",
+      "blocks": 663,
+      "effects": {
+        "Alu": 401,
+        "WriteFlag": 924,
+        "WriteReg": 332,
+        "ReadReg": 535,
+        "Push64": 53,
+        "Load": 58,
+        "Pop64": 41,
+        "ReadFlag": 67,
+        "BoolNot": 35,
+        "Select": 21,
+        "Cast": 15,
+        "Store": 43,
+        "VLoad": 11,
+        "VWriteReg": 15,
+        "VReadReg": 26,
+        "VStore": 22,
+        "CheckTarget": 8,
+        "FSLoad": 1,
+        "VMovD": 1,
+        "VUnpackLo8": 1,
+        "VShuffleLo16": 1,
+        "VShuffle32": 1
+      },
+      "services": {
+        "poll_stdio": 1,
+        "open_denied": 1,
+        "set_tid_address": 1,
+        "mmap_anon": 1,
+        "arch_prctl": 1,
+        "write": 6
+      },
+      "reference_fault": null,
+      "status": 0,
+      "stdout_hex": "68656c6c6f",
+      "original_parity": true,
+      "aot": {
+        "x86_64": {
+          "status": 0,
+          "stdout_hex": "68656c6c6f",
+          "parity": true
+        },
+        "aarch64": {
+          "status": 0,
+          "stdout_hex": "68656c6c6f",
+          "parity": true
+        }
+      }
+    },
+    {
+      "argv": "world",
+      "blocks": 663,
+      "effects": {
+        "Alu": 401,
+        "WriteFlag": 924,
+        "WriteReg": 332,
+        "ReadReg": 535,
+        "Push64": 53,
+        "Load": 58,
+        "Pop64": 41,
+        "ReadFlag": 67,
+        "BoolNot": 35,
+        "Select": 21,
+        "Cast": 15,
+        "Store": 43,
+        "VLoad": 11,
+        "VWriteReg": 15,
+        "VReadReg": 26,
+        "VStore": 22,
+        "CheckTarget": 8,
+        "FSLoad": 1,
+        "VMovD": 1,
+        "VUnpackLo8": 1,
+        "VShuffleLo16": 1,
+        "VShuffle32": 1
+      },
+      "services": {
+        "poll_stdio": 1,
+        "open_denied": 1,
+        "set_tid_address": 1,
+        "mmap_anon": 1,
+        "arch_prctl": 1,
+        "write": 6
+      },
+      "reference_fault": null,
+      "status": 3,
+      "stdout_hex": "776f726c64",
+      "original_parity": true,
+      "aot": {
+        "x86_64": {
+          "status": 3,
+          "stdout_hex": "776f726c64",
+          "parity": true
+        },
+        "aarch64": {
+          "status": 3,
+          "stdout_hex": "776f726c64",
+          "parity": true
+        }
+      }
+    },
+    {
+      "argv": "",
+      "blocks": 663,
+      "effects": {
+        "Alu": 401,
+        "WriteFlag": 924,
+        "WriteReg": 332,
+        "ReadReg": 535,
+        "Push64": 53,
+        "Load": 58,
+        "Pop64": 41,
+        "ReadFlag": 67,
+        "BoolNot": 35,
+        "Select": 21,
+        "Cast": 15,
+        "Store": 43,
+        "VLoad": 11,
+        "VWriteReg": 15,
+        "VReadReg": 26,
+        "VStore": 22,
+        "CheckTarget": 8,
+        "FSLoad": 1,
+        "VMovD": 1,
+        "VUnpackLo8": 1,
+        "VShuffleLo16": 1,
+        "VShuffle32": 1
+      },
+      "services": {
+        "poll_stdio": 1,
+        "open_denied": 1,
+        "set_tid_address": 1,
+        "mmap_anon": 1,
+        "arch_prctl": 1,
+        "write": 6
+      },
+      "reference_fault": null,
+      "status": 3,
+      "stdout_hex": "",
+      "original_parity": true,
+      "aot": {
+        "x86_64": {
+          "status": 3,
+          "stdout_hex": "",
+          "parity": true
+        },
+        "aarch64": {
+          "status": 3,
+          "stdout_hex": "",
+          "parity": true
+        }
+      }
+    }
+  ],
+  "c_aot_parity": true
+}

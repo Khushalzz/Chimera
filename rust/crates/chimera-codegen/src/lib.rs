@@ -1,0 +1,650 @@
+//! Rust-owned ARM64 instruction selection from binary-derived shared IR.
+//! Emits relocatable AArch64 assembly; an established assembler/linker produces
+//! machine code. No generated C, Python runtime or guest CPU emulator is used.
+#![forbid(unsafe_code)]
+use chimera_ir::{Atom, ConstValue, Effect, Key, Program, Terminator, Ty, Value};
+use std::collections::{BTreeMap, HashMap};
+use std::fmt::Write;
+
+const LIMIT: u64 = 4 * 1024 * 1024;
+const FLAGS: [&str; 6] = ["CF", "ZF", "SF", "OF", "PF", "AF"];
+
+#[derive(Default)]
+struct Emitter {
+    text: String,
+    regs: HashMap<String, usize>,
+    blocks: BTreeMap<Key, usize>,
+    temps: HashMap<u16, (Ty, usize)>,
+    serial: usize,
+}
+impl Emitter {
+    fn line(&mut self, s: impl AsRef<str>) {
+        writeln!(self.text, "{}", s.as_ref()).unwrap();
+    }
+    fn imm(&mut self, reg: u8, n: u64) {
+        self.line(format!("movz x{reg}, #{}", n & 65535));
+        for shift in [16, 32, 48] {
+            if (n >> shift) & 65535 != 0 {
+                self.line(format!(
+                    "movk x{reg}, #{}, lsl #{shift}",
+                    (n >> shift) & 65535
+                ));
+            }
+        }
+    }
+    fn label(&mut self) -> String {
+        self.serial += 1;
+        format!(".local_{}", self.serial)
+    }
+    fn reg(&self, name: &str) -> Result<usize, String> {
+        self.regs
+            .get(name)
+            .copied()
+            .ok_or_else(|| format!("undeclared register {name}"))
+    }
+    fn flag(&self, name: &str) -> Result<usize, String> {
+        FLAGS
+            .iter()
+            .position(|f| *f == name)
+            .map(|i| self.regs.len() * 16 + i * 16)
+            .ok_or_else(|| format!("unknown flag {name}"))
+    }
+    fn width(ty: Ty) -> Result<u8, String> {
+        match ty {
+            Ty::Bits(w @ (8 | 16 | 32 | 64)) => Ok(w),
+            Ty::Bool => Ok(1),
+            _ => Err("invalid scalar width".into()),
+        }
+    }
+    fn mask(&mut self, reg: u8, ty: Ty) -> Result<(), String> {
+        let w = Self::width(ty)?;
+        if w != 64 {
+            self.line(format!("ubfx x{reg}, x{reg}, #0, #{w}"));
+        }
+        Ok(())
+    }
+    fn atom(&mut self, a: &Atom, reg: u8) -> Result<(), String> {
+        match a {
+            Atom::Const {
+                value: ConstValue::Int(n),
+                ty: Ty::Bits(_),
+            } => {
+                self.imm(reg, *n);
+                self.mask(reg, a.ty())?;
+            }
+            Atom::Const {
+                value: ConstValue::Bool(v),
+                ty: Ty::Bool,
+            } => self.imm(reg, u64::from(*v)),
+            Atom::Value { id, ty } => {
+                let (actual, slot) = self
+                    .temps
+                    .get(id)
+                    .ok_or_else(|| format!("undefined SSA value {id}"))?;
+                if actual != ty {
+                    return Err(format!("SSA type mismatch {id}"));
+                }
+                self.line(format!("ldr x{reg}, [x21, #{}]", slot * 8));
+            }
+            _ => return Err("constant/type mismatch".into()),
+        }
+        Ok(())
+    }
+    fn save(&mut self, v: Value, reg: u8) -> Result<(), String> {
+        Self::width(v.ty)?;
+        if self.temps.contains_key(&v.id) {
+            return Err(format!("duplicate SSA value {}", v.id));
+        }
+        let slot = self.temps.len();
+        if slot >= 4096 {
+            return Err("block SSA scratch limit exceeded".into());
+        }
+        self.line(format!("str x{reg}, [x21, #{}]", slot * 8));
+        self.temps.insert(v.id, (v.ty, slot));
+        Ok(())
+    }
+    fn read_reg(&mut self, name: &str, reg: u8, w: u8, lsb: u8) -> Result<(), String> {
+        if w == 0 || w > 64 || u16::from(w) + u16::from(lsb) > 64 {
+            return Err("invalid register slice".into());
+        }
+        let offset = self.reg(name)?;
+        let mask = if w == 64 {
+            u64::MAX
+        } else {
+            ((1u64 << w) - 1) << lsb
+        };
+        self.line(format!("ldr x10, [x20, #{}]", offset + 8));
+        self.imm(11, mask);
+        self.line("and x10, x10, x11\ncmp x10, x11\nb.ne .fault");
+        self.line(format!("ldr x{reg}, [x20, #{offset}]"));
+        if w != 64 {
+            self.line(format!("ubfx x{reg}, x{reg}, #{lsb}, #{w}"));
+        }
+        Ok(())
+    }
+    fn write_reg(
+        &mut self,
+        name: &str,
+        reg: u8,
+        w: u8,
+        lsb: u8,
+        policy: &str,
+    ) -> Result<(), String> {
+        let offset = self.reg(name)?;
+        match (policy, w, lsb) {
+            ("replace", 64, 0) | ("zero_extend", 32, 0) => {
+                self.line(format!("str x{reg}, [x20, #{offset}]"));
+                self.imm(10, u64::MAX);
+                self.line(format!("str x10, [x20, #{}]", offset + 8));
+            }
+            ("merge", 8 | 16, _) if u16::from(w) + u16::from(lsb) <= 64 => {
+                self.line(format!("ldr x10, [x20, #{offset}]\nbfi x10, x{reg}, #{lsb}, #{w}\nstr x10, [x20, #{offset}]"));
+                self.line(format!("ldr x10, [x20, #{}]", offset + 8));
+                self.imm(11, ((1u64 << w) - 1) << lsb);
+                self.line(format!(
+                    "orr x10, x10, x11\nstr x10, [x20, #{}]",
+                    offset + 8
+                ));
+            }
+            _ => return Err("unsupported register write policy".into()),
+        }
+        Ok(())
+    }
+    fn jump(&mut self, key: &Key) -> Result<(), String> {
+        let idx = self
+            .blocks
+            .get(key)
+            .ok_or_else(|| format!("missing target {key:?}"))?;
+        self.line(format!("b .block_{idx}"));
+        Ok(())
+    }
+    fn stack_push(&mut self, stack: &str) -> Result<(), String> {
+        self.line("mov x12, x0");
+        self.read_reg(stack, 0, 64, 0)?;
+        self.line("subs x13, x0, #8\nb.lo .fault\nmov x0, x13\nmov x1, #8\nbl .map_stack\nstr x12, [x0]\nmov x0, x13");
+        self.write_reg(stack, 0, 64, 0, "replace")
+    }
+    fn stack_pop(&mut self, stack: &str, expected: Option<u64>) -> Result<(), String> {
+        self.read_reg(stack, 0, 64, 0)?;
+        self.line("mov x13, x0\nmov x1, #8\nbl .map_stack\nldr x12, [x0]");
+        if let Some(pc) = expected {
+            self.imm(10, pc);
+            self.line("cmp x12, x10\nb.ne .fault");
+        }
+        self.line("add x0, x13, #8");
+        self.write_reg(stack, 0, 64, 0, "replace")?;
+        self.line("mov x0, x12");
+        Ok(())
+    }
+    fn effect(&mut self, e: &Effect) -> Result<(), String> {
+        match e {
+            Effect::ReadReg { out, reg, lsb } => {
+                self.read_reg(reg, 0, Self::width(out.ty)?, *lsb)?;
+                self.save(*out, 0)?;
+            }
+            Effect::WriteReg {
+                reg,
+                src,
+                policy,
+                lsb,
+            } => {
+                self.atom(src, 0)?;
+                self.write_reg(reg, 0, Self::width(src.ty())?, *lsb, policy)?;
+            }
+            Effect::ReadFlag { out, name } => {
+                if out.ty != Ty::Bool {
+                    return Err("flag result must be bool".into());
+                }
+                let off = self.flag(name)?;
+                self.line(format!(
+                    "ldr x10, [x20, #{}]\ncbz x10, .fault\nldr x0, [x20, #{off}]",
+                    off + 8
+                ));
+                self.save(*out, 0)?;
+            }
+            Effect::WriteFlag { name, src } => {
+                let off = self.flag(name)?;
+                if let Some(a) = src {
+                    if a.ty() != Ty::Bool {
+                        return Err("flag source must be bool".into());
+                    }
+                    self.atom(a, 0)?;
+                    self.line(format!(
+                        "str x0, [x20, #{off}]\nmov x10, #1\nstr x10, [x20, #{}]",
+                        off + 8
+                    ));
+                } else {
+                    self.line(format!("str xzr, [x20, #{}]", off + 8));
+                }
+            }
+            Effect::Alu {
+                out,
+                alu,
+                lhs,
+                rhs,
+                flags,
+            } => {
+                if lhs.ty() != out.ty || rhs.ty() != out.ty || !out.ty.is_bits() {
+                    return Err("ALU type mismatch".into());
+                }
+                self.atom(lhs, 0)?;
+                self.atom(rhs, 1)?;
+                let w = Self::width(out.ty)?;
+                let op = match alu.as_str() {
+                    "add" => "add",
+                    "sub" => "sub",
+                    "and" => "and",
+                    "or" => "orr",
+                    "xor" => "eor",
+                    "mul" => "mul",
+                    "shl" => "lslv",
+                    "lshr" => "lsrv",
+                    "ashr" => "asrv",
+                    _ => return Err(format!("unsupported ALU {alu}")),
+                };
+                if matches!(alu.as_str(), "shl" | "lshr" | "ashr") {
+                    // IR counts >= width produce zero/sign-fill, not ARM's
+                    // modulo-width variable shift behavior.
+                    if alu == "ashr" && w < 64 {
+                        self.line(format!("sbfx x0, x0, #0, #{w}"));
+                    }
+                    self.imm(10, u64::from(w));
+                    self.line("cmp x1, x10\ncset x9, hs");
+                    self.line(format!("{op} x2, x0, x1"));
+                    if alu == "ashr" {
+                        self.line("asr x10, x0, #63");
+                    } else {
+                        self.line("mov x10, #0");
+                    }
+                    self.line("cmp x9, #0\ncsel x2, x10, x2, ne");
+                } else {
+                    self.line(format!("{op} x2, x0, x1"));
+                }
+                self.mask(2, out.ty)?;
+                self.save(*out, 2)?;
+                for (name, v) in flags {
+                    if v.ty != Ty::Bool || !chimera_ir::ir::alu_flag_allowed(alu, name) {
+                        return Err(format!("invalid ALU flag {name}"));
+                    }
+                    match name.as_str() {
+                        "zero" => self.line("cmp x2, #0\ncset x3, eq"),
+                        "sign" => self.line(format!("ubfx x3, x2, #{}, #1", w - 1)),
+                        "parity" => {
+                            self.line("eor x3, x2, x2, lsr #4\neor x3, x3, x3, lsr #2\neor x3, x3, x3, lsr #1\neor x3, x3, #1\nand x3, x3, #1");
+                        }
+                        "borrow" => self.line("cmp x0, x1\ncset x3, lo"),
+                        "carry" => self.line("cmp x2, x0\ncset x3, lo"),
+                        "overflow" => {
+                            self.line("eor x3, x0, x1\neor x4, x0, x2");
+                            if alu == "add" {
+                                self.line("bic x3, x4, x3");
+                            } else {
+                                self.line("and x3, x3, x4");
+                            }
+                            self.line(format!("ubfx x3, x3, #{}, #1", w - 1));
+                        }
+                        "aux" => self.line("eor x3, x0, x1\neor x3, x3, x2\nubfx x3, x3, #4, #1"),
+                        _ => return Err(format!("unsupported ALU flag {name}")),
+                    }
+                    self.save(*v, 3)?;
+                }
+            }
+            Effect::Cast { out, src, kind } => {
+                let from = Self::width(src.ty())?;
+                let to = Self::width(out.ty)?;
+                if !src.ty().is_bits()
+                    || !out.ty.is_bits()
+                    || !matches!(
+                        (kind.as_str(), from.cmp(&to)),
+                        ("trunc", std::cmp::Ordering::Greater)
+                            | ("zext" | "sext", std::cmp::Ordering::Less)
+                    )
+                {
+                    return Err("invalid cast".into());
+                }
+                self.atom(src, 0)?;
+                if kind == "sext" {
+                    self.line(format!("sbfx x0, x0, #0, #{from}"));
+                }
+                self.mask(0, out.ty)?;
+                self.save(*out, 0)?;
+            }
+            Effect::BoolNot { out, src } => {
+                if src.ty() != Ty::Bool || out.ty != Ty::Bool {
+                    return Err("bool_not type mismatch".into());
+                }
+                self.atom(src, 0)?;
+                self.line("eor x0, x0, #1");
+                self.save(*out, 0)?;
+            }
+            Effect::Select { out, cond, yes, no } => {
+                if cond.ty() != Ty::Bool || yes.ty() != out.ty || no.ty() != out.ty {
+                    return Err("select type mismatch".into());
+                }
+                self.atom(cond, 0)?;
+                self.atom(yes, 1)?;
+                self.atom(no, 2)?;
+                self.line("cmp x0, #0\ncsel x0, x1, x2, ne");
+                self.save(*out, 0)?;
+            }
+            Effect::Load { out, addr } => {
+                if addr.ty() != Ty::Bits(64) || !out.ty.is_bits() {
+                    return Err("invalid memory load types".into());
+                }
+                self.atom(addr, 0)?;
+                let w = Self::width(out.ty)?;
+                self.imm(1, u64::from(w / 8));
+                self.line("bl .map_read");
+                self.line(match w {
+                    8 => "ldrb w0, [x0]",
+                    16 => "ldrh w0, [x0]",
+                    32 => "ldr w0, [x0]",
+                    _ => "ldr x0, [x0]",
+                });
+                self.save(*out, 0)?;
+            }
+            Effect::Store { addr, src } => {
+                if addr.ty() != Ty::Bits(64) || !src.ty().is_bits() {
+                    return Err("invalid memory store types".into());
+                }
+                self.atom(src, 12)?;
+                self.atom(addr, 0)?;
+                let w = Self::width(src.ty())?;
+                self.imm(1, u64::from(w / 8));
+                self.line("bl .map_write");
+                self.line(match w {
+                    8 => "strb w12, [x0]",
+                    16 => "strh w12, [x0]",
+                    32 => "str w12, [x0]",
+                    _ => "str x12, [x0]",
+                });
+            }
+            Effect::Push64 { stack_reg, src } => {
+                if src.ty() != Ty::Bits(64) {
+                    return Err("push requires i64".into());
+                }
+                self.atom(src, 0)?;
+                self.stack_push(stack_reg)?;
+            }
+            Effect::Pop64 { out, stack_reg } => {
+                if out.ty != Ty::Bits(64) {
+                    return Err("pop requires i64".into());
+                }
+                self.stack_pop(stack_reg, None)?;
+                self.save(*out, 0)?;
+            }
+            Effect::CheckTarget { src, expected } => {
+                if src.ty() != Ty::Bits(64) {
+                    return Err("target check requires i64".into());
+                }
+                self.atom(src, 0)?;
+                self.imm(10, *expected);
+                self.line("cmp x0, x10\nb.ne .fault");
+            }
+            _ => return Err(format!("native backend does not yet support {e:?}")),
+        }
+        Ok(())
+    }
+    fn term(&mut self, t: &Terminator) -> Result<(), String> {
+        match t {
+            Terminator::Goto { target } => self.jump(target)?,
+            Terminator::Branch { cond, yes, no } => {
+                if cond.ty() != Ty::Bool {
+                    return Err("branch condition must be bool".into());
+                }
+                self.atom(cond, 0)?;
+                let yes = self.blocks.get(yes).ok_or("missing branch target")?;
+                self.line(format!("cbnz x0, .block_{yes}"));
+                self.jump(no)?;
+            }
+            Terminator::Call {
+                target,
+                return_pc,
+                stack_reg,
+            } => {
+                self.imm(0, *return_pc);
+                self.stack_push(stack_reg)?;
+                self.jump(target)?;
+            }
+            Terminator::Ret {
+                target,
+                expected,
+                stack_reg,
+            } => {
+                self.stack_pop(stack_reg, Some(*expected))?;
+                self.jump(target)?;
+            }
+            Terminator::LinkCall {
+                target,
+                return_pc,
+                link_reg,
+            } => {
+                self.imm(0, *return_pc);
+                self.write_reg(link_reg, 0, 64, 0, "replace")?;
+                self.jump(target)?;
+            }
+            Terminator::LinkRet {
+                target,
+                expected,
+                link_reg,
+            } => {
+                self.read_reg(link_reg, 0, 64, 0)?;
+                self.imm(10, *expected);
+                self.line("cmp x0, x10\nb.ne .fault");
+                self.jump(target)?;
+            }
+            Terminator::Exit { status } => {
+                if status.ty() != Ty::Bits(64) {
+                    return Err("exit status requires i64".into());
+                }
+                self.atom(status, 0)?;
+                self.line("and x0, x0, #255\nmov x8, #93\nsvc #0\nbrk #0");
+            }
+            Terminator::GuestTrap => self.line("b .fault"),
+            Terminator::Syscall {
+                service,
+                args,
+                result_reg,
+                next,
+                set_regs,
+                undef_regs,
+                undef_flags,
+            } => {
+                if !matches!(service.as_str(), "read" | "write")
+                    || args.len() != 3
+                    || args.iter().any(|a| a.ty() != Ty::Bits(64))
+                {
+                    return Err(format!("native runtime service unsupported: {service}"));
+                }
+                self.atom(&args[0], 14)?;
+                self.atom(&args[1], 0)?;
+                self.atom(&args[2], 1)?;
+                self.imm(10, LIMIT);
+                self.line("cmp x1, x10\nb.hi .fault\nmov x15, x1");
+                if service == "write" {
+                    self.line("cmp x14, #1\nb.lo .fault\ncmp x14, #2\nb.hi .fault\nadds x10, x23, x15\nb.cs .fault");
+                    self.imm(11, LIMIT);
+                    self.line("cmp x10, x11\nb.hi .fault\nbl .map_read\nmov x1, x0\nmov x0, x14\nmov x2, x15\nmov x8, #64\nsvc #0\ntbnz x0, #63, .fault\nadd x23, x23, x0");
+                } else {
+                    self.line("cbnz x14, .fault\nbl .map_write\nmov x1, x0\nmov x0, #0\nmov x2, x15\nmov x8, #63\nsvc #0");
+                }
+                self.write_reg(result_reg, 0, 64, 0, "replace")?;
+                for (reg, a) in set_regs {
+                    self.atom(a, 0)?;
+                    self.write_reg(reg, 0, Self::width(a.ty())?, 0, "replace")?;
+                }
+                for reg in undef_regs {
+                    let off = self.reg(reg)?;
+                    self.line(format!("str xzr, [x20, #{}]", off + 8));
+                }
+                for name in undef_flags {
+                    let off = self.flag(name)?;
+                    self.line(format!("str xzr, [x20, #{}]", off + 8));
+                }
+                self.jump(next)?;
+            }
+            _ => {
+                return Err(
+                    "dynamic shadow-stack terminators not yet supported by native backend".into(),
+                )
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Lower shared IR into AArch64 assembly. `android` selects a Bionic CRT `main`
+/// entry; use the official NDK driver for linking, never relabel a Linux ELF.
+pub fn emit_aarch64(p: &Program, android: bool) -> Result<String, String> {
+    let mut e = Emitter::default();
+    if p.registers.len() > 128 || p.blocks.len() > 100_000 {
+        return Err("native program resource limit".into());
+    }
+    for (i, r) in p.registers.iter().enumerate() {
+        if r.width != 64 || e.regs.insert(r.name.clone(), i * 16).is_some() {
+            return Err("invalid register declarations".into());
+        }
+    }
+    for (i, b) in p.blocks.iter().enumerate() {
+        if e.blocks.insert(b.key.clone(), i).is_some() {
+            return Err("duplicate block key".into());
+        }
+    }
+    let entry = if android { "main" } else { "_start" };
+    e.line(format!(".text\n.p2align 2\n.global {entry}\n.type {entry}, %function\n{entry}:\nadrp x20, .state\nadd x20, x20, :lo12:.state\nadrp x21, .scratch\nadd x21, x21, :lo12:.scratch"));
+    e.imm(22, 1_000_000);
+    e.imm(23, 0);
+    for (name, n, defined) in &p.initial_regs {
+        let off = e.reg(name)?;
+        e.imm(0, *n);
+        e.line(format!("str x0, [x20, #{off}]"));
+        e.imm(0, *defined);
+        e.line(format!("str x0, [x20, #{}]", off + 8));
+    }
+    for (name, v) in &p.initial_flags {
+        if let Some(v) = v {
+            let off = e.flag(name)?;
+            e.imm(0, u64::from(*v));
+            e.line(format!(
+                "str x0, [x20, #{off}]\nmov x0, #1\nstr x0, [x20, #{}]",
+                off + 8
+            ));
+        }
+    }
+    e.jump(&p.entry)?;
+    for (i, b) in p.blocks.iter().enumerate() {
+        e.temps.clear();
+        e.line(format!(".block_{i}:"));
+        e.imm(10, b.effects.len() as u64 + 1);
+        e.line("subs x22, x22, x10\nb.lo .fault");
+        for effect in &b.effects {
+            e.effect(effect)?;
+        }
+        e.term(&b.terminator)?;
+    }
+    let mut regions = Vec::new();
+    let mut total = 0u64;
+    for (i, s) in p.segments.iter().enumerate() {
+        let end = s.vaddr.checked_add(s.memsz).ok_or("segment overflow")?;
+        total = total.checked_add(s.memsz).ok_or("memory size overflow")?;
+        if s.data.len() as u64 > s.memsz || s.memsz == 0 || s.flags & !7 != 0 {
+            return Err("invalid segment".into());
+        }
+        regions.push((s.vaddr, end, s.flags, format!(".segment_{i}")));
+    }
+    if let Some(s) = &p.stack {
+        let end = s.base.checked_add(s.size).ok_or("stack overflow")?;
+        total = total.checked_add(s.size).ok_or("memory size overflow")?;
+        if s.initial.len() as u64 > s.size || s.size == 0 {
+            return Err("invalid stack initialization".into());
+        }
+        regions.push((s.base, end, 6, ".stack".into()));
+    }
+    if total > LIMIT {
+        return Err("native guest memory exceeds 4 MiB".into());
+    }
+    for (i, a) in regions.iter().enumerate() {
+        if regions[i + 1..].iter().any(|b| a.0 < b.1 && b.0 < a.1) {
+            return Err("overlapping guest memory regions".into());
+        }
+    }
+    for (helper, permission) in [("read", 4), ("write", 2), ("stack", 6)] {
+        e.line(format!(".map_{helper}:\nadds x2, x0, x1\nb.cs .fault"));
+        for (base, end, flags, label) in &regions {
+            if flags & permission != permission || (helper == "stack" && label != ".stack") {
+                continue;
+            }
+            let next = e.label();
+            e.imm(3, *base);
+            e.line(format!("cmp x0, x3\nb.lo {next}"));
+            e.imm(4, *end);
+            e.line(format!("cmp x2, x4\nb.hi {next}\nsub x0, x0, x3\nadrp x3, {label}\nadd x3, x3, :lo12:{label}\nadd x0, x0, x3\nret\n{next}:"));
+        }
+        e.line("b .fault");
+    }
+    e.line(".fault:\nmov x0, #2\nadrp x1, .fault_message\nadd x1, x1, :lo12:.fault_message\nmov x2, #30\nmov x8, #64\nsvc #0\nmov x0, #125\nmov x8, #93\nsvc #0\nbrk #0\n.section .rodata\n.fault_message:\n.ascii \"CHIMERA: native runtime fault\\n\"");
+    e.line(format!(
+        ".bss\n.p2align 4\n.state: .zero {}\n.scratch: .zero 32768",
+        p.registers.len() * 16 + 96
+    ));
+    e.line(".data\n.p2align 4");
+    for (i, s) in p.segments.iter().enumerate() {
+        e.line(format!(".segment_{i}:"));
+        bytes(&mut e, &s.data);
+        e.line(format!(".zero {}", s.memsz - s.data.len() as u64));
+    }
+    if let Some(s) = &p.stack {
+        e.line(format!(
+            ".stack:\n.zero {}",
+            s.size - s.initial.len() as u64
+        ));
+        bytes(&mut e, &s.initial);
+    }
+    e.line(".section .note.GNU-stack,\"\",%progbits");
+    Ok(e.text)
+}
+fn bytes(e: &mut Emitter, data: &[u8]) {
+    for chunk in data.chunks(32) {
+        e.line(format!(
+            ".byte {}",
+            chunk
+                .iter()
+                .map(u8::to_string)
+                .collect::<Vec<_>>()
+                .join(",")
+        ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn minimal() -> Program {
+        Program::from_json(r#"{"registers":[],"entry":{"pc":1},"blocks":[{"key":{"pc":1},"effects":[],"terminator":{"op":"exit","status":{"k":"const","value":7,"ty":64}}}]}"#).unwrap()
+    }
+    #[test]
+    fn emits_native_entry_and_android_crt_entry() {
+        assert!(emit_aarch64(&minimal(), false).unwrap().contains("_start:"));
+        assert!(emit_aarch64(&minimal(), true).unwrap().contains("main:"));
+    }
+    #[test]
+    fn rejects_missing_targets_duplicate_blocks_and_overlap() {
+        let mut p = minimal();
+        p.entry.pc = 2;
+        assert!(emit_aarch64(&p, false).is_err());
+        p = minimal();
+        p.blocks.push(p.blocks[0].clone());
+        assert!(emit_aarch64(&p, false).is_err());
+        p = minimal();
+        p.segments = vec![
+            chimera_ir::Segment {
+                vaddr: 4,
+                memsz: 8,
+                data: vec![],
+                flags: 6
+            };
+            2
+        ];
+        assert!(emit_aarch64(&p, false).is_err());
+    }
+}

@@ -1,0 +1,13 @@
+[package]
+name = "chimera-codegen"
+version = "0.2.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+chimera-ir = { path = "../chimera-ir" }
+
+[[bin]]
+name = "chimera-native"
+path = "src/main.rs"

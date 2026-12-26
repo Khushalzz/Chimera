@@ -1,0 +1,78 @@
+{
+  "rust_owned": [
+    "ARM64 instruction selection",
+    "state and memory guards",
+    "native runtime adaptation",
+    "assembler/linker driver"
+  ],
+  "python_frontend": true,
+  "generated_c": false,
+  "qemu_role": "observe translated ARM64 only",
+  "physical_android_execution": false,
+  "cases": [
+    {
+      "fixture": "pe_stream",
+      "blocks": 84,
+      "input_sha256": "edd750dca686db1dacd4df119ab3c8f80f25b3e4f11a428e93c6c1890a07a6c7",
+      "output_sha256": "c220eddfada9c9d34b709c480f5d8f033d0c30923bde74a4a35dd8a87fd451a9",
+      "observations": [
+        {
+          "stdin_hex": "6162630a",
+          "reference": {
+            "status": 0,
+            "stdout_hex": "4142432a",
+            "stderr_hex": ""
+          },
+          "reference_fault": null,
+          "arm64": {
+            "status": 0,
+            "stdout_hex": "4142432a",
+            "stderr_hex": ""
+          },
+          "parity": true,
+          "independent_byte_oracle": true
+        },
+        {
+          "stdin_hex": "5a30390021",
+          "reference": {
+            "status": 0,
+            "stdout_hex": "7a10192001",
+            "stderr_hex": ""
+          },
+          "reference_fault": null,
+          "arm64": {
+            "status": 0,
+            "stdout_hex": "7a10192001",
+            "stderr_hex": ""
+          },
+          "parity": true,
+          "independent_byte_oracle": true
+        },
+        {
+          "stdin_hex": "",
+          "reference": {
+            "status": 0,
+            "stdout_hex": "",
+            "stderr_hex": ""
+          },
+          "reference_fault": null,
+          "arm64": {
+            "status": 0,
+            "stdout_hex": "",
+            "stderr_hex": ""
+          },
+          "parity": true,
+          "independent_byte_oracle": true
+        }
+      ],
+      "passed": true,
+      "android": {
+        "artifact": "/home/etamania/chimera/build/sprint2/native-stream/pe_stream/native-android",
+        "sha256": "fefbeedc3b3aace6ab89e9f2d45352573ed86def1fb5b0f4aa5ef2df8fcbde47",
+        "validation": "compiled 84 IR blocks to /home/etamania/chimera/build/sprint2/native-stream/pe_stream/native-android (aarch64-linux-android); Rust ARM64 backend, no generated C",
+        "execution": "not attempted: no physical device"
+      }
+    }
+  ],
+  "all_passed": true
+}

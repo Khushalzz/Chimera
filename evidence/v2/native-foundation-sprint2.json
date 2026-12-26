@@ -1,0 +1,219 @@
+{
+  "rust_owned": [
+    "ARM64 instruction selection",
+    "state and memory guards",
+    "native runtime adaptation",
+    "assembler/linker driver"
+  ],
+  "python_frontend": true,
+  "generated_c": false,
+  "qemu_role": "observe translated ARM64 only",
+  "physical_android_execution": false,
+  "cases": [
+    {
+      "fixture": "exit42",
+      "blocks": 3,
+      "input_sha256": "42aebca597d77c2145101aedddd93b4e70a29986407d22101d1c3e1c5764ebd5",
+      "output_sha256": "64ea98732e7bfe9288a746b0ed8f47876e653da7451663636648354d5816eb06",
+      "observations": [
+        {
+          "stdin_hex": "",
+          "reference": {
+            "status": 42,
+            "stdout_hex": "",
+            "stderr_hex": ""
+          },
+          "reference_fault": null,
+          "arm64": {
+            "status": 42,
+            "stdout_hex": "",
+            "stderr_hex": ""
+          },
+          "parity": true,
+          "original_x86": {
+            "status": 42,
+            "stdout_hex": "",
+            "stderr_hex": ""
+          }
+        }
+      ],
+      "passed": true
+    },
+    {
+      "fixture": "loop",
+      "blocks": 8,
+      "input_sha256": "d6de2054994f71498753c63575e0c3b7d7c8162f4517a8e35680de8c93dd7fb7",
+      "output_sha256": "091a1e024ebc07fc7540726623c27294c5537c3258a663490fa1bb38f4da6205",
+      "observations": [
+        {
+          "stdin_hex": "",
+          "reference": {
+            "status": 42,
+            "stdout_hex": "",
+            "stderr_hex": ""
+          },
+          "reference_fault": null,
+          "arm64": {
+            "status": 42,
+            "stdout_hex": "",
+            "stderr_hex": ""
+          },
+          "parity": true,
+          "original_x86": {
+            "status": 42,
+            "stdout_hex": "",
+            "stderr_hex": ""
+          }
+        }
+      ],
+      "passed": true
+    },
+    {
+      "fixture": "memory",
+      "blocks": 20,
+      "input_sha256": "dda787c5555a495d2c4891f6ba57116a46fbb36ed41dd756c4351dc129246690",
+      "output_sha256": "1fddc5d8d33df5c463c8aedf23532cd1cb762316bcfd1059b7cf5836493af86a",
+      "observations": [
+        {
+          "stdin_hex": "",
+          "reference": {
+            "status": 42,
+            "stdout_hex": "584f540a",
+            "stderr_hex": ""
+          },
+          "reference_fault": null,
+          "arm64": {
+            "status": 42,
+            "stdout_hex": "584f540a",
+            "stderr_hex": ""
+          },
+          "parity": true,
+          "original_x86": {
+            "status": 42,
+            "stdout_hex": "584f540a",
+            "stderr_hex": ""
+          }
+        }
+      ],
+      "passed": true,
+      "android": {
+        "artifact": "/home/etamania/chimera/build/sprint2/native-2/memory/native-android",
+        "sha256": "5f904415a1f36348cfd7764e2ddf03c39320f8e2edb0949a89291729f9deaeb1",
+        "validation": "compiled 20 IR blocks to /home/etamania/chimera/build/sprint2/native-2/memory/native-android (aarch64-linux-android); Rust ARM64 backend, no generated C",
+        "execution": "not attempted: no physical device"
+      }
+    },
+    {
+      "fixture": "nested_call",
+      "blocks": 11,
+      "input_sha256": "52fb7d5dcb7cdd54ed84186a9162836d692b6d4f6a726e23b7fff48b4b4f9863",
+      "output_sha256": "169f3ed6bf5cf4b706e47d416c6d30418804a56870b5df824bf071e81d0eb16c",
+      "observations": [
+        {
+          "stdin_hex": "",
+          "reference": {
+            "status": 42,
+            "stdout_hex": "",
+            "stderr_hex": ""
+          },
+          "reference_fault": null,
+          "arm64": {
+            "status": 42,
+            "stdout_hex": "",
+            "stderr_hex": ""
+          },
+          "parity": true,
+          "original_x86": {
+            "status": 42,
+            "stdout_hex": "",
+            "stderr_hex": ""
+          }
+        }
+      ],
+      "passed": true
+    },
+    {
+      "fixture": "logical",
+      "blocks": 16,
+      "input_sha256": "ebb7e3f9469b4b0345bbcb5bb1e6b29b88e29561196747049624cc5d8d32017d",
+      "output_sha256": "acaefd429823b1cf9bf49b860294d3b8c363fb75c5fdf0a6e84b927a36965ada",
+      "observations": [
+        {
+          "stdin_hex": "",
+          "reference": {
+            "status": 42,
+            "stdout_hex": "",
+            "stderr_hex": ""
+          },
+          "reference_fault": null,
+          "arm64": {
+            "status": 42,
+            "stdout_hex": "",
+            "stderr_hex": ""
+          },
+          "parity": true,
+          "original_x86": {
+            "status": 42,
+            "stdout_hex": "",
+            "stderr_hex": ""
+          }
+        }
+      ],
+      "passed": true
+    },
+    {
+      "fixture": "pe_hello",
+      "blocks": 44,
+      "input_sha256": "4d21603882d9e7f2803f6fe57a5c297eec0ad59a0e7385803acb22678e89cb63",
+      "output_sha256": "eade27f8ad886113fd50cb620017b8db8f45e596af62d093244579b4a681b9f9",
+      "observations": [
+        {
+          "stdin_hex": "",
+          "reference": {
+            "status": 42,
+            "stdout_hex": "68656c6c6f2066726f6d2050450a",
+            "stderr_hex": "7065207374646572720a"
+          },
+          "reference_fault": null,
+          "arm64": {
+            "status": 42,
+            "stdout_hex": "68656c6c6f2066726f6d2050450a",
+            "stderr_hex": "7065207374646572720a"
+          },
+          "parity": true
+        }
+      ],
+      "passed": true
+    },
+    {
+      "fixture": "pe_dynamic",
+      "blocks": 71,
+      "input_sha256": "a8215b49c2837fef3ad2c4eb3e767c7bfc99a3a85735598332444010f003eaa4",
+      "output_sha256": "40450cc4af93d48bd30d9bc204346855315c41ae3d0c4c563646a2ff33317daa",
+      "observations": [
+        {
+          "stdin_hex": "",
+          "reference": {
+            "status": 0,
+            "stdout_hex": "64796e616d6963206275666665720a",
+            "stderr_hex": ""
+          },
+          "reference_fault": null,
+          "arm64": {
+            "status": 0,
+            "stdout_hex": "64796e616d6963206275666665720a",
+            "stderr_hex": ""
+          },
+          "parity": true
+        }
+      ],
+      "passed": true
+    },
+    {
+      "fixture": "pe_stream",
+      "passed": false,
+      "error": "0x1400010c2: duplicate synthetic expansion block 0x1400010c2"
+    }
+  ],
+  "all_passed": false
+}

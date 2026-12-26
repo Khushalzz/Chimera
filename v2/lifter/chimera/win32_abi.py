@@ -205,63 +205,51 @@ def _expand_lstrlen_a(image, call_pc, nxt, returns, facts, sym, alloc):
     return _Expansion(tuple(blocks), ((nxt, returns, _ret_facts(facts, None)),), True)
 
 
-def _expand_write_file(call_pc, nxt, returns, facts, sym, alloc):
-    _require_defined(facts, call_pc, sym, (('rcx', 64), ('rdx', 64), ('r8', 32), ('r9', 64)))
-    valid_pc, invalid_pc, store_pc, write_pc = alloc.next(), alloc.next(), alloc.next(), alloc.next()
-
-    # Entry block: capture arguments into hidden scratch registers, validate handle.
+def _expand_stream_file(call_pc, nxt, returns, facts, sym, alloc, *, reading=False):
+    """Synchronous standard streams only; BOOL is distinct from byte count."""
+    _require_defined(facts, call_pc, sym,
+                     (('rcx', 64), ('rdx', 64), ('r8', 32), ('r9', 64), ('rsp', 64)))
+    io_pc, invalid_pc, count_pc, store_pc, done_pc = (alloc.next() for _ in range(5))
     b = _Block()
-    hfile = b.read('rcx', 64)
-    buf = b.read('rdx', 64)
-    length32 = b.read('r8', 32)
-    written_ptr = b.read('r9', 64)
-    length64 = b.cast(length32, 64, 'zext')
-    b.write('w32_t0', hfile)
-    b.write('w32_t1', buf)
-    b.write('w32_t2', length64)
-    b.write('w32_t3', written_ptr)
-    z_out = b.zero_flag(hfile, b.const(w32.HANDLE_STDOUT, 64), 64)
-    z_err = b.zero_flag(hfile, b.const(w32.HANDLE_STDERR, 64), 64)
-    valid = b.select(z_out, ir.Const(True, 'bool'), z_err)
-    blocks = [(call_pc, tuple(b.ops),
-               ir.Branch(valid, ir.Key(valid_pc, returns), ir.Key(invalid_pc, returns)))]
-
-    # Invalid handle: deterministic FALSE return (RAX = 0), no output.
-    bi = _Block()
-    bi.write('rax', bi.const(0, 64))
-    bi.clobber_flags()
+    hfile, buf = b.read('rcx'), b.read('rdx')
+    length = b.cast(b.read('r8', 32), 64, 'zext')
+    count_ptr = b.read('r9')
+    b.write('w32_t1', buf); b.write('w32_t2', length); b.write('w32_t3', count_ptr)
+    # Before CALL, the fifth Win64 argument is at RSP+32 (shadow space).
+    addr = b.alu('add', b.read('rsp'), b.const(32), 64)
+    overlapped = b.b.value(64); b.ops.append(ir.Load(overlapped, addr))
+    sync = b.zero_flag(overlapped, b.const(0), 64)
+    if reading:
+        valid_handle = b.zero_flag(hfile, b.const(w32.HANDLE_STDIN), 64)
+        fd = b.const(0)
+    else:
+        out = b.zero_flag(hfile, b.const(w32.HANDLE_STDOUT), 64)
+        err = b.zero_flag(hfile, b.const(w32.HANDLE_STDERR), 64)
+        valid_handle = b.select(out, ir.Const(True, 'bool'), err)
+        fd = b.select(out, b.const(1), b.const(2))
+    b.write('w32_t0', fd)
+    valid = b.select(sync, valid_handle, ir.Const(False, 'bool'))
+    blocks = [(call_pc, tuple(b.ops), ir.Branch(valid, ir.Key(io_pc, returns), ir.Key(invalid_pc, returns)))]
+    bi = _Block(); bi.write('rax', bi.const(0)); bi.clobber_flags()
     blocks.append((invalid_pc, tuple(bi.ops), ir.Goto(ir.Key(nxt, returns))))
-
-    # Valid handle: select the modeled output descriptor, test lpNumberOfBytesWritten.
-    bv = _Block()
-    hfile2 = bv.read('w32_t0', 64)
-    z_out2 = bv.zero_flag(hfile2, bv.const(w32.HANDLE_STDOUT, 64), 64)
-    fd = bv.select(z_out2, bv.const(1, 64), bv.const(2, 64))
-    bv.write('w32_t0', fd)
-    wptr = bv.read('w32_t3', 64)
-    z_ptr = bv.zero_flag(wptr, bv.const(0, 64), 64)
-    nonzero = bv.not_(z_ptr)
-    blocks.append((valid_pc, tuple(bv.ops),
-                   ir.Branch(nonzero, ir.Key(store_pc, returns), ir.Key(write_pc, returns))))
-
-    # Store DWORD bytes-written before the write: the modeled write is
-    # all-or-fault, so the count equals the requested length whenever the
-    # syscall returns normally.
-    bs = _Block()
-    addr = bs.read('w32_t3', 64)
-    length = bs.read('w32_t2', 64)
-    count32 = bs.cast(length, 32, 'trunc')
-    bs.store(addr, count32)
-    blocks.append((store_pc, tuple(bs.ops), ir.Goto(ir.Key(write_pc, returns))))
-
-    # Bounded write through the existing guest write shim (stdout/stderr only).
-    bw = _Block()
-    fd3 = bw.read('w32_t0', 64)
-    buf3 = bw.read('w32_t1', 64)
-    len3 = bw.read('w32_t2', 64)
-    term = ir.Syscall('write', (fd3, buf3, len3), 'rax', ir.Key(nxt, returns),
-                      (), VOLATILE_REGS, ir.FLAGS)
-    blocks.append((write_pc, tuple(bw.ops), term))
+    bio = _Block()
+    args = (bio.read('w32_t0'), bio.read('w32_t1'), bio.read('w32_t2'))
+    blocks.append((io_pc, tuple(bio.ops), ir.Syscall('read' if reading else 'write', args,
+                  'rax', ir.Key(count_pc, returns), (), VOLATILE_REGS, ir.FLAGS)))
+    bc = _Block()
+    count = bc.read('rax'); bc.write('w32_t2', count)
+    # A signed negative service result must not become a successful BOOL.
+    sign = bc.alu('lshr', count, bc.const(63), 64)
+    ok = bc.zero_flag(sign, bc.const(0), 64)
+    check_ptr = alloc.next()
+    blocks.append((count_pc, tuple(bc.ops), ir.Branch(ok, ir.Key(check_ptr, returns), ir.Key(invalid_pc, returns))))
+    bp = _Block(); ptr = bp.read('w32_t3')
+    null = bp.zero_flag(ptr, bp.const(0), 64)
+    blocks.append((check_ptr, tuple(bp.ops), ir.Branch(null, ir.Key(done_pc, returns), ir.Key(store_pc, returns))))
+    bs = _Block(); bs.store(bs.read('w32_t3'), bs.cast(bs.read('w32_t2'), 32, 'trunc'))
+    blocks.append((store_pc, tuple(bs.ops), ir.Goto(ir.Key(done_pc, returns))))
+    bd = _Block(); bd.write('rax', bd.const(1)); bd.clobber_flags()
+    blocks.append((done_pc, tuple(bd.ops), ir.Goto(ir.Key(nxt, returns))))
     return _Expansion(tuple(blocks), ((nxt, returns, _ret_facts(facts, None)),), True)
 
 
@@ -274,8 +262,8 @@ def _expand_import(image, sym, call_pc, nxt, returns, facts, alloc):
         return _expand_exit_process(call_pc, nxt, returns, facts, sym, alloc)
     if fn.name == 'GetStdHandle':
         return _expand_get_std_handle(call_pc, nxt, returns, facts, sym, alloc)
-    if fn.name == 'WriteFile':
-        return _expand_write_file(call_pc, nxt, returns, facts, sym, alloc)
+    if fn.name in ('WriteFile', 'ReadFile'):
+        return _expand_stream_file(call_pc, nxt, returns, facts, sym, alloc, reading=fn.name == 'ReadFile')
     if fn.name == 'lstrlenA':
         return _expand_lstrlen_a(image, call_pc, nxt, returns, facts, sym, alloc)
     raise Unsupported(f'0x{call_pc:x}: modeled Win32 function {fn.dll}!{fn.name} has no expansion')
@@ -449,7 +437,10 @@ def lift_win32_image(image, *, max_instructions: int = MAX_INSTRUCTIONS):
             expansion = _expand_import(image, imp_sym, pc, nxt, returns, facts, alloc)
             for spc, effects, term in expansion.blocks:
                 key = (spc, returns)
-                if key in bodies:
+                # A worklist join may require relowering the original call
+                # site. Replace that body; genuinely duplicated synthetic
+                # identities remain an admission error.
+                if key in bodies and key != node:
                     raise Unsupported(f'0x{pc:x}: duplicate synthetic expansion block 0x{spc:x}')
                 bodies[key] = ir.Block(ir.Key(spc, returns), effects, term)
             has_memory |= expansion.needs_memory

@@ -2,6 +2,16 @@
 
 ## 2026-12-26
 
+### Sprint II — real musl, Rust ARM64 and Android milestone
+- Genuine static-musl string application now lifts (663 blocks) and matches original native x86 output for `hello` (exit 0), `world` (exit 3), empty input (exit 3). Python reference and C-backend x86/AArch64 outputs all agree. `tools/v2/verify_musl_native.py` performs focused AOT checks without requiring the blocked 512-block DBT route.
+- Saved-value history is a bounded, incomplete dispatch whitelist, NOT an exact stack fact. Unknown writes still invalidate constant facts; a restored value only becomes exact after a successful runtime target comparison. Known overlapping writes and unknown RSP changes invalidate the historical slot. Corruption tests reject the overwritten runtime value.
+- New functional Rust `chimera-codegen` crate: shared-IR ARM64 instruction selection, architectural register masks/flags, checked mapped memory, stack/call/return guards, scalar arithmetic/casts/selects, native read/write adaptation, bounded execution, relocatable object and executable linking through Zig/Clang. No generated C or Python runtime in native outputs.
+- Verified Rust-produced ARM64 outputs for Linux `exit42`, `loop`, `memory`, `nested_call`, `logical`; Windows `pe_hello`, `pe_dynamic`, and new variable-input `pe_stream` (3 inputs including NUL/empty), with independent byte-transform checks. QEMU observes translated ARM64 output, never original guest execution in the translation path.
+- Windows: corrected STD_INPUT_HANDLE (-10), synchronous ReadFile, correct BOOL/count separation (including zero-byte success), explicit rejection of overlapped I/O through FALSE, actual transferred count storage, and import-call relowering after joins. Added memory-destination integer RMW based on the real PE compiler output.
+- Android: downloaded official NDK r30, verified published SHA1. NDK API 28 driver emits real ARM64 PIE, `/system/bin/linker64`, Bionic `libc.so`/`libdl.so`, Android ident note and 16 KiB LOAD alignment. Linux memory and Windows stream artifacts produced. Physical execution NOT performed.
+- Current Rust native subset does NOT yet cover musl vector effects, virtual TLS, mmap/poll/open services. Real musl ARM64 success currently uses the independent historical C backend; next migrate these requirements into Rust.
+- Focused saved-target/stack regressions: 17 tests passed. Rust crate: 2 unit tests and standalone CLI build passed offline. Broad historical regression and hardware validation remain deferred.
+
 ### Sprint II — checked dispatch integration (2026-12-26)
 - Recovered clean WSL checkout; GitHub and fetched remote head both `b64f06f`.
 - Fixed finite target-set propagation through full-width register copies.

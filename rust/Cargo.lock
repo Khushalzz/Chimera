@@ -33,6 +33,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "chimera-codegen"
+version = "0.2.0"
+dependencies = [
+ "chimera-ir",
+]
+
+[[package]]
 name = "chimera-core"
 version = "1.7.0"
 dependencies = [

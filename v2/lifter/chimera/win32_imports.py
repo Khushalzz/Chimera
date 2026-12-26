@@ -18,7 +18,7 @@ STUB_BASE = 0x0000_0000_7000_0000
 STUB_STRIDE = 0x10
 
 # Win32 STD_* constants as DWORD bit patterns (the caller passes -10/-11/-12).
-STD_INPUT_HANDLE = 0xFFFFFFF0   # (DWORD)-10
+STD_INPUT_HANDLE = 0xFFFFFFF6   # (DWORD)-10
 STD_OUTPUT_HANDLE = 0xFFFFFFF5  # (DWORD)-11
 STD_ERROR_HANDLE = 0xFFFFFFF4   # (DWORD)-12
 
@@ -56,6 +56,8 @@ MODELED_FUNCTIONS = (
                   'terminate guest with RCX exit status'),
     Win32Function('kernel32.dll', 'GetStdHandle', 1, False,
                   'map STD_INPUT/OUTPUT/ERROR_HANDLE DWORD to a synthetic handle'),
+    Win32Function('kernel32.dll', 'ReadFile', 5, False,
+                  'bounded synchronous read from modeled stdin; no overlapped I/O'),
     Win32Function('kernel32.dll', 'WriteFile', 5, False,
                   'bounded write of guest buffer to modeled stdout/stderr'),
     Win32Function('kernel32.dll', 'lstrlenA', 1, False,

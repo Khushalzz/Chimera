@@ -168,28 +168,50 @@ def export_program(p) -> dict:
     }
 
 
-def lift_elf_to_program(elf_path, *, allow_vector=False, allow_linux_runtime=False):
+def lift_elf_to_program(elf_path, *, allow_vector=False, allow_linux_runtime=False, guest_argv=None):
     from chimera.elf import load_supported_elf
     from chimera.lift import lift_image
-    image = load_supported_elf(elf_path)
+    image = load_supported_elf(elf_path, allow_tls_metadata=guest_argv is not None and allow_linux_runtime)
+    if guest_argv is not None:
+        from chimera.linux_guest_abi import lift_x86_process
+        return lift_x86_process(image, guest_argv, allow_vector=allow_vector, allow_linux_runtime=allow_linux_runtime)
     return lift_image(image, allow_vector=allow_vector, allow_linux_runtime=allow_linux_runtime)
+
+
+def lift_pe_to_program(pe_path):
+    from chimera.pe_loader import load_pe
+    from chimera.win32_abi import lift_win32_image
+    return lift_win32_image(load_pe(pe_path))
 
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--elf", required=True)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--elf")
+    source.add_argument("--pe")
+    parser.add_argument("--guest-entry", action="store_true")
+    parser.add_argument("--guest-arg", action="append", default=[])
     parser.add_argument("--out", required=True)
     parser.add_argument("--evaluate", action="store_true", help="run the Python reference interpreter and print a summary")
     parser.add_argument("--allow-vector", action="store_true")
     parser.add_argument("--linux-runtime", action="store_true")
     args = parser.parse_args(argv)
-    program = lift_elf_to_program(
-        args.elf, allow_vector=args.allow_vector, allow_linux_runtime=args.linux_runtime
-    )
+    if args.pe:
+        if args.guest_entry or args.guest_arg:
+            parser.error("PE process arguments are not yet modeled")
+        program = lift_pe_to_program(args.pe)
+    else:
+        import os
+        guest_argv = tuple(os.fsencode(a) for a in (args.elf, *args.guest_arg)) if args.guest_entry else None
+        program = lift_elf_to_program(
+            args.elf, allow_vector=args.allow_vector, allow_linux_runtime=args.linux_runtime,
+            guest_argv=guest_argv
+        )
     payload = export_program(program)
     Path(args.out).write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
     summary = {
-        "elf": args.elf,
+        "binary": args.elf or args.pe,
+        "format": "pe" if args.pe else "elf",
         "out": args.out,
         "registers": len(payload["registers"]),
         "blocks": len(payload["blocks"]),

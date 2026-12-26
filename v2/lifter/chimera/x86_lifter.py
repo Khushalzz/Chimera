@@ -47,6 +47,11 @@ class Facts:
     # union two finite sets and drop the register when either side is unknown
     # or the union would exceed MAX_CANDIDATES.
     candidates:tuple[tuple[str,tuple[int,...]],...]=()
+    # Historical saved values are NOT current memory/register facts. They are
+    # an incomplete, bounded whitelist for guarded dispatch after an uncertain
+    # store. Never use them for constant folding, syscall admission or aliases.
+    stack_history:tuple[tuple[int,tuple[int,...]],...]=()
+    runtime_targets:tuple[tuple[str,tuple[int,...]],...]=()
     def mmap_result(self,name):
         return self.track_constants and name in self.defined and name in self.mmap_results
     def stack_alias(self,name):
@@ -56,20 +61,23 @@ class Facts:
     # Retain only exact qwords, bound to active nonnegative offsets.
     def clear_stack(self):return replace(self,stack_values=())
     def shift_stack(self,delta):
-        if not self.track_constants or delta is None or abs(delta)>STACK_SIZE:return replace(self,stack_values=(),stack_aliases=(),rsp_mod16=None)
+        if not self.track_constants or delta is None or abs(delta)>STACK_SIZE:return replace(self,stack_values=(),stack_history=(),stack_aliases=(),rsp_mod16=None)
         return replace(self,stack_values=tuple((offset-delta,value) for offset,value in self.stack_values if 0<=offset-delta<=STACK_SIZE-8),
+                       stack_history=tuple((offset-delta,values) for offset,values in self.stack_history if 0<=offset-delta<=STACK_SIZE-8),
                        stack_aliases=tuple((name,offset-delta) for name,offset in self.stack_aliases if -STACK_SIZE<=offset-delta<=STACK_SIZE),
                        rsp_mod16=None if self.rsp_mod16 is None else (self.rsp_mod16+delta)%16)
     def push_value(self,value):
         state=self.shift_stack(-8)
         if not self.track_constants or value is None:return state
-        return replace(state,stack_values=((0,value&MASK),)+state.stack_values[:MAX_STACK_FACTS-1])
+        return replace(state,stack_values=((0,value&MASK),)+state.stack_values[:MAX_STACK_FACTS-1],
+                       stack_history=((0,(value&MASK,)),)+state.stack_history[:MAX_STACK_FACTS-1])
     def pop_value(self):
         value=dict(self.stack_values).get(0) if self.track_constants else None
         return value,self.shift_stack(8)
     def store_relative(self,offset,width):
         if offset is None or not -STACK_SIZE<=offset<=STACK_SIZE:return self.clear_stack()
-        return replace(self,stack_values=tuple((start,value) for start,value in self.stack_values if start+8<=offset or offset+width<=start))
+        return replace(self,stack_values=tuple((start,value) for start,value in self.stack_values if start+8<=offset or offset+width<=start),
+                       stack_history=tuple((start,values) for start,values in self.stack_history if start+8<=offset or offset+width<=start))
     def flag_value(self,name):
         return dict(self.flag_values).get(name) if self.track_constants and name in self.flags else None
     # RSP remains deliberately untracked because implicit stack operations
@@ -81,6 +89,13 @@ class Facts:
     def candidate_set(self,name):
         if not self.track_constants or name not in self.defined or name=='rsp':return ()
         return dict(self.candidates).get(name,())
+    def runtime_set(self,name):
+        return dict(self.runtime_targets).get(name,()) if self.track_constants and name in self.defined else ()
+    def hint(self,name,values):
+        hints=dict(self.runtime_targets);hints.pop(name,None)
+        if self.track_constants and name in self.defined and name!='rsp' and 0<len(values)<=MAX_CANDIDATES:
+            hints[name]=tuple(sorted(set(values)))
+        return replace(self,runtime_targets=tuple((r,hints[r]) for r in REGS if r in hints))
     def with_vector(self,name):return replace(self,vectors=self.vectors|{name})
     def known(self,r):return MASK if r in self.defined else dict(self.partial).get(r,0)
     def has(self,r,w=64,lsb=0):
@@ -108,7 +123,17 @@ class Facts:
                 union=tuple(sorted(set(a)|set(c)))
                 if len(union)<=MAX_CANDIDATES:keep.append((r,union))
             merged=tuple(keep)
-        return Facts(full,flags,self.rax if 'rax' in full and self.rax==other.rax else None,partial,self.vectors&other.vectors,constants,track,values,slots,aliases,(self.mmap_results&other.mmap_results&full) if track else frozenset(),self.rsp_mod16 if track and 'rsp' in full and self.rsp_mod16==other.rsp_mod16 else None,merged)
+        def bounded_union(a,b):
+            a,b=dict(a),dict(b);out=[]
+            for key in sorted(a.keys()|b.keys()):
+                values=tuple(sorted(set(a.get(key,()))|set(b.get(key,()))))
+                if 0<len(values)<=MAX_CANDIDATES:out.append((key,values))
+            return tuple(out)
+        history=bounded_union(self.stack_history,other.stack_history)[:MAX_STACK_FACTS] if track else ()
+        hints=bounded_union(bounded_union(self.runtime_targets,self.candidates),
+                            bounded_union(other.runtime_targets,other.candidates)) if track else ()
+        hints=tuple((r,c) for r,c in hints if r in full and r!='rsp')
+        return Facts(full,flags,self.rax if 'rax' in full and self.rax==other.rax else None,partial,self.vectors&other.vectors,constants,track,values,slots,aliases,(self.mmap_results&other.mmap_results&full) if track else frozenset(),self.rsp_mod16 if track and 'rsp' in full and self.rsp_mod16==other.rsp_mod16 else None,merged,history,hints)
     def put(self,dst,constant=None,*,w=64,lsb=0,stack_delta=None,stack_alias=None,mmap_result=False):
         old=self.known(dst);field=ir.mask(w)<<lsb;new=MASK if w>=32 else old|field
         full=(self.defined|{dst}) if new==MASK else (self.defined-{dst})
@@ -130,7 +155,8 @@ class Facts:
         cands=dict(self.candidates);cands.pop(dst,None)
         if self.track_constants and dst!='rsp' and dst in full and lsb==0 and w>=32 and value is not None:
             cands[dst]=(value&MASK,)
-        result=Facts(full,self.flags,rax,tuple((r,parts[r]) for r in REGS if r in parts),self.vectors,tuple((r,constants[r]) for r in REGS if r in constants),self.track_constants,self.flag_values,self.stack_values,tuple((r,aliases[r]) for r in REGS if r in aliases),mapped,self.rsp_mod16,tuple((r,cands[r]) for r in REGS if r in cands))
+        result=Facts(full,self.flags,rax,tuple((r,parts[r]) for r in REGS if r in parts),self.vectors,tuple((r,constants[r]) for r in REGS if r in constants),self.track_constants,self.flag_values,self.stack_values,tuple((r,aliases[r]) for r in REGS if r in aliases),mapped,self.rsp_mod16,tuple((r,cands[r]) for r in REGS if r in cands),self.stack_history,
+                     tuple((r,c) for r,c in self.runtime_targets if r!=dst))
         return result.shift_stack(stack_delta if w==64 and lsb==0 else None) if dst=='rsp' else result
     def forget(self,dst):
         return replace(self,defined=self.defined-{dst},rax=None if dst=='rax' else self.rax,
@@ -140,7 +166,9 @@ class Facts:
                         stack_aliases=() if dst=='rsp' else tuple((r,a) for r,a in self.stack_aliases if r!=dst),
                         mmap_results=self.mmap_results-{dst},
                         rsp_mod16=None if dst=='rsp' else self.rsp_mod16,
-                        candidates=tuple((r,c) for r,c in self.candidates if r!=dst))
+                        candidates=tuple((r,c) for r,c in self.candidates if r!=dst),
+                        stack_history=() if dst=='rsp' else self.stack_history,
+                        runtime_targets=tuple((r,c) for r,c in self.runtime_targets if r!=dst))
 
 
 def mmap_store_disjoint(width):
@@ -481,7 +509,11 @@ def lower(ins,facts,returns=(),*,allow_read=False,allow_vector=False,allow_linux
         if 'rsp' not in facts.defined:err('undefined guest RSP')
         dst,w,lsb=reg(ops[0])
         if w!=64 or lsb:err('only 64-bit pop supported')
-        out=b.value(64);b.ops.append(ir.Pop64(out,'rsp'));b.write(dst,out);known,after=facts.pop_value();return go(nxt,after.put(dst,known),True)
+        out=b.value(64);b.ops.append(ir.Pop64(out,'rsp'));b.write(dst,out)
+        hints=dict(facts.stack_history).get(0,())
+        known,after=facts.pop_value();after=after.put(dst,known)
+        if known is None:after=after.hint(dst,hints)
+        return go(nxt,after,True)
     if mn in ('mov','movabs'):
         check(2)
         if ops[0].type==X86_OP_MEM:
@@ -500,6 +532,7 @@ def lower(ins,facts,returns=(),*,allow_read=False,allow_vector=False,allow_linux
             if values:
                 cands=dict(after.candidates);cands[dst]=values
                 after=replace(after,candidates=tuple((r,cands[r]) for r in REGS if r in cands))
+            if source:after=after.hint(dst,facts.runtime_set(source[0]))
         return go(nxt,after)
     if mn in ('movzx','movsx','movsxd'):
         check(2);dst,w,lsb=reg(ops[0]);sw=ops[1].size*8
@@ -532,6 +565,14 @@ def lower(ins,facts,returns=(),*,allow_read=False,allow_vector=False,allow_linux
                 aliases={'ZF':'zero','SF':'sign','PF':'parity','CF':'borrow','OF':'overflow','AF':'aux'}
                 known=tuple((flag,computed.get(name,False)) for flag,name in aliases.items() if flag in fs)
             return go(nxt,facts.with_flags(fs,known))
+        if ops[0].type==X86_OP_MEM:
+            # Ordinary non-LOCK read/modify/write, encountered by real PE
+            # byte transforms. Retain both checked accesses and invalidate
+            # overlapping saved-stack facts for the complete write interval.
+            a,_=read(ops[0],w);c,_=read(ops[1],w)
+            value=b.binary(mn,a,c,w,True)
+            b.ops.append(ir.Store(addr(ops[0]),value))
+            return go(nxt,after_store(ops[0],w//8).with_flags(fs),True)
         dst,w,lsb=reg(ops[0])
         if mn=='xor' and ops[1].type==X86_OP_REG and ops[0].reg==ops[1].reg:
             v=b.binary(mn,b.const(0,w),b.const(0,w),w,True);b.write(dst,v,lsb)
@@ -776,7 +817,7 @@ def _dispatch(ins,facts,returns,*,synth,kind):
         if info is None or info[1]!=64 or info[2]:return None
         name=info[0]
         if not facts.has(name,64,0) or facts.value(name) is not None:return None
-        candidates=facts.candidate_set(name)
+        candidates=facts.candidate_set(name) or facts.runtime_set(name)
         if not candidates:return None
         def read_target(b):
             out=b.value(64);b.ops.append(ir.ReadReg(out,name,0));return out
@@ -838,12 +879,15 @@ def _dispatch(ins,facts,returns,*,synth,kind):
     for i in range(1,len(candidates)):
         extras.append((compare_block(try_pcs[i],candidates[i],dispatch_pcs[i],try_pcs[i+1] if i+1<len(candidates) else fail_pc),[]))
     for i,candidate in enumerate(candidates):
+        # Only the successful runtime comparison makes an historical hint an
+        # exact current register value. No calling-convention save assumption.
+        matched=facts.put(name,candidate) if op.type==X86_OP_REG else facts
         if is_call:
             extras.append((ir.Block(ir.Key(dispatch_pcs[i],returns),(),ir.Call(ir.Key(candidate,context),nxt,'rsp')),
-                           [(candidate,context,facts.push_value(nxt))]))
+                           [(candidate,context,matched.push_value(nxt))]))
         else:
             extras.append((ir.Block(ir.Key(dispatch_pcs[i],returns),(),ir.Goto(ir.Key(candidate,returns))),
-                           [(candidate,returns,facts)]))
+                           [(candidate,returns,matched)]))
     msg_addr,msg_len=synth.message()
     extras.append((ir.Block(ir.Key(fail_pc,returns),(),
                             ir.Syscall('write',(ir.Const(2,64),ir.Const(msg_addr,64),ir.Const(msg_len,64)),'rax',
