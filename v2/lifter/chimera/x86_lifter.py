@@ -247,7 +247,9 @@ def decode(image, cap, pc,*,allow_vector=False,allow_linux_runtime=False):
     prefixes=[x for x in insn.prefix if x]
     # Exact Intel multi-byte no-op padding: 66 90 or 0F 1F /0 with only 66/CS prefixes.
     nop_padding=(insn.mnemonic=='nop' and all(x in (0x66,0x2e) for x in prefixes) and (bytes(insn.bytes)==b'\x66\x90' or (tuple(insn.opcode[:2])==(0x0f,0x1f) and ((insn.modrm>>3)&7)==0)))
-    if prefixes and not nop_padding and (prefixes!=[0x66] or not (insn.mnemonic in ('mov','lea','movzx','movsx','add','sub','and','or','xor','cmp','test','not','neg','inc','dec','imul','shl','sal','shr','sar') or insn.mnemonic.startswith('cmov'))):
+    locked_cmpxchg=(allow_linux_runtime and insn.mnemonic in ('cmpxchg','lock cmpxchg') and len(insn.operands)==2
+                    and insn.operands[0].type==X86_OP_MEM and all(x in (0xf0,0x66) for x in prefixes))
+    if prefixes and not nop_padding and not locked_cmpxchg and (prefixes!=[0x66] or not (insn.mnemonic in ('mov','lea','movzx','movsx','add','sub','and','or','xor','cmp','test','not','neg','inc','dec','imul','shl','sal','shr','sar') or insn.mnemonic.startswith('cmov'))):
         raise Unsupported(f'0x{pc:x}: legacy instruction prefix unsupported')
     return insn
 
@@ -305,7 +307,7 @@ def popcount64(b,x):
 
 def lower(ins,facts,returns=(),*,allow_read=False,allow_vector=False,allow_linux_runtime=False):
     """Decode one admitted instruction into typed effects and a terminator."""
-    b=Builder();ops,mn=ins.operands,ins.mnemonic;nxt=(ins.address+ins.size)&MASK
+    b=Builder();ops,mn=ins.operands,ins.mnemonic.removeprefix('lock ');nxt=(ins.address+ins.size)&MASK
     key=ir.Key(ins.address,returns)
     def err(s):raise Unsupported(f'0x{ins.address:x} {mn} {ins.op_str}: {s}')
     def check(n):
@@ -614,6 +616,45 @@ def lower(ins,facts,returns=(),*,allow_read=False,allow_vector=False,allow_linux
         k=None if k is None else (~k if mn=='not' else -k)&ir.mask(w)
         b.write(dst,v,lsb);f=facts.put(dst,k,w=w,lsb=lsb)
         return go(nxt,f if mn=='not' else f.with_flags(ALL_FLAGS))
+    if mn=='bt':
+        check(2)
+        if ops[0].type!=X86_OP_REG or ops[1].type!=X86_OP_IMM:err('only register/immediate BT supported')
+        _,w,_=reg(ops[0])
+        if w not in (32,64):err('unsupported BT width')
+        source,known=read(ops[0],w);bit=ops[1].imm&(w-1)
+        extracted=b.binary('and',b.binary('lshr',source,b.const(bit,w),w),b.const(1,w),w)
+        zero=b.value('bool');b.ops.append(ir.Alu(b.value(w),'or',extracted,b.const(0,w),(('zero',zero),)))
+        b.ops.append(ir.WriteFlag('CF',b.boolnot(zero)))
+        for flag in ('OF','SF','AF','PF'):b.ops.append(ir.WriteFlag(flag,None))
+        flags=(facts.flags&{'ZF'})|{'CF'}
+        values=(('CF',bool((known>>bit)&1)),) if known is not None else ()
+        if facts.flag_value('ZF') is not None:values+=(('ZF',facts.flag_value('ZF')),)
+        return go(nxt,facts.with_flags(flags,values))
+    if mn=='cmpxchg':
+        # LOCK is meaningful only within the admitted single-thread, private
+        # guest-memory contract. No shared/threaded Win32/Linux execution is
+        # admitted; the checked RMW stays within one indivisible IR block.
+        check(2)
+        if not allow_linux_runtime or ops[0].type!=X86_OP_MEM:err('CMPXCHG requires explicit single-thread Linux runtime')
+        w=ops[0].size*8
+        if w not in (8,16,32,64):err('unsupported CMPXCHG width')
+        raw=bytes(ins.bytes);i=0;prefix=[]
+        while i<len(raw) and raw[i] in (0xf0,0x66):prefix.append(raw[i]);i+=1
+        if len(prefix)!=len(set(prefix)):err('duplicate CMPXCHG prefix')
+        if i<len(raw) and 0x40<=raw[i]<=0x4f:i+=1
+        if raw[i:i+2]!=bytes((0x0f,0xb0 if w==8 else 0xb1)) or len(raw)<=i+2 or raw[i+2]>>6==3:
+            err('unsupported CMPXCHG encoding')
+        old,old_known=read(ops[0],w);source,_=read(ops[1],w)
+        if not facts.has('rax',w):err('undefined CMPXCHG accumulator')
+        accumulator=b.read('rax',w)
+        b.binary('sub',accumulator,old,w,True)
+        equal=next(op.src for op in reversed(b.ops) if type(op) is ir.WriteFlag and op.name=='ZF')
+        b.ops.append(ir.Store(addr(ops[0]),b.select(equal,source,old)))
+        if w==32:
+            if not facts.has('rax',64):err('unmodeled upper CMPXCHG accumulator')
+            value=b.select(equal,b.read('rax'),b.cast(old,64,'zext'));b.write('rax',value)
+        else:b.write('rax',b.select(equal,accumulator,old))
+        return go(nxt,after_store(ops[0],w//8).put('rax',w=64 if w==32 else w).with_flags(ALL_FLAGS),True)
     if mn=='imul':
         if len(ops) not in (2,3):err('one-operand double-width IMUL unsupported')
         dst,w,lsb=reg(ops[0]);a,av=read(ops[0] if len(ops)==2 else ops[1],w);c,cv=read(ops[-1],w)
@@ -622,7 +663,20 @@ def lower(ins,facts,returns=(),*,allow_read=False,allow_vector=False,allow_linux
         return go(nxt,facts.put(dst,k,w=w,lsb=lsb).with_flags(()))
     if mn in ('shl','sal','shr','sar'):
         check(2);dst,w,lsb=reg(ops[0]);a,k=read(ops[0],w)
-        if w not in (32,64) or ops[1].type!=X86_OP_IMM:err('only 32/64-bit immediate shifts supported')
+        if w not in (32,64):err('only 32/64-bit shifts supported')
+        if ops[1].type==X86_OP_REG:
+            if not allow_linux_runtime or ins.reg_name(ops[1].reg)!='cl':err('unsupported variable shift count')
+            raw_count,known_count=read(ops[1],8)
+            count_value=b.binary('and',b.cast(raw_count,w,'zext'),b.const(w-1,w),w)
+            op={'shl':'shl','sal':'shl','shr':'lshr','sar':'ashr'}[mn]
+            value=b.binary(op,a,count_value,w);b.write(dst,value,lsb)
+            # Unknown/conditional flag outputs are not assumed defined. Real
+            # musl allocation overwrites them before observing a condition.
+            # Reject any later use until a defining instruction, rather than
+            # inventing zero-count or CF/OF behavior.
+            for flag in ir.FLAGS:b.ops.append(ir.WriteFlag(flag,None))
+            return go(nxt,facts.put(dst,w=w,lsb=lsb).with_flags(()))
+        if ops[1].type!=X86_OP_IMM:err('unsupported shift count')
         count=ops[1].imm&(w-1)
         if count==0:b.write(dst,a,lsb);return go(nxt,facts.put(dst,k,w=w,lsb=lsb))
         op={'shl':'shl','sal':'shl','shr':'lshr','sar':'ashr'}[mn]

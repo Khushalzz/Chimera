@@ -158,6 +158,63 @@ ret
         self.assertFalse(f.store_relative(0, 8).stack_history)
         self.assertFalse(f.shift_stack(None).stack_history)
 
+    def test_single_thread_cmpxchg_and_variable_shift(self):
+        programs = (
+            ('''_start:
+sub $64,%rsp
+movq $0,(%rsp)
+movabs $0x100000000,%rax
+mov $1,%ecx
+lock cmpxchg %ecx,(%rsp)
+shr $32,%rax
+mov %eax,%edi
+mov $60,%eax
+syscall
+''', 1),
+            ('''_start:
+sub $64,%rsp
+movq $7,(%rsp)
+mov $2,%eax
+mov $9,%ecx
+lock cmpxchg %ecx,(%rsp)
+mov %eax,%edi
+mov $60,%eax
+syscall
+''', 7),
+            ('''_start:
+sub $64,%rsp
+movq $3,(%rsp)
+mov (%rsp),%rcx
+mov $8,%r14d
+shl %cl,%r14
+mov %r14d,%edi
+mov $60,%eax
+syscall
+''', 64),
+            ('''_start:
+xor %eax,%eax
+mov $0x40000000,%ecx
+cmp %eax,%eax
+bt $30,%ecx
+jnc bad
+jne bad
+mov $42,%edi
+mov $60,%eax
+syscall
+bad:
+mov $17,%edi
+mov $60,%eax
+syscall
+''', 42),
+        )
+        for source, expected in programs:
+            elf = self.build(source)
+            p = lift_x86_image(load_supported_elf(elf), allow_linux_runtime=True)
+            original = subprocess.run([str(elf)], capture_output=True, timeout=10)
+            result = ir_eval(p)
+            self.assertEqual((original.returncode, result.status, result.fault), (expected, expected, None))
+            self.assertEqual(self.native_backend(p), (expected, b'', b''))
+
     def test_candidate_bounds_and_unknown_joins(self):
         f = Facts(track_constants=True).put('r14', 1)
         self.assertEqual(f.join(f.put('r14', 2)).candidate_set('r14'), (1, 2))

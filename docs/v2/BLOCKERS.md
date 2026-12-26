@@ -16,6 +16,14 @@ Ordered by impact on real executable admission. Each entry: status, evidence, ne
 | B10 | Physical ARM64 Android device / Termux hardware evidence unavailable in this environment (no ADB device attached) | **External blocker** — must not be claimed as verified | environment audit | Main |
 | B11 | `v2.0.0-preview.1` release acceptance criteria cannot be fully satisfied without B10 (physical device execution) | Blocked by B10 | — | Main |
 
+## Final paused-state details
+
+- Real musl string: working through Python frontend + Rust native ARM64 backend (3 input cases); Android NDK artifact linked, hardware not verified.
+- Broader musl: allocator reaches unsupported `DIV ECX` at `0x1005c84`; stdio requires a new admission run after tested BT/LOCK CMPXCHG support.
+- Dynamic CL shifts do not yet expose conditional flag-definedness; any flag use before another defining instruction is rejected.
+- Rust frontend still consumes Python-exported binary IR. Linux process arguments remain compile-time embedded. Windows OS model remains standard-stream-only and single-threaded; no general DLL/file/heap/Win32 compatibility claim.
+- NDK artifacts do not resolve B10/B11. Original Windows executable execution is still unverified.
+
 ## Non-negotiable correctness rules
 - Never drop admission/validation checks to make unsupported binaries appear compatible.
 - Unknown indirect targets, unknown states and violated resource limits fail explicitly.

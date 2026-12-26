@@ -2,6 +2,15 @@
 
 ## 2026-12-26
 
+### Sprint II — final credit-limited checkpoint
+- Pushed milestones: `f4ca545` checked dispatch; `f9bbdd1` genuine musl C-AOT + Rust/Windows/Android foundation; `9ddb3a9` genuine musl Rust-native NEON/TLS/runtime output.
+- Added exact locked CMPXCHG memory encodings for the explicit single-thread/private-memory runtime; preserve the full accumulator on successful 32-bit compare-exchange and require checked read/write access. No general multithreaded atomic execution claimed.
+- Added CL-count 32/64-bit shifts with x86 count masking. Conditional shift flags remain conservatively unavailable: later flag reads require another defining instruction. Added register/immediate BT with CF and preserved ZF.
+- Final narrow check: 4 owned binary instruction cases (CMPXCHG success/high accumulator, failure, variable shift, BT CF/ZF) agree across native x86, Python IR and C output.
+- Real allocator advanced past CL shift and locked byte CMPXCHG to `0x1005c84 div ecx` (unsupported). Stdio advanced past locked CMPXCHG to BT, now implemented; the complete stdio probe has NOT been rerun after BT, so no success claim.
+- Rust Windows stream app was reverified with byte-definedness tracking: 3 independent input cases pass.
+- User requested stopping and committing due remaining credits. Broad regression, larger musl admission and physical Android validation are deferred.
+
 ### Sprint II — genuine musl through Rust-native ARM64
 - Rust backend now executes the genuine 663-block musl string application: hello/status 0, world/status 3, empty/status 3 match original native x86 and Python oracle. No generated C in this path.
 - Added ARM NEON lowering for admitted vector loads/stores/registers, MOVD, unpack, logical operations and shuffles; guest-local FS loads, ARCH_SET/GET_FS, set_tid_address, bounded 16 MiB anonymous arena, exact secure-stdio poll and explicit open/ioctl policies.

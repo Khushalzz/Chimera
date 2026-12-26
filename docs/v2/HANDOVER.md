@@ -29,6 +29,17 @@ The archived lifter tree is `archive/lifter-research/` on `main` but is **missin
 `chimera/runner.py`, `chimera/metadata.py` (left behind by `7010b7d`). The complete tree is at commit
 `61113d6460851e469bd3572de4cfa5685ea522a9`, restored verbatim to `v2/lifter/`.
 
+## Final checkpoint / next session
+
+- User paused work for credits. Pushed milestones: `f4ca545`, `f9bbdd1`, `9ddb3a9`; final instruction-admission checkpoint follows them on the same branch. `main`/archive unchanged; no subagents used.
+- Latest code adds tested single-thread memory LOCK CMPXCHG, CL shifts (conditional flags conservatively unavailable) and register/immediate BT. Allocator currently reaches unsupported `0x1005c84 div ecx`. Stdio must be rerun after BT admission; do not assume the full argv app works.
+- Native outputs: `build/sprint2/musl-rust/{0,1,2}-rust-arm64`, `build/sprint2/musl-rust/musl-string-android`; Windows `build/sprint2/native-stream/pe_stream/{native-arm64,native-android}`. Android artifacts linked with NDK/Bionic but NOT physically run. Windows original PE has NOT been executed on Windows/Wine; independent byte-transform/reference/native-output parity is available.
+- Linux process argv/envp are still embedded by the Python process-entry frontend at translation time. Windows stream stdin is runtime-variable. Native CLI currently consumes shared IR JSON; the proposed direct `chimera compile BINARY` interface is not implemented.
+- Next narrow checks:
+  `cd ~/chimera && ~/venvs/lifter/bin/python tools/v2/ir_export.py --elf build/sprint2/musl-argv-original --guest-entry --guest-arg 'hello world' --guest-arg=--literal --allow-vector --linux-runtime --out build/sprint2/argv-next.ir.json --evaluate`
+  `cd ~/chimera && ~/venvs/lifter/bin/python tools/v2/ir_export.py --elf build/sprint2/musl-alloc-original --guest-entry --guest-arg x --allow-vector --linux-runtime --out build/sprint2/alloc-next.ir.json --evaluate`
+- Highest impact: sound DIV/IDIV lowering with zero/overflow traps; next actual stdio instruction/service; migrate binary decoding/frontends to Rust; runtime Linux argv; independent real Windows execution; physical Android/Termux.
+
 ## Latest Rust-native real-musl milestone
 
 - `tools/v2/verify_musl_native.py --elf build/sprint2/musl-string/libc-string-original-x86 --out <fresh-dir> --rust-native --skip-c --ndk-cc build/sprint2/android-ndk-r30/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android28-clang` verifies real musl Rust ARM64 outputs for hello/world/empty and produces the Android artifact.
