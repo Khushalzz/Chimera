@@ -1,0 +1,52 @@
+test_deep_chain_and_budgets (test_x86_carry_depth.Analysis.test_deep_chain_and_budgets) ... ok
+test_traps_are_opt_in_and_terminal (test_x86_carry_depth.Analysis.test_traps_are_opt_in_and_terminal) ... ok
+test_adc_sbb_and_shift (test_x86_carry_depth.Arithmetic.test_adc_sbb_and_shift) ... ok
+test_dividend_slices (test_x86_carry_depth.Arithmetic.test_dividend_slices) ... ok
+test_scalar_memory_widths (test_x86_carry_depth.Arithmetic.test_scalar_memory_widths) ... ok
+test_split_preserves_both_tails_and_hole (test_virtual_linux_runtime_ir.UnmapTests.test_split_preserves_both_tails_and_hole) ... ok
+test_errors_and_no_implicit_host_calls (test_virtual_linux_runtime_ir.VirtualLinuxRuntimeIR.test_errors_and_no_implicit_host_calls) ... ok
+test_mmap_budget_transaction (test_virtual_linux_runtime_ir.VirtualLinuxRuntimeIR.test_mmap_budget_transaction) ... ok
+test_reference_mmap_tls_and_stack_definedness (test_virtual_linux_runtime_ir.VirtualLinuxRuntimeIR.test_reference_mmap_tls_and_stack_definedness) ... ok
+test_deterministic_tid_registration_never_writes (test_virtual_linux_tls.VirtualLinuxTLSTests.test_deterministic_tid_registration_never_writes) ... ok
+test_template_and_checked_fs (test_virtual_linux_tls.VirtualLinuxTLSTests.test_template_and_checked_fs) ... ok
+test_template_rejects_invalid_metadata (test_virtual_linux_tls.VirtualLinuxTLSTests.test_template_rejects_invalid_metadata) ... ok
+test_owned_start_native_parity (test_linux_guest_abi.EntryIntegration.test_owned_start_native_parity) ... ok
+test_stack_limits (test_linux_guest_abi.LinuxGuestABI.test_stack_limits) ... ok
+test_stack_vectors (test_linux_guest_abi.LinuxGuestABI.test_stack_vectors) ... ok
+test_virtual_io (test_linux_guest_abi.LinuxGuestABI.test_virtual_io) ... ok
+test_virtual_memory (test_linux_guest_abi.LinuxGuestABI.test_virtual_memory) ... ok
+test_open_and_ioctl_denial (test_virtual_linux_stdio.VirtualStdioIR.test_open_and_ioctl_denial) ... ok
+test_poll_and_atomic_errors (test_virtual_linux_stdio.VirtualStdioIR.test_poll_and_atomic_errors) ... ok
+test_poll_output_only_stack_bytes (test_virtual_linux_stdio.VirtualStdioIR.test_poll_output_only_stack_bytes) ... ok
+test_writev_bounds_and_endian (test_virtual_linux_stdio.VirtualStdioIR.test_writev_bounds_and_endian) ... ok
+test_writev_snapshots_overlap_and_atomicity (test_virtual_linux_stdio.VirtualStdioIR.test_writev_snapshots_overlap_and_atomicity) ... ok
+test_all_shuffle_selectors_preserve_exact_source_lanes (test_whole_ir_vector.TestVectorIRReference.test_all_shuffle_selectors_preserve_exact_source_lanes) ... ok
+test_movd_exact_upper96_and_initial_vector_state (test_whole_ir_vector.TestVectorIRReference.test_movd_exact_upper96_and_initial_vector_state) ... ok
+test_movd_low32_known_cross_block_fill_and_flags (test_whole_ir_vector.TestVectorIRReference.test_movd_low32_known_cross_block_fill_and_flags) ... ok
+test_stack_definedness_whole_vector (test_whole_ir_vector.TestVectorIRReference.test_stack_definedness_whole_vector) ... ok
+test_unaligned_load_store_exact_bytes (test_whole_ir_vector.TestVectorIRReference.test_unaligned_load_store_exact_bytes) ... ok
+test_unpack_low_bytes_distinct_sources (test_whole_ir_vector.TestVectorIRReference.test_unpack_low_bytes_distinct_sources) ... ok
+test_vector_memory_alignment_permissions_cross_region (test_whole_ir_vector.TestVectorIRReference.test_vector_memory_alignment_permissions_cross_region) ... ok
+test_vector_undefined_and_explicit_undef (test_whole_ir_vector.TestVectorIRReference.test_vector_undefined_and_explicit_undef) ... ok
+test_backends_and_scalar_verifier_fail_closed (test_whole_ir_vector.TestVectorIRValidation.test_backends_and_scalar_verifier_fail_closed) ... ok
+test_bad_vector_declarations (test_whole_ir_vector.TestVectorIRValidation.test_bad_vector_declarations) ... ok
+test_invalid_vector_effects (test_whole_ir_vector.TestVectorIRValidation.test_invalid_vector_effects) ... ok
+test_vector_ssa_does_not_cross_blocks (test_whole_ir_vector.TestVectorIRValidation.test_vector_ssa_does_not_cross_blocks) ... ok
+test_movdqa_aligned_memory_and_faults (test_x86_vector_lifter.VectorLifterTests.test_movdqa_aligned_memory_and_faults) ... ok
+test_reject_unmodeled_forms (test_x86_vector_lifter.VectorLifterTests.test_reject_unmodeled_forms) ... ok
+test_disjoint_alias_preserves_saved_value (test_owned_stack_alias.OwnedStackAliasTests.test_disjoint_alias_preserves_saved_value) ... ok
+test_native_disjoint_scratch (test_owned_stack_alias.OwnedStackAliasTests.test_native_disjoint_scratch) ... ok
+test_overlap_or_unproved_index_rejects (test_owned_stack_alias.OwnedStackAliasTests.test_overlap_or_unproved_index_rejects) ... ok
+test_native_nested_restoration (test_owned_stack_facts.OwnedStackFactsTests.test_native_nested_restoration) ... ok
+test_nested_restoration_explicit_runtime (test_owned_stack_facts.OwnedStackFactsTests.test_nested_restoration_explicit_runtime) ... ok
+test_overlapping_or_alias_store_rejects_stale_fact (test_owned_stack_facts.OwnedStackFactsTests.test_overlapping_or_alias_store_rejects_stale_fact) ... ok
+test_equal_and_conflicting_control_flow_joins (test_x86_singleton_target.SingletonTargetTests.test_equal_and_conflicting_control_flow_joins) ... ok
+test_known_jump_and_mismatch_fail_closed (test_x86_singleton_target.SingletonTargetTests.test_known_jump_and_mismatch_fail_closed) ... ok
+test_native_owned_jmp_and_call (test_x86_singleton_target.SingletonTargetTests.test_native_owned_jmp_and_call) ... ok
+test_register_constant_invariants (test_x86_singleton_target.SingletonTargetTests.test_register_constant_invariants) ... ok
+test_unknown_memory_and_nonexecutable_targets_reject (test_x86_singleton_target.SingletonTargetTests.test_unknown_memory_and_nonexecutable_targets_reject) ... ok
+
+----------------------------------------------------------------------
+Ran 47 tests in 72.770s
+
+OK

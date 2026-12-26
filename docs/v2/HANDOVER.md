@@ -1,5 +1,13 @@
 # Chimera v2.0 — Handover / Continuation
 
+## Sprint III checkpoint, 2026-12-26
+
+Use this section ahead of older notes. Recovered WSL edits in eda682d. Integration a2aa9f7 passed four compile-once musl checks. ea9f17f and 42ae0e4 preserve receipts, the stdin fixture, legacy profile checks and unmap tests. Workers sprint/a and sprint/b stopped cleanly. Their implementation commits were cherry-picked, excluding synchronization commits. Use the integration branch.
+
+See [commands, revisions and evidence](../../evidence/v2/sprint3/README.md) and [Termux instructions](TERMUX-SPRINT3.md). Native runtime argv is the default for Linux guest entry plus Linux runtime. Use --specialize-argv only for fixed inputs. The stack permits 128 strings and 16 KiB including NULs, an empty environment, 16-byte alignment, synthetic guest pointers, validated PHDR metadata and getrandom for AT_RANDOM. Musl sets up its own TLS through the virtual runtime. There is no general TLS loader.
+
+Next reproduce strict rejection using the commands in BLOCKERS.md. Separate true HLT from unimplemented instruction traps in diagnostics, add x87 semantics or prove paths unreachable, and rerun the historical suite. External CLI, Windows, game and hardware acceptance remain open.
+
 ## Where things live
 
 - Repo: https://github.com/Khushalzz/Chimera

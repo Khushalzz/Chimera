@@ -1,5 +1,11 @@
 # Chimera v2.0 — Progress Log
 
+## Sprint III, 2026-12-26
+
+Four musl binaries matched original x86, Python and generated Linux ARM64 under QEMU in 24 cases. One translation per application handled all arguments. String used 651 blocks, argv/stdio 22,442, malloc/free 22,303 and binary stdin with argc-sized allocation 2,184. The latter three used explicit unsupported-path traps. Eight over-budget starts were rejected. The ARM64 Android PIEs linked with 16 KiB segment alignment. No device was attached.
+
+Implemented full-width division and guest faults, SSE2 lane and store fixes, ADC/SBB, MUL high bits, guarded call-context worklist, runtime argv, checked FS/futex/writev, synthetic CPU affinity and split arena unmaps. See [verification and limitations](../../evidence/v2/sprint3/README.md).
+
 ## 2026-12-26
 
 ### Sprint II — musl semantic expansion milestone

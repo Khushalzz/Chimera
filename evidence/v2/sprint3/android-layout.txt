@@ -1,0 +1,36 @@
+string
+  Type:                              DYN (Position-Independent Executable file)
+  Machine:                           AArch64
+      [Requesting program interpreter: /system/bin/linker64]
+  LOAD           0x000000 0x0000000000000000 0x0000000000000000 0x0189a0 0x0189a0 R E 0x4000
+  LOAD           0x0189a0 0x000000000001c9a0 0x000000000001c9a0 0x000198 0x000660 RW  0x4000
+  LOAD           0x018b40 0x0000000000020b40 0x0000000000020b40 0x0221df 0x1036550 RW  0x4000
+ 0x0000000000000001 (NEEDED)             Shared library: [libdl.so]
+ 0x0000000000000001 (NEEDED)             Shared library: [libc.so]
+argv
+  Type:                              DYN (Position-Independent Executable file)
+  Machine:                           AArch64
+      [Requesting program interpreter: /system/bin/linker64]
+  LOAD           0x000000 0x0000000000000000 0x0000000000000000 0x358c20 0x358c20 R E 0x4000
+  LOAD           0x358c20 0x000000000035cc20 0x000000000035cc20 0x000198 0x0003e0 RW  0x4000
+  LOAD           0x358dc0 0x0000000000360dc0 0x0000000000360dc0 0x0262cf 0x103a640 RW  0x4000
+ 0x0000000000000001 (NEEDED)             Shared library: [libdl.so]
+ 0x0000000000000001 (NEEDED)             Shared library: [libc.so]
+alloc
+  Type:                              DYN (Position-Independent Executable file)
+  Machine:                           AArch64
+      [Requesting program interpreter: /system/bin/linker64]
+  LOAD           0x000000 0x0000000000000000 0x0000000000000000 0x3544c0 0x3544c0 R E 0x4000
+  LOAD           0x3544c0 0x00000000003584c0 0x00000000003584c0 0x000198 0x000b40 RW  0x4000
+  LOAD           0x354660 0x000000000035c660 0x000000000035c660 0x02eca3 0x1043020 RW  0x4000
+ 0x0000000000000001 (NEEDED)             Shared library: [libdl.so]
+ 0x0000000000000001 (NEEDED)             Shared library: [libc.so]
+input
+  Type:                              DYN (Position-Independent Executable file)
+  Machine:                           AArch64
+      [Requesting program interpreter: /system/bin/linker64]
+  LOAD           0x000000 0x0000000000000000 0x0000000000000000 0x052430 0x052430 R E 0x4000
+  LOAD           0x052430 0x0000000000056430 0x0000000000056430 0x000198 0x000bd0 RW  0x4000
+  LOAD           0x0525d0 0x000000000005a5d0 0x000000000005a5d0 0x02aba3 0x103ef20 RW  0x4000
+ 0x0000000000000001 (NEEDED)             Shared library: [libdl.so]
+ 0x0000000000000001 (NEEDED)             Shared library: [libc.so]

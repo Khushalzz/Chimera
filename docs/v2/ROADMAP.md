@@ -1,5 +1,9 @@
 # Chimera v2.0 — Android-First Native Binary Recompiler Roadmap
 
+## Sprint III update, 2026-12-26
+
+Compile-once Linux ARM64 execution is demonstrated for four musl programs with checked runtime argv and input. See [scope and test commands](../../evidence/v2/sprint3/README.md). Next close strict x87 and service gaps, complete regression testing, then verify existing licensed ELF and PE tools with independent execution, followed by a terminal game. Android hardware remains a release gate. No performance claim.
+
 Branch: `v2/android-recompiler` (integration). `main` stays the stable v1.7.0 release and is never touched by v2 work.
 
 ## Pipeline

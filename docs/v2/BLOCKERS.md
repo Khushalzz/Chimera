@@ -1,5 +1,19 @@
 # Chimera v2.0 — Blocker Ledger
 
+## Sprint III current blockers, superseding older entries
+
+Strict admission stops at x87 FLD in printf, allocator 0x1003cf9 and argv 0x1003a59. Both commands exited 1 in WSL.
+
+```bash
+cd ~/chimera
+source ~/venvs/lifter/bin/activate
+for a in alloc argv; do
+  python tools/v2/ir_export.py --elf build/sprint2/musl-$a-original --out build/s3/$a-strict.json --allow-vector --linux-runtime --guest-entry
+done
+```
+
+Opt-in --allow-unsupported-traps emits terminal faults for unimplemented instructions or services. The tested paths succeed. The trap PC sets include ordinary HLT and are listed in the receipts. General x87, arbitrary syscall semantics, recursive continuations and the DBT ceiling remain open. Static limits are 32 continuation frames, 100,000 blocks and 800,000 transfers. Repeated continuations reject. Guest stack checks remain independent. Anonymous mappings have a monotone 16 MiB budget. Single-thread only. B10 and B11 remain open.
+
 Ordered by impact on real executable admission. Each entry: status, evidence, next action.
 
 | ID | Blocker | Status | Evidence | Owner |
