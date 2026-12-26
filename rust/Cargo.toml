@@ -1,0 +1,35 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/chimera-core",
+    "crates/chimera-binary",
+    "crates/chimera-bindings",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+license = "MIT"
+authors = ["Chimera contributors"]
+repository = "https://github.com/Khushalzz/Chimera"
+
+[workspace.dependencies]
+# Exact pins: Cargo.lock records the full transitive graph.
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = "=1.0.157"
+thiserror = "=2.0.24"
+goblin = { version = "=0.10.7", default-features = false, features = ["std", "elf32", "elf64", "pe32", "pe64", "mach32", "mach64", "endian_fd", "archive"] }
+wasmparser = "=0.264.0"
+pyo3 = { version = "=0.30.1", features = ["extension-module", "abi3-py310"] }
+
+[profile.dev]
+# keep compile times and cache size low on small CI/dev machines
+debug = 0
+incremental = false
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+strip = "debuginfo"

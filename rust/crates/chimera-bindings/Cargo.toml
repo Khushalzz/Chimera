@@ -1,0 +1,21 @@
+[package]
+name = "chimera-bindings"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Optional PyO3 extension exposing the Chimera Rust core to Python"
+
+[lib]
+name = "_chimera_rust"
+crate-type = ["cdylib", "rlib"]
+path = "src/lib.rs"
+
+[dependencies]
+chimera-core = { path = "../chimera-core" }
+chimera-binary = { path = "../chimera-binary" }
+pyo3 = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }

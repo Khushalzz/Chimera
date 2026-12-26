@@ -1,0 +1,23 @@
+[package]
+name = "chimera-binary"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Bounded, read-only binary format inspection for Chimera (ELF, PE, Mach-O, WASM, DOS, APK)"
+
+[dependencies]
+chimera-core = { path = "../chimera-core" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+goblin = { workspace = true }
+wasmparser = { workspace = true }
+
+[[bin]]
+name = "chimera-rust-inspect"
+path = "src/bin/chimera-rust-inspect.rs"
+required-features = []
+
+[dev-dependencies]
