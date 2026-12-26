@@ -1,0 +1,67 @@
+"""Link and run direct-IR service probes. Usage: python runtime_smoke.py CHIMERA_NATIVE ZIG."""
+import json
+from pathlib import Path
+import struct
+import subprocess
+import sys
+import tempfile
+
+
+def const(n, width=64):
+    return dict(k='const', ty=width, value=n % (1 << width))
+
+
+def call(name, *args, next_pc=2):
+    return dict(op='syscall', service=name, args=list(map(const, args)),
+                result_reg='rax', next=dict(pc=next_pc))
+
+
+def check_result(expected):
+    return [dict(op='read_reg', out=dict(id=1, ty=64), reg='rax'),
+            dict(op='check_target', src=dict(k='value', id=1, ty=64),
+                 expected=expected % (1 << 64))]
+
+
+def probe(name, service, expected, *, effects=(), data=b'', output=b'', trap=False):
+    p = dict(registers=[dict(name='rax', width=64)], linux_runtime=True,
+             segments=[dict(vaddr=4096, data=list(data), memsz=128, flags=6)],
+             stack=dict(base=8192, size=128), entry=dict(pc=1),
+             blocks=[dict(key=dict(pc=1), effects=[], terminator=service),
+                     dict(key=dict(pc=2), effects=check_result(expected) + list(effects),
+                          terminator=dict(op='exit', status=const(0)))])
+    with tempfile.TemporaryDirectory() as root:
+        src = Path(root) / 'input.json'
+        exe = Path(root) / 'arm64'
+        src.write_text(json.dumps(p))
+        subprocess.run([sys.argv[1], src, '--output', exe, '--cc', sys.argv[2]],
+                       check=True, timeout=90, stdout=subprocess.DEVNULL)
+        r = subprocess.run(['qemu-aarch64', exe], capture_output=True, timeout=10)
+        want = (125, b'', b'CHIMERA: native runtime fault\n') if trap else (0, output, b'')
+        if (r.returncode, r.stdout, r.stderr) != want:
+            raise AssertionError((name, r, want))
+        print('PASS', name)
+
+
+if __name__ == '__main__':
+    # Read the whole stack word after overlapping stores to check byte widths,
+    # mapping-helper clobbers and initializedness across positive/negative offsets.
+    effects = [dict(op='fs_store', disp=-4, src=const(0)),
+               dict(op='fs_store', disp=-4, src=const(0x11223344, 32)),
+               dict(op='fs_store', disp=0, src=const(0x5566, 16)),
+               dict(op='fs_store', disp=2, src=const(0x77, 8)),
+               dict(op='fs_load', out=dict(id=2, ty=64), disp=-4),
+               dict(op='check_target', src=dict(k='value', id=2, ty=64), expected=0x77556611223344)]
+    probe('TLS roundtrip', call('arch_prctl', 0x1002, 8196), 0, effects=effects)
+    probe('TLS out of bounds', call('arch_prctl', 0x1002, 8193), 0,
+          effects=effects, trap=True)
+    probe('futex mismatch', call('futex_wait_private', 4096, 128, 1), -11)
+    probe('futex match', call('futex_wait_private', 4096, 128, 1 << 32), 0, trap=True)
+    probe('futex undefined', call('futex_wait_private', 8192, 128, 1), 0, trap=True)
+    probe('futex unsupported operation', call('futex_wait_private', 4096, 129, 1), 0, trap=True)
+    vectors = struct.pack('<6Q', 4146, 2, 0, 0, 4144, 2) + b'abcd'
+    probe('writev ordered', call('writev_stdio', 1, 4096, 3), 4, data=vectors, output=b'cdab')
+    probe('writev no partial output', call('writev_stdio', 1, 4096, 2), -14,
+          data=struct.pack('<4Q', 4096, 2, 0, 2))
+    probe('writev overflow first', call('writev_stdio', 1, 4096, 2), -22,
+          data=struct.pack('<4Q', 0, 2, 0, 2**64-1))
+    probe('writev undefined table', call('writev_stdio', 1, 8192, 2), 0, trap=True)

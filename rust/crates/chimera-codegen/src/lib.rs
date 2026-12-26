@@ -263,6 +263,31 @@ sub x1, x1, x4",
             self.line("mov x0, x1");
         }
     }
+    fn fs_address(&mut self, disp: i64, width: u8) {
+        self.line("cbz x26, .fault");
+        self.imm(0, disp.unsigned_abs());
+        self.line(if disp < 0 {
+            "subs x0, x26, x0\nb.lo .fault"
+        } else {
+            "adds x0, x26, x0\nb.cs .fault"
+        });
+        self.imm(1, u64::from(width / 8));
+        self.imm(2, (1u64 << 47) - u64::from(width / 8));
+        self.line("cmp x0, x2\nb.hi .fault");
+    }
+
+    // Mapping helpers return a host address in x0 and clobber x2..x7.
+    // Keep the write payload in x12 throughout translation and validation.
+    fn mapped_store(&mut self, w: u8) {
+        self.line("bl .map_write");
+        self.line(match w {
+            8 => "strb w12, [x0]",
+            16 => "strh w12, [x0]",
+            32 => "str w12, [x0]",
+            _ => "str x12, [x0]",
+        });
+    }
+
     fn effect(&mut self, e: &Effect) -> Result<(), String> {
         match e {
             Effect::ReadReg { out, reg, lsb } => {
@@ -499,17 +524,9 @@ sub x1, x1, x4",
                     return Err("FS store requires integer type".into());
                 }
                 let w = Self::width(src.ty())?;
-                self.atom(src, 0)?;
-                self.line("mov x5, x0");
-                self.line("cbz x26, .fault");
-                self.imm(0, disp.unsigned_abs());
-                self.line(if *disp < 0 {
-                    "subs x0, x26, x0\nb.lo .fault"
-                } else {
-                    "adds x0, x26, x0\nb.cs .fault"
-                });
-                self.imm(1, u64::from(w / 8));
-                self.line("bl .map_probe_write\ncbz x0, .fault\nmov x1, x5\nbl .map_write");
+                self.atom(src, 12)?;
+                self.fs_address(*disp, w);
+                self.mapped_store(w);
             }
             Effect::Store { addr, src } => {
                 if addr.ty() != Ty::Bits(64) || !src.ty().is_bits() {
@@ -519,13 +536,7 @@ sub x1, x1, x4",
                 self.atom(addr, 0)?;
                 let w = Self::width(src.ty())?;
                 self.imm(1, u64::from(w / 8));
-                self.line("bl .map_write");
-                self.line(match w {
-                    8 => "strb w12, [x0]",
-                    16 => "strh w12, [x0]",
-                    32 => "str w12, [x0]",
-                    _ => "str x12, [x0]",
-                });
+                self.mapped_store(w);
             }
             Effect::Push64 { stack_reg, src } => {
                 if src.ty() != Ty::Bits(64) {
@@ -554,14 +565,7 @@ sub x1, x1, x4",
                 if !out.ty.is_bits() {
                     return Err("FS load requires integer type".into());
                 }
-                self.line("cbz x26, .fault");
-                self.imm(0, disp.unsigned_abs());
-                self.line(if *disp < 0 {
-                    "subs x0, x26, x0\nb.lo .fault"
-                } else {
-                    "adds x0, x26, x0\nb.cs .fault"
-                });
-                self.imm(1, u64::from(w / 8));
+                self.fs_address(*disp, w);
                 self.line("bl .map_read");
                 self.line(match w {
                     8 => "ldrb w0, [x0]",
@@ -944,7 +948,7 @@ pub fn emit_aarch64(p: &Program, android: bool) -> Result<String, String> {
     for (i, s) in p.segments.iter().enumerate() {
         let end = s.vaddr.checked_add(s.memsz).ok_or("segment overflow")?;
         total = total.checked_add(s.memsz).ok_or("memory size overflow")?;
-        if s.data.len() as u64 > s.memsz || s.memsz == 0 || s.flags & !7 != 0 {
+        if s.data.len() as u64 > s.memsz || s.memsz == 0 || s.flags & !7 != 0 || s.flags & 3 == 3 {
             return Err("invalid segment".into());
         }
         regions.push((s.vaddr, end, s.flags, format!(".segment_{i}")));

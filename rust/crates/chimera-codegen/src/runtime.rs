@@ -5,7 +5,9 @@ pub fn arity(service: &str) -> Option<usize> {
         "arch_prctl" => Some(2),
         "set_tid_address" => Some(1),
         "mmap_anon" => Some(6),
-        "poll_stdio" | "open_denied" | "ioctl_nontty" | "futex_wait_private" => Some(3),
+        "writev_stdio" | "poll_stdio" | "open_denied" | "ioctl_nontty" | "futex_wait_private" => {
+            Some(3)
+        }
         _ => None,
     }
 }
@@ -68,7 +70,9 @@ b.eq .tls_set
 mov x3, #0x1003
 cmp x0, x3
 b.ne .tls_invalid
-lsr x3, x1, #47
+adds x3, x1, #7
+b.cs .tls_fault
+lsr x3, x3, #47
 cbnz x3, .tls_fault
 mov x0, x1
 mov x1, #8
@@ -103,7 +107,9 @@ ret
 .service_set_tid_address:
 str x30, [sp, #-16]!
 mov x12, x0
-lsr x3, x0, #47
+adds x3, x0, #3
+b.cs .tid_fault
+lsr x3, x3, #47
 cbnz x3, .tid_fault
 cbz x0, .tid_commit
 mov x1, #4
@@ -119,29 +125,114 @@ mov x0, #-14
 ldr x30, [sp], #16
 ret
 .service_futex_wait_private:
+// Linux argument order: address, FUTEX_WAIT_PRIVATE, expected.
+// Only a nonblocking mismatch can complete in the single-thread model.
+cmp x1, #128
+b.ne .fault
 str x30, [sp, #-16]!
-cmp x0, #128
-b.ne .futex_invalid
-cbnz x2, .futex_invalid
-mov x4, x1
+mov w12, w2
 mov x1, #4
-bl .map_probe_read
-cbz x0, .futex_fault
+bl .map_read
 ldr w3, [x0]
-cmp w3, w4
-b.ne .futex_eagain
-// A matching wait would block forever in the admitted single-thread model.
-b .fault
-.futex_eagain:
+cmp w3, w12
+b.eq .fault
 mov x0, #-11
-b .futex_return
-.futex_invalid:
-mov x0, #-22
-b .futex_return
-.futex_fault:
-mov x0, #-14
-.futex_return:
 ldr x30, [sp], #16
+ret
+.service_writev_stdio:
+// Validate the whole request before a single host writev. 16 host iovecs
+// occupy sp..sp+255. No guest pointer is ever forwarded to the kernel.
+cmp x0, #1
+b.lo .writev_bad_fd
+cmp x0, #2
+b.hi .writev_bad_fd
+cmp x2, #16
+b.hi .writev_bad_count
+cbz x2, .writev_empty
+sub sp, sp, #272
+str x30, [sp, #256]
+mov x12, x0
+mov x13, x1
+lsl x14, x2, #4
+mov x0, x13
+mov x1, x14
+bl .map_probe_read
+cbz x0, .writev_fault
+mov x0, x13
+mov x1, x14
+bl .map_read
+mov x13, x0
+mov x15, #0
+mov x16, #0
+.writev_sum:
+ldr x1, [x13, #8]
+adds x15, x15, x1
+b.cs .writev_invalid
+cmp x15, #0x400000
+b.hi .writev_invalid
+add x13, x13, #16
+add x16, x16, #16
+cmp x16, x14
+b.lo .writev_sum
+sub x13, x13, x14
+mov x16, #0
+.writev_probe:
+add x3, x13, x16
+ldp x0, x1, [x3]
+cbz x1, .writev_next
+bl .map_probe_read
+cbz x0, .writev_fault
+.writev_next:
+add x16, x16, #16
+cmp x16, x14
+b.lo .writev_probe
+mov x16, #0
+.writev_map:
+add x3, x13, x16
+ldp x0, x1, [x3]
+cbnz x1, .writev_nonempty
+mov x0, #0
+b .writev_save
+.writev_nonempty:
+bl .map_read
+.writev_save:
+add x3, sp, x16
+stp x0, x1, [x3]
+add x16, x16, #16
+cmp x16, x14
+b.lo .writev_map
+add x3, x23, x15
+cmp x3, #0x400000
+b.hi .writev_budget
+mov x0, x12
+mov x1, sp
+lsr x2, x14, #4
+mov x8, #66
+svc #0
+cmp x0, x15
+b.ne .fault
+add x23, x23, x0
+b .writev_return
+.writev_fault:
+mov x0, #-14
+b .writev_return
+.writev_invalid:
+mov x0, #-22
+b .writev_return
+.writev_budget:
+mov x0, #-12
+.writev_return:
+ldr x30, [sp, #256]
+add sp, sp, #272
+ret
+.writev_bad_fd:
+mov x0, #-9
+ret
+.writev_bad_count:
+mov x0, #-22
+ret
+.writev_empty:
+mov x0, #0
 ret
 .service_poll_stdio:
 str x30, [sp, #-16]!
