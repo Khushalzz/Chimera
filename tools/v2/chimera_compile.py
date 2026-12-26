@@ -11,6 +11,7 @@ experimental flag and emit a loud warning.
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import hashlib
 import importlib.util
 import json
@@ -211,6 +212,7 @@ def compile_binary(
     allow_vector: bool = True,
     linux_runtime: bool = True,
     allow_unsupported_traps: bool = False,
+    permitted_dirs: tuple[str, ...] = (),
     emit_ir: Path | None = None,
     emit_asm: Path | None = None,
     keep_temps: bool = False,
@@ -227,8 +229,12 @@ def compile_binary(
         raise CompileError("output_exists", f"output already exists: {output_path} (pass --force to overwrite)")
     if not output_path.parent.is_dir():
         raise CompileError("output_invalid", f"output directory does not exist: {output_path.parent}")
+    if permitted_dirs and not linux_runtime:
+        raise CompileError("invalid_options", "--allow-dir requires the Linux runtime")
 
     fmt = detect_binary_format(input_path)
+    if permitted_dirs and fmt != "elf":
+        raise CompileError("invalid_options", "--allow-dir is only supported for ELF inputs")
     native = find_chimera_native(native_bin)
     compiler = find_target_compiler(target, api_level=api_level, explicit=cc)
 
@@ -248,6 +254,8 @@ def compile_binary(
                 guest_argv=guest_argv,
                 allow_unsupported_traps=allow_unsupported_traps,
             )
+            # Read-only host directories are a translation-time capability of the output binary.
+            program = dataclasses.replace(program, permitted_dirs=tuple(permitted_dirs))
             ir_schema.validate(program)
             if not raw_entry and linux_runtime and not specialize_argv:
                 from chimera.elf import load_supported_elf
@@ -322,6 +330,7 @@ def compile_binary(
         "target": target,
         "strict": not allow_unsupported_traps,
         "experimental_unsupported_traps": allow_unsupported_traps,
+        "permitted_dirs": list(permitted_dirs),
         "blocks": len(payload["blocks"]),
         "effects": sum(len(b["effects"]) for b in payload["blocks"]),
         "guest_trap_pcs": trap_pcs,
@@ -356,6 +365,13 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Experimental: emit terminal guest traps (exit 125) for unimplemented instructions/services",
     )
+    parser.add_argument(
+        "--allow-dir",
+        action="append",
+        default=[],
+        metavar="DIR",
+        help="Permit read-only guest file opens under absolute DIR (repeatable; fixed at translation time)",
+    )
     parser.add_argument("--emit-ir", type=Path, help="Save intermediate Chimera IR JSON to path")
     parser.add_argument("--emit-asm", type=Path, help="Save generated ARM64 assembly to path")
     parser.add_argument("--keep-temps", action="store_true", help="Preserve intermediate IR/S/o artifacts beside output")
@@ -381,6 +397,7 @@ def main(argv: list[str] | None = None) -> int:
             allow_vector=not args.no_vector,
             linux_runtime=not args.no_linux_runtime,
             allow_unsupported_traps=args.allow_unsupported_traps,
+            permitted_dirs=tuple(args.allow_dir),
             emit_ir=args.emit_ir,
             emit_asm=args.emit_asm,
             keep_temps=args.keep_temps,

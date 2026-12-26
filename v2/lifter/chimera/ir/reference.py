@@ -7,8 +7,37 @@ from ..elf import Segment,PF_R,PF_W
 from ..memory import GuestMemory,MemoryFault
 from ..virtual_linux_runtime import VirtualLinuxRuntime
 from ..virtual_linux_stdio import poll_stdio,open_denied,ioctl_nontty,writev_stdio
+from ..virtual_linux_files import VirtualFiles,stat_x86_64,read_cstr,iovecs,read_file,readv_scatter,MAX_IOVECS,MAX_READV,PATH_MAX
 from ..virtual_stdin import input_for_program
 class IRFault(ValueError):pass
+class IRUnimplemented(IRFault):
+    """An admitted-by-opt-in instruction or service was reached; distinct from guest faults."""
+def f80_eval(op,args):
+    """Evaluate an F80 effect through the pure-Python 80-bit module; returns unmasked outputs."""
+    from . import f80
+    pair=lambda i:f80.F80(args[i],args[i+1])
+    if op in ('add','sub','mul','div'):
+        r,exc=getattr(f80,'f80_'+op)(pair(0),pair(2),args[4]);return (r.se,r.m,exc)
+    if op in ('sqrt','round_to_int'):
+        r,exc=getattr(f80,'f80_'+op)(pair(0),args[2]);return (r.se,r.m,exc)
+    if op in ('rem','rem1'):
+        r,exc,cc=getattr(f80,'f80_'+op)(pair(0),pair(2));return (r.se,r.m,exc,cc)
+    if op=='scale':
+        r,exc=f80.f80_scale(pair(0),pair(2));return (r.se,r.m,exc)
+    if op=='cmp':return (f80.f80_cmp(pair(0),pair(2)),)
+    if op=='to_f32':
+        bits,exc=f80.f80_to_f32(pair(0),args[2]);return (bits,exc)
+    if op=='to_f64':
+        bits,exc=f80.f80_to_f64(pair(0),args[2]);return (bits,exc)
+    if op.startswith('to_i'):
+        width={'to_i16':16,'to_i32':32,'to_i64':64}[op]
+        value,exc=getattr(f80,'f80_'+op)(pair(0),args[2]);return (value&mask(width),exc)
+    if op.startswith('from_i'):
+        width={'from_i16':16,'from_i32':32,'from_i64':64}[op]
+        # Atom values are unsigned bit patterns; the conversion source is signed.
+        signed=args[0]-(1<<width) if args[0]>>(width-1) else args[0]
+        r=getattr(f80,'f80_'+op)(signed);return (r.se,r.m)
+    raise InvalidIR('unknown f80 operation')
 @dataclass(frozen=True,slots=True)
 class EvalResult:
     status:int
@@ -30,7 +59,7 @@ def alu_flags(op,width,lhs,rhs):
     flags={'zero':bool(z),'sign':bool(s),'parity':bool(p)}
     if op in ('add','sub'):flags.update({('carry' if op=='add' else 'borrow'):bool(c),'overflow':bool(o),'aux':bool(af)})
     return r,flags
-def evaluate(p:Program,*,max_steps:int=1000000,output_limit:int=4*1024*1024,stdin:bytes|None=None)->EvalResult:
+def evaluate(p:Program,*,max_steps:int=1000000,output_limit:int=4*1024*1024,stdin:bytes|None=None,files:dict[bytes,bytes]|None=None)->EvalResult:
     validate(p)
     virtual_input=input_for_program(p,stdin)
     if type(max_steps) is not int or max_steps<1 or type(output_limit) is not int or output_limit<0:raise ValueError('invalid execution budget')
@@ -46,6 +75,7 @@ def evaluate(p:Program,*,max_steps:int=1000000,output_limit:int=4*1024*1024,stdi
         size=len(p.stack.initial);mem.write(p.stack.top-size,p.stack.initial)
         stack_defined[-size:]=b'\x01'*size
     runtime=VirtualLinuxRuntime(mem) if p.linux_runtime else None
+    virtual_files=VirtualFiles(files,p.permitted_dirs)
     def read_reg(name,lsb,w):
         val,known=regs[name];field=mask(w)<<lsb
         if known&field!=field:raise IRFault(f'undefined guest register {name}')
@@ -193,6 +223,8 @@ def evaluate(p:Program,*,max_steps:int=1000000,output_limit:int=4*1024*1024,stdi
                 elif type(op) is VStoreQ:mem_store(atom(op.addr),8,int.from_bytes(vatom(op.src)[:8],'little'))
                 elif type(op) is VStoreD:mem_store(atom(op.addr),4,int.from_bytes(vatom(op.src)[:4],'little'))
                 elif type(op) is VStore:mem_store(vector_address(op.addr,op.alignment),16,int.from_bytes(vatom(op.src),'little'))
+                elif type(op) is F80:
+                    for v,x in zip(op.outs,f80_eval(op.op,[atom(a) for a in op.ins])):temps[v.id]=x&mask(v.ty)
                 else:raise AssertionError('unknown effect')
             t=b.terminator
             if type(t) is Goto:key=t.target
@@ -215,16 +247,42 @@ def evaluate(p:Program,*,max_steps:int=1000000,output_limit:int=4*1024*1024,stdi
                 advance(t.stack_reg);shadow.pop();key=target
             elif type(t) is Exit:return EvalResult(atom(t.status)&255,bytes(out),bytes(err),steps)
             elif type(t) is GuestTrap:raise IRFault('guest HLT trap')
+            elif type(t) is UnimplementedTrap:raise IRUnimplemented(f'unimplemented {t.kind} at guest 0x{t.pc:x}: {t.text}')
             elif type(t) is Syscall:
                 args=tuple(map(atom,t.args))
                 if t.service=='arch_prctl':result=runtime.arch_prctl(*args,store_bytes=store_bytes)
                 elif t.service=='set_tid_address':result=runtime.set_tid_address(*args)
                 elif t.service=='munmap':result=runtime.munmap(*args)
                 elif t.service=='mmap_anon':result=runtime.mmap_anon(*args)
-                elif t.service=='read':result=virtual_input.read_into(*args,store_bytes)
+                elif t.service=='open_permitted':
+                    try:path=read_cstr(mem_read,args[0],PATH_MAX);result=virtual_files.open_permitted(path,args[1]&0xffffffff,args[2])
+                    except MemoryFault:result=-14
+                elif t.service=='close':result=virtual_files.close(args[0])
+                elif t.service=='fadvise_nop':result=0 if virtual_files.is_open(args[0]) else -9
+                elif t.service=='lseek':result=virtual_files.lseek(args[0],args[1]-(1<<64) if args[1]>>63 else args[1],args[2])
+                elif t.service=='fstat':
+                    status=virtual_files.fstat(args[0])
+                    if status is None:result=-9
+                    else:
+                        try:store_bytes(args[1],status);result=0
+                        except MemoryFault:result=-14
+                elif t.service=='readv':
+                    fd,table,count=args
+                    if not 0<=count<=MAX_IOVECS:result=-22
+                    elif fd in (1,2) or not virtual_files.is_open(fd):result=-9
+                    else:
+                        try:
+                            pairs,total=iovecs(mem,table,count,read_bytes=mem_read,writable=True)
+                            payload=virtual_input.take(min(total,MAX_READV)) if fd==0 else virtual_files.read(fd,min(total,MAX_READV))
+                            readv_scatter(pairs,payload,store_bytes);result=len(payload)
+                        except MemoryFault:result=-14
+                elif t.service=='read':
+                    # fd 0 is the virtual stdin stream; opened files read at their own position.
+                    if args[0]!=0 and virtual_files.is_open(args[0]):result=read_file(virtual_files,*args,store_bytes)
+                    else:result=virtual_input.read_into(*args,store_bytes)
                 elif t.service=='poll_stdio':result=poll_stdio(mem,*args,read_bytes=mem_read,store_bytes=store_bytes)
                 elif t.service=='open_denied':result=open_denied(*args)
-                elif t.service=='ioctl_nontty':result=ioctl_nontty(*args)
+                elif t.service=='ioctl_nontty':result=ioctl_nontty(*args,is_open=virtual_files.is_open)
                 elif t.service=='sched_getaffinity':
                     # One virtual CPU. Never expose the host scheduling mask.
                     pid,size,addr=args
@@ -253,6 +311,8 @@ def evaluate(p:Program,*,max_steps:int=1000000,output_limit:int=4*1024*1024,stdi
                 for name in t.undef_flags:flags[name]=None
                 key=t.next
             else:raise AssertionError('unknown terminator')
+    except IRUnimplemented as exc:
+        message=str(exc);err.extend(('CHIMERA: '+message+'\n').encode());return EvalResult(124,bytes(out),bytes(err),steps,message)
     except IRFault as exc:
         message=str(exc);err.extend(('CHIMERA: '+message+'\n').encode());return EvalResult(125,bytes(out),bytes(err),steps,message)
 

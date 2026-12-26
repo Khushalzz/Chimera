@@ -228,7 +228,22 @@ class VStore:
     alignment:Literal[1,16]=1
 VECTOR_EFFECTS=(VReadReg,VWriteReg,VConst,VMovD,VExtractD,VMulUDQ,VUnpackLo32,VCmpGt32,VPandN,VXor,VAnd,VOr,VUnpackLo8,VShuffleLo16,VShuffle32,VLoad,VLoadQ,VStoreD,VStoreQ,VStore)
 VectorEffect=VReadReg|VWriteReg|VConst|VMovD|VExtractD|VMulUDQ|VUnpackLo32|VCmpGt32|VPandN|VLoadQ|VStoreQ|VStoreD|VXor|VAnd|VOr|VUnpackLo8|VShuffleLo16|VShuffle32|VLoad|VStore
-Effect=ReadReg|WriteReg|ReadFlag|WriteFlag|WriteFlagSelect|Alu|MulHigh|Div|Cast|BoolNot|Select|Load|FSLoad|FSStore|CheckTarget|Store|Push64|Pop64|VectorEffect
+# 80-bit x87 extended operations over (se:16, m:64) pairs; outs then ins.
+F80_SIGNATURES={
+ 'add':((16,64,8),(16,64,16,64,8)),'sub':((16,64,8),(16,64,16,64,8)),'mul':((16,64,8),(16,64,16,64,8)),'div':((16,64,8),(16,64,16,64,8)),
+ 'sqrt':((16,64,8),(16,64,8)),'round_to_int':((16,64,8),(16,64,8)),
+ 'rem':((16,64,8,8),(16,64,16,64)),'rem1':((16,64,8,8),(16,64,16,64)),'scale':((16,64,8),(16,64,16,64)),
+ 'cmp':((8,),(16,64,16,64)),
+ 'from_f32':((16,64),(32,)),'from_f64':((16,64),(64,)),'to_f32':((32,8),(16,64,8)),'to_f64':((64,8),(16,64,8)),
+ 'from_i16':((16,64),(16,)),'from_i32':((16,64),(32,)),'from_i64':((16,64),(64,)),
+ 'to_i16':((16,8),(16,64,8)),'to_i32':((32,8),(16,64,8)),'to_i64':((64,8),(16,64,8))}
+@dataclass(frozen=True,slots=True)
+class F80:
+    """x87 operation on (se,m) pairs; rm is the x87 RC field (0..3)."""
+    op:str
+    outs:tuple[Value,...]
+    ins:tuple[Atom,...]
+Effect=ReadReg|WriteReg|ReadFlag|WriteFlag|WriteFlagSelect|Alu|MulHigh|Div|Cast|BoolNot|Select|Load|FSLoad|FSStore|CheckTarget|Store|Push64|Pop64|VectorEffect|F80
 @dataclass(frozen=True,slots=True)
 class Goto:
     target:Key
@@ -268,7 +283,7 @@ class DynamicRet:
     stack_reg:str
 @dataclass(frozen=True,slots=True)
 class Syscall:
-    service:Literal['write','read','arch_prctl','set_tid_address','mmap_anon','munmap','poll_stdio','open_denied','ioctl_nontty','writev_stdio','sched_getaffinity','futex_wait_private']
+    service:Literal['write','read','arch_prctl','set_tid_address','mmap_anon','munmap','poll_stdio','open_denied','ioctl_nontty','writev_stdio','sched_getaffinity','futex_wait_private','lseek','open_permitted','close','readv','fstat','fadvise_nop']
     args:tuple[Atom,...]
     result_reg:str
     next:Key
@@ -282,7 +297,13 @@ class Exit:
 class GuestTrap:
     """Modeled user-mode HLT fault; never a host instruction."""
     pass
-Term=Goto|Branch|Call|Ret|LinkCall|LinkRet|DynamicCall|DynamicRet|Syscall|Exit|GuestTrap
+@dataclass(frozen=True,slots=True)
+class UnimplementedTrap:
+    """Opt-in terminal for an instruction or service this model lacks; never a guest HLT."""
+    kind:Literal['instruction','service']
+    pc:int
+    text:str
+Term=Goto|Branch|Call|Ret|LinkCall|LinkRet|DynamicCall|DynamicRet|Syscall|Exit|GuestTrap|UnimplementedTrap
 @dataclass(frozen=True,slots=True)
 class Block:
     key:Key
@@ -310,6 +331,8 @@ class Program:
     initial_vectors:tuple[tuple[str,bytes|None],...]=()
     # Explicit reference-only Linux synthetic service model.
     linux_runtime:bool=False
+    # Read-only host directories a guest may open: absolute, normalized, fixed at translation time.
+    permitted_dirs:tuple[str,...]=()
 
 def has_vector_ir(p:Program)->bool:
     return bool(p.vector_registers) or any(type(op) in VECTOR_EFFECTS for b in p.blocks for op in b.effects)
@@ -322,6 +345,9 @@ def validate(p:Program)->None:
     def key_ok(k):return type(k) is Key and uint(k.pc) and type(k.context) is tuple and len(k.context)<=MAX_CONTEXT and all(uint(x) for x in k.context)
     need(type(p) is Program,'expected Program')
     need(type(p.linux_runtime) is bool,'invalid Linux runtime opt-in')
+    need(type(p.permitted_dirs) is tuple and len(p.permitted_dirs)<=16 and len(set(p.permitted_dirs))==len(p.permitted_dirs) and (not p.permitted_dirs or p.linux_runtime),'invalid permitted directories')
+    for d in p.permitted_dirs:
+        need(type(d) is str and 1<len(d)<=4096 and d[0]=='/' and '\0' not in d and all(c not in ('','.','..') for c in d[1:].split('/')),'invalid permitted directory')
     need(type(p.registers) is tuple and 1<=len(p.registers)<=128,'register declaration bounds')
     regs={}
     for r in p.registers:
@@ -443,6 +469,12 @@ def validate(p:Program)->None:
             elif type(op) is VStoreQ:atom(op.addr,64);vatom(op.src)
             elif type(op) is VStoreD:atom(op.addr,64);vatom(op.src)
             elif type(op) is VStore:atom(op.addr,64);vatom(op.src);valign(op.alignment)
+            elif type(op) is F80:
+                signature=F80_SIGNATURES.get(op.op) if type(op.op) is str else None
+                need(signature is not None and type(op.outs) is tuple and type(op.ins) is tuple,'unknown or malformed f80 operation')
+                need(len(op.outs)==len(signature[0]) and len(op.ins)==len(signature[1]),'invalid f80 arity')
+                for v,bits in zip(op.outs,signature[0]):define(v,bits)
+                for a,bits in zip(op.ins,signature[1]):atom(a,bits)
             else:raise InvalidIR('unknown effect')
         t=b.terminator;ctx=b.key.context
         if type(t) is Goto:edge(t.target,ctx)
@@ -458,8 +490,9 @@ def validate(p:Program)->None:
             for target in t.allowed:edge(target,())
         elif type(t) is Syscall:
             services={'write':3,'read':3}
-            if p.linux_runtime:services.update(arch_prctl=2,set_tid_address=1,mmap_anon=6,munmap=2,poll_stdio=3,open_denied=3,ioctl_nontty=3,writev_stdio=3,sched_getaffinity=3,futex_wait_private=3)
+            if p.linux_runtime:services.update(arch_prctl=2,set_tid_address=1,mmap_anon=6,munmap=2,poll_stdio=3,open_denied=3,ioctl_nontty=3,writev_stdio=3,sched_getaffinity=3,futex_wait_private=3,lseek=3,open_permitted=3,close=1,readv=3,fstat=2,fadvise_nop=4)
             need(type(t.service) is str and t.service in services and type(t.args) is tuple and len(t.args)==services[t.service] and regs.get(t.result_reg)==64,'unsupported syscall')
+            if t.service=='open_permitted':need(bool(p.permitted_dirs),'open_permitted requires permitted directories')
             for a in t.args:atom(a,64)
             edge(t.next,ctx);seen={t.result_reg}
             need(type(t.set_regs) is tuple and type(t.undef_regs) is tuple and type(t.undef_flags) is tuple,'bad syscall effects')
@@ -469,4 +502,7 @@ def validate(p:Program)->None:
             need(all(f in FLAGS for f in t.undef_flags) and len(set(t.undef_flags))==len(t.undef_flags),'invalid flag clobber')
         elif type(t) is Exit:atom(t.status,64)
         elif type(t) is GuestTrap:need(p.linux_runtime and not b.effects,'invalid or disabled guest HLT trap')
+        elif type(t) is UnimplementedTrap:
+            # Only the opt-in trap policy emits this; strict lifting never admits it.
+            need(p.linux_runtime and not b.effects and type(t.kind) is str and t.kind in ('instruction','service') and uint(t.pc) and type(t.text) is str and 0<len(t.text)<=200,'invalid or disabled unimplemented trap')
         else:raise InvalidIR('unknown terminator')

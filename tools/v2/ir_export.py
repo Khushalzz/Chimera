@@ -124,6 +124,8 @@ def _effect(op):
         return {"op": "v_store_d", "addr": _atom(op.addr), "src": _vval(op.src)}
     if name == "VStore":
         return {"op": "v_store", "addr": _atom(op.addr), "src": _vval(op.src), "alignment": int(op.alignment)}
+    if name == "F80":
+        return {"op": "f80", "f80": op.op, "outs": [_val(v) for v in op.outs], "ins": [_atom(a) for a in op.ins]}
     raise TypeError(f"unsupported effect {name}")
 
 
@@ -160,6 +162,8 @@ def _term(t):
         return {"op": "exit", "status": _atom(t.status)}
     if name == "GuestTrap":
         return {"op": "guest_trap"}
+    if name == "UnimplementedTrap":
+        return {"op": "unimplemented_trap", "kind": t.kind, "pc": int(t.pc), "text": t.text}
     raise TypeError(f"unsupported terminator {name}")
 
 
@@ -186,6 +190,7 @@ def export_program(p) -> dict:
             [n, None if data is None else list(data)] for n, data in getattr(p, "initial_vectors", ())
         ],
         "linux_runtime": bool(getattr(p, "linux_runtime", False)),
+        "permitted_dirs": [d for d in getattr(p, "permitted_dirs", ())],
     }
 
 

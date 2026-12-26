@@ -16,8 +16,9 @@ def open_denied(path,flags,mode):
     """Explicit denial policy; never dereferences a guest path."""
     return EACCES
 
-def ioctl_nontty(fd,request,arg):
-    if fd not in (0,1,2):return EBADF
+def ioctl_nontty(fd,request,arg,is_open=lambda fd:fd in (0,1,2)):
+    # Standard descriptors and explicitly opened files exist but are never terminals.
+    if not is_open(fd):return EBADF
     if request!=TIOCGWINSZ:return EINVAL
     return ENOTTY
 
