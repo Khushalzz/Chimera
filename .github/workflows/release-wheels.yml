@@ -54,6 +54,9 @@ jobs:
           merge-multiple: true
       - name: Verify and upload wheels to the draft
         run: |
+          mac_wheel="chimera_exec-1.7.0-cp310-abi3-macosx_11_0_arm64.whl"
+          printf '%s  %s\n' e7a573e33b5499afc48b0cfc7fe5d6ab20a2b15918444a52ccd80342641614b2 "release-assets/$mac_wheel" | sha256sum --check --strict
+          cp "release-assets/$mac_wheel" wheels/
           python3 - <<'PYTHON'
           from email import message_from_bytes
           import os
@@ -69,6 +72,8 @@ jobs:
               platform_tag = wheel.stem.removeprefix(prefix)
               if platform_tag.startswith("manylinux_"):
                   platform = platform_tag.split("_", 3)[-1]
+              elif platform_tag.startswith("macosx_") and platform_tag.endswith("_arm64"):
+                  platform = "macos_arm64"
               else:
                   platform = platform_tag
               platforms.add(platform)
@@ -77,6 +82,6 @@ jobs:
                       archive.read(f"chimera_exec-{version}.dist-info/METADATA")
                   )
                   assert metadata["Version"] == version, wheel.name
-          assert len(wheels) == 3 and platforms == {"x86_64", "aarch64", "win_amd64"}, wheels
+          assert len(wheels) == 4 and platforms == {"x86_64", "aarch64", "win_amd64", "macos_arm64"}, wheels
           PYTHON
           gh release upload "$RELEASE_TAG" wheels/*.whl
