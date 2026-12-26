@@ -217,3 +217,18 @@ fn pe_import_scan_limit_preserves_base_metadata() {
     );
     assert_eq!(bounded.dependencies, None);
 }
+
+#[test]
+fn dos_reports_page_count_and_entry_registers() {
+    let mut bytes = fixture!("dos_mz_executable").to_vec();
+    let target = inspect_bytes(&bytes, &Limits::default()).unwrap();
+    let dos = target.details.dos.unwrap();
+    assert_eq!((dos.pages, dos.initial_cs, dos.initial_ip), (1, 3, 0x12));
+    assert_eq!(target.details.entry_point, Some(0x42));
+
+    let header_size = 65_536;
+    bytes.resize(header_size, 0);
+    bytes[8..10].copy_from_slice(&((header_size / 16) as u16).to_le_bytes());
+    let target = inspect_bytes(&bytes, &Limits::default()).unwrap();
+    assert_eq!(target.details.dos.unwrap().header_size, header_size as u32);
+}

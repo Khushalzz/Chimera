@@ -162,7 +162,10 @@ class RustOnlyFormatTests(_TempMixin, unittest.TestCase):
         self.assertEqual(spec.target_os, "dos")
         dos = spec.details["dos"]
         self.assertEqual(dos["header_paragraphs"], 4)
-        self.assertEqual(dos["pages"], 144)
+        self.assertEqual(dos["pages"], 1)
+        self.assertEqual(dos["initial_ip"], 0x12)
+        self.assertEqual(dos["initial_cs"], 0x03)
+        self.assertEqual(spec.details["entry_point"], 0x42)
         self.assertEqual(dos["pe_header_offset"], 64)
 
     def test_python_backend_still_rejects_wasm_and_dos(self):

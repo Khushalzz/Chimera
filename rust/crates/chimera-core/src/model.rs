@@ -402,7 +402,7 @@ pub struct DosDetails {
     pub header_paragraphs: u16,
     pub pages: u16,
     pub relocations: u16,
-    pub header_size: u16,
+    pub header_size: u32,
     pub initial_cs: u16,
     pub initial_ip: u16,
     pub initial_ss: u16,

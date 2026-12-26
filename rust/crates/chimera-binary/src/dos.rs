@@ -27,13 +27,13 @@ pub fn inspect(bytes: &[u8]) -> Result<TargetSpec> {
         return Err(ChimeraError::malformed("truncated DOS MZ header"));
     }
     let data = Bytes::new(bytes);
-    let pages = data.u16(2, true)?;
+    let pages = data.u16(4, true)?;
     let relocations = data.u16(6, true)?;
     let header_paragraphs = data.u16(8, true)?;
     let initial_ss = data.u16(14, true)?;
     let initial_sp = data.u16(16, true)?;
     let initial_cs = data.u16(22, true)?;
-    let initial_ip = data.u16(24, true)?;
+    let initial_ip = data.u16(20, true)?;
     let header_size = (header_paragraphs as usize)
         .checked_mul(16)
         .ok_or_else(|| ChimeraError::malformed("invalid DOS header size"))?;
@@ -68,7 +68,7 @@ pub fn inspect(bytes: &[u8]) -> Result<TargetSpec> {
                 header_paragraphs,
                 pages,
                 relocations,
-                header_size: header_size as u16,
+                header_size: header_size as u32,
                 initial_cs,
                 initial_ip,
                 initial_ss,

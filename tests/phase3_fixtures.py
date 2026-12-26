@@ -198,12 +198,12 @@ def wasm_component() -> bytes:
 
 
 def dos_mz_executable() -> bytes:
-    raw = bytearray(0x40)
+    raw = bytearray(0x100)
     raw[:2] = b"MZ"
     # e_cblp, e_cp, e_crlc, e_cparhdr, e_minalloc, e_maxalloc, e_ss
-    struct.pack_into("<7H", raw, 2, 0x90, 1, 0, 4, 0, 0xFFFF, 0)
+    struct.pack_into("<7H", raw, 2, len(raw), 1, 0, 4, 0, 0xFFFF, 0)
     struct.pack_into("<HH", raw, 16, 0xB8, 0)  # e_sp, e_csum
-    struct.pack_into("<HH", raw, 20, 0, 0)     # e_ip, e_cs
+    struct.pack_into("<HHH", raw, 20, 0x12, 0x03, 0x1C)  # e_ip, e_cs, e_lfarlc
     struct.pack_into("<I", raw, 60, 0x40)      # e_lfanew, no PE signature there
     return bytes(raw)
 
