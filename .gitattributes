@@ -1,0 +1,4 @@
+# GitHub Linguist display: emphasize Rust; exclude Python from language statistics.
+*.py linguist-detectable=false
+*.rs linguist-detectable=true
+archive/** linguist-detectable=false
