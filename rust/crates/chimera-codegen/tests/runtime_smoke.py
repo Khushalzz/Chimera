@@ -22,13 +22,16 @@ def check_result(expected):
                  expected=expected % (1 << 64))]
 
 
-def probe(name, service, expected, *, effects=(), data=b'', output=b'', trap=False):
+def probe(name, service, expected, *, effects=(), data=b'', output=b'', trap=False, prefix=()):
     p = dict(registers=[dict(name='rax', width=64)], linux_runtime=True,
              segments=[dict(vaddr=4096, data=list(data), memsz=128, flags=6)],
              stack=dict(base=8192, size=128), entry=dict(pc=1),
              blocks=[dict(key=dict(pc=1), effects=[], terminator=service),
                      dict(key=dict(pc=2), effects=check_result(expected) + list(effects),
                           terminator=dict(op='exit', status=const(0)))])
+    for block in reversed(prefix):
+        p['blocks'].insert(0, block)
+        p['entry'] = block['key']
     with tempfile.TemporaryDirectory() as root:
         src = Path(root) / 'input.json'
         exe = Path(root) / 'arm64'
@@ -79,3 +82,13 @@ if __name__ == '__main__':
                           lhs=const(-1, w), rhs=const(-1, w))
         effects[-1]['expected'] = (1 << w) - 2
         probe(f'unsigned MUL high {w}', call('writev_stdio', 1, 0, 0), 0, effects=effects)
+
+    arena = 0x600000000000
+    first = dict(key=dict(pc=0), effects=[], terminator=call('mmap_anon', 0, 4096, 3, 34, -1, 0, next_pc=1))
+    cross = [dict(op='store', addr=const(arena + 4092), src=const(42)),
+             dict(op='load', addr=const(arena + 4092), out=dict(id=2, ty=64)),
+             dict(op='check_target', src=dict(k='value', id=2, ty=64), expected=42)]
+    probe('mmap spans pages', call('mmap_anon', 0, 4097, 3, 34, -1, 0), arena, effects=cross)
+    for op in cross[:2]:
+        probe('mmap cross-region ' + op['op'], call('mmap_anon', 0, 1, 3, 34, -1, 0),
+              arena + 4096, effects=[op], trap=True, prefix=[first])

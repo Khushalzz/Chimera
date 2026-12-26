@@ -53,6 +53,15 @@ cmp x4, x3
 b.hi .mmap_full
 movz x0, #0x6000, lsl #32
 add x0, x0, x28
+adrp x5, .arena_ends
+add x5, x5, :lo12:.arena_ends
+lsr x6, x28, #12
+lsr x7, x4, #12
+.mmap_mark_page:
+str w4, [x5, x6, lsl #2]
+add x6, x6, #1
+cmp x6, x7
+b.lo .mmap_mark_page
 mov x28, x4
 ret
 .mmap_invalid:

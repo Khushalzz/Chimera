@@ -1046,7 +1046,26 @@ pub fn emit_aarch64(p: &Program, android: bool) -> Result<String, String> {
         }
         if p.linux_runtime && !helper.starts_with("stack") {
             e.imm(3, runtime::ARENA_BASE);
-            e.line(format!("cmp x0, x3\nb.lo {failure}\nadd x4, x3, x28\ncmp x2, x4\nb.hi {failure}\nsub x0, x0, x3\nadrp x3, .arena\nadd x3, x3, :lo12:.arena\nadd x0, x0, x3\nret"));
+            // Each page stores the exclusive arena offset of its own
+            // allocation. Adjacent mmap results are distinct guest objects.
+            e.line(format!(
+                "cmp x0, x3
+b.lo {failure}
+sub x0, x0, x3
+cmp x0, x28
+b.hs {failure}
+sub x2, x2, x3
+lsr x4, x0, #12
+adrp x3, .arena_ends
+add x3, x3, :lo12:.arena_ends
+ldr w4, [x3, x4, lsl #2]
+cmp x2, x4
+b.hi {failure}
+adrp x3, .arena
+add x3, x3, :lo12:.arena
+add x0, x0, x3
+ret"
+            ));
         }
         if probe {
             e.line(format!("{failure}:\nmov x0, #0\nret"));
@@ -1071,6 +1090,12 @@ pub fn emit_aarch64(p: &Program, android: bool) -> Result<String, String> {
             0
         }
     ));
+    if p.linux_runtime {
+        e.line(format!(
+            ".arena_ends: .zero {}",
+            (runtime::ARENA_SIZE >> 12) * 4
+        ));
+    }
     e.line(".data\n.p2align 4");
     for (i, s) in p.segments.iter().enumerate() {
         e.line(format!(".segment_{i}:"));
