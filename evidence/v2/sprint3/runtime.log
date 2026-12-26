@@ -1,0 +1,38 @@
+PASS TLS roundtrip
+PASS TLS out of bounds
+PASS futex unaligned
+PASS futex mismatch
+PASS futex match
+PASS futex undefined
+PASS futex unsupported operation
+PASS writev ordered
+PASS writev no partial output
+PASS writev overflow first
+PASS writev undefined table
+PASS masked ASR 32
+PASS unsigned MUL high 32
+PASS masked ASR 64
+PASS unsigned MUL high 64
+PASS mmap spans pages
+PASS mmap cross-region store
+PASS mmap cross-region load
+PASS affinity mask
+PASS affinity invalid pid
+PASS affinity short buffer
+PASS affinity odd size
+PASS affinity unmapped
+PASS munmap invalid 0x5ffffffff000 / 1
+PASS munmap invalid 0x600000000001 / 1
+PASS munmap invalid 0x600000000000 / 0
+PASS munmap invalid 0x600000000000 / -1
+PASS munmap invalid 0x600000fff000 / 4097
+PASS munmap invalid 0x600001000000 / 1
+PASS munmap entire hole
+PASS munmap both fragments
+PASS munmap load 8188
+PASS munmap load 8192
+PASS munmap load 12280
+PASS munmap overlap hole
+PASS munmap no reuse
+PASS munmap trimmed long read
+PASS munmap probe hole

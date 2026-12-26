@@ -1,0 +1,205 @@
+{
+  "command": [
+    "tools/v2/verify_musl_native.py",
+    "--elf",
+    "build/sprint2/musl-argv-original",
+    "--out",
+    "build/s3/argv-2",
+    "--allow-unsupported-traps",
+    "--ndk-cc",
+    "build/sprint2/android-ndk-r30/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android28-clang"
+  ],
+  "platform": "Linux-6.6.87.2-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+  "revision": "a2aa9f76e518c591794123ff0f58d75d0414e939",
+  "qemu": "qemu-aarch64 version 8.2.2 (Debian 1:8.2.2+ds-0ubuntu1.20)",
+  "input_sha256": "bd05af282a2e6efa76b4430d41f40ab0368d812d367b5a7e8933b0c487fa5152",
+  "blocks": 22442,
+  "cases": [
+    {
+      "argv": [],
+      "stdin": "",
+      "x86": {
+        "status": 91,
+        "stdout": "",
+        "stderr": "756e657870656374656420617267632f617267760a"
+      },
+      "reference": {
+        "status": 91,
+        "stdout": "",
+        "stderr": "756e657870656374656420617267632f617267760a"
+      },
+      "fault": null,
+      "arm64": {
+        "status": 91,
+        "stdout": "",
+        "stderr": "756e657870656374656420617267632f617267760a"
+      },
+      "steps": 4704,
+      "passed": true
+    },
+    {
+      "argv": [
+        "hello"
+      ],
+      "stdin": "",
+      "x86": {
+        "status": 91,
+        "stdout": "",
+        "stderr": "756e657870656374656420617267632f617267760a"
+      },
+      "reference": {
+        "status": 91,
+        "stdout": "",
+        "stderr": "756e657870656374656420617267632f617267760a"
+      },
+      "fault": null,
+      "arm64": {
+        "status": 91,
+        "stdout": "",
+        "stderr": "756e657870656374656420617267632f617267760a"
+      },
+      "steps": 4704,
+      "passed": true
+    },
+    {
+      "argv": [
+        "world"
+      ],
+      "stdin": "4100420a",
+      "x86": {
+        "status": 91,
+        "stdout": "",
+        "stderr": "756e657870656374656420617267632f617267760a"
+      },
+      "reference": {
+        "status": 91,
+        "stdout": "",
+        "stderr": "756e657870656374656420617267632f617267760a"
+      },
+      "fault": null,
+      "arm64": {
+        "status": 91,
+        "stdout": "",
+        "stderr": "756e657870656374656420617267632f617267760a"
+      },
+      "steps": 4704,
+      "passed": true
+    },
+    {
+      "argv": [
+        ""
+      ],
+      "stdin": "",
+      "x86": {
+        "status": 91,
+        "stdout": "",
+        "stderr": "756e657870656374656420617267632f617267760a"
+      },
+      "reference": {
+        "status": 91,
+        "stdout": "",
+        "stderr": "756e657870656374656420617267632f617267760a"
+      },
+      "fault": null,
+      "arm64": {
+        "status": 91,
+        "stdout": "",
+        "stderr": "756e657870656374656420617267632f617267760a"
+      },
+      "steps": 4704,
+      "passed": true
+    },
+    {
+      "argv": [
+        "hello world",
+        "--literal"
+      ],
+      "stdin": "6c696e652074776f0a",
+      "x86": {
+        "status": 37,
+        "stdout": "617267633d337c68656c6c6f20776f726c647c2d2d6c69746572616c0a",
+        "stderr": "66697874757265207374646572720a"
+      },
+      "reference": {
+        "status": 37,
+        "stdout": "617267633d337c68656c6c6f20776f726c647c2d2d6c69746572616c0a",
+        "stderr": "66697874757265207374646572720a"
+      },
+      "fault": null,
+      "arm64": {
+        "status": 37,
+        "stdout": "617267633d337c68656c6c6f20776f726c647c2d2d6c69746572616c0a",
+        "stderr": "66697874757265207374646572720a"
+      },
+      "steps": 20990,
+      "passed": true
+    },
+    {
+      "argv": [
+        "\u03c0",
+        "second",
+        "third"
+      ],
+      "stdin": "78797a",
+      "x86": {
+        "status": 91,
+        "stdout": "",
+        "stderr": "756e657870656374656420617267632f617267760a"
+      },
+      "reference": {
+        "status": 91,
+        "stdout": "",
+        "stderr": "756e657870656374656420617267632f617267760a"
+      },
+      "fault": null,
+      "arm64": {
+        "status": 91,
+        "stdout": "",
+        "stderr": "756e657870656374656420617267632f617267760a"
+      },
+      "steps": 4704,
+      "passed": true
+    }
+  ],
+  "trap_pcs": [
+    "0x10029ff",
+    "0x1002a1f",
+    "0x1002d3a",
+    "0x1003a59",
+    "0x1005275",
+    "0x10052c5",
+    "0x100568f"
+  ],
+  "physical_android": false,
+  "linux": {
+    "status": 0,
+    "stdout": "636f6d70696c656420323234343220495220626c6f636b7320746f206275696c642f73332f617267762d322f6c696e75782d61726d36342028616172636836342d6c696e75782d6d75736c293b20527573742041524d3634206261636b656e642c206e6f2067656e65726174656420430a",
+    "stderr": "",
+    "path": "build/s3/argv-2/linux-arm64",
+    "sha256": "163a9fe9d737e6fdbf26a1fb9a809ee22fc7f7fb09b097fbd8867515690a51b8"
+  },
+  "android": {
+    "status": 0,
+    "stdout": "636f6d70696c656420323234343220495220626c6f636b7320746f206275696c642f73332f617267762d322f616e64726f69642d61726d36342028616172636836342d6c696e75782d616e64726f6964293b20527573742041524d3634206261636b656e642c206e6f2067656e65726174656420430a",
+    "stderr": "",
+    "path": "build/s3/argv-2/android-arm64",
+    "sha256": "e127f62dc482d02d9f050d7d4a94a2d966f902394fe6665a79a5fda489abd4e3"
+  },
+  "rejected": [
+    {
+      "reason": "count",
+      "status": 125,
+      "stdout": "",
+      "stderr": "4348494d4552413a206e61746976652072756e74696d65206661756c740a",
+      "passed": true
+    },
+    {
+      "reason": "bytes",
+      "status": 125,
+      "stdout": "",
+      "stderr": "4348494d4552413a206e61746976652072756e74696d65206661756c740a",
+      "passed": true
+    }
+  ],
+  "passed": true
+}

@@ -1,0 +1,200 @@
+{
+  "command": [
+    "tools/v2/verify_musl_native.py",
+    "--elf",
+    "build/sprint2/musl-string/libc-string-original-x86",
+    "--out",
+    "build/s3/string-2",
+    "--ndk-cc",
+    "build/sprint2/android-ndk-r30/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android28-clang"
+  ],
+  "platform": "Linux-6.6.87.2-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+  "revision": "a2aa9f76e518c591794123ff0f58d75d0414e939",
+  "qemu": "qemu-aarch64 version 8.2.2 (Debian 1:8.2.2+ds-0ubuntu1.20)",
+  "input_sha256": "5a92e886364bf2c0dd77a8c1f57195a14f3e8df8fc74946b47b75f8375a2bd82",
+  "blocks": 651,
+  "cases": [
+    {
+      "argv": [],
+      "stdin": "",
+      "x86": {
+        "status": 2,
+        "stdout": "",
+        "stderr": ""
+      },
+      "reference": {
+        "status": 2,
+        "stdout": "",
+        "stderr": ""
+      },
+      "fault": null,
+      "arm64": {
+        "status": 2,
+        "stdout": "",
+        "stderr": ""
+      },
+      "steps": 4448,
+      "passed": true
+    },
+    {
+      "argv": [
+        "hello"
+      ],
+      "stdin": "",
+      "x86": {
+        "status": 0,
+        "stdout": "68656c6c6f",
+        "stderr": ""
+      },
+      "reference": {
+        "status": 0,
+        "stdout": "68656c6c6f",
+        "stderr": ""
+      },
+      "fault": null,
+      "arm64": {
+        "status": 0,
+        "stdout": "68656c6c6f",
+        "stderr": ""
+      },
+      "steps": 5236,
+      "passed": true
+    },
+    {
+      "argv": [
+        "world"
+      ],
+      "stdin": "4100420a",
+      "x86": {
+        "status": 3,
+        "stdout": "776f726c64",
+        "stderr": ""
+      },
+      "reference": {
+        "status": 3,
+        "stdout": "776f726c64",
+        "stderr": ""
+      },
+      "fault": null,
+      "arm64": {
+        "status": 3,
+        "stdout": "776f726c64",
+        "stderr": ""
+      },
+      "steps": 4931,
+      "passed": true
+    },
+    {
+      "argv": [
+        ""
+      ],
+      "stdin": "",
+      "x86": {
+        "status": 3,
+        "stdout": "",
+        "stderr": ""
+      },
+      "reference": {
+        "status": 3,
+        "stdout": "",
+        "stderr": ""
+      },
+      "fault": null,
+      "arm64": {
+        "status": 3,
+        "stdout": "",
+        "stderr": ""
+      },
+      "steps": 4826,
+      "passed": true
+    },
+    {
+      "argv": [
+        "hello world",
+        "--literal"
+      ],
+      "stdin": "6c696e652074776f0a",
+      "x86": {
+        "status": 2,
+        "stdout": "",
+        "stderr": ""
+      },
+      "reference": {
+        "status": 2,
+        "stdout": "",
+        "stderr": ""
+      },
+      "fault": null,
+      "arm64": {
+        "status": 2,
+        "stdout": "",
+        "stderr": ""
+      },
+      "steps": 4448,
+      "passed": true
+    },
+    {
+      "argv": [
+        "\u03c0",
+        "second",
+        "third"
+      ],
+      "stdin": "78797a",
+      "x86": {
+        "status": 2,
+        "stdout": "",
+        "stderr": ""
+      },
+      "reference": {
+        "status": 2,
+        "stdout": "",
+        "stderr": ""
+      },
+      "fault": null,
+      "arm64": {
+        "status": 2,
+        "stdout": "",
+        "stderr": ""
+      },
+      "steps": 4448,
+      "passed": true
+    }
+  ],
+  "trap_pcs": [
+    "0x10017ee",
+    "0x100180e",
+    "0x1001b29"
+  ],
+  "physical_android": false,
+  "linux": {
+    "status": 0,
+    "stdout": "636f6d70696c65642036353120495220626c6f636b7320746f206275696c642f73332f737472696e672d322f6c696e75782d61726d36342028616172636836342d6c696e75782d6d75736c293b20527573742041524d3634206261636b656e642c206e6f2067656e65726174656420430a",
+    "stderr": "",
+    "path": "build/s3/string-2/linux-arm64",
+    "sha256": "cc1313a6612abb8d23ebac15f4b3d50698de93a7a5176aff92925b92d9160fe0"
+  },
+  "android": {
+    "status": 0,
+    "stdout": "636f6d70696c65642036353120495220626c6f636b7320746f206275696c642f73332f737472696e672d322f616e64726f69642d61726d36342028616172636836342d6c696e75782d616e64726f6964293b20527573742041524d3634206261636b656e642c206e6f2067656e65726174656420430a",
+    "stderr": "",
+    "path": "build/s3/string-2/android-arm64",
+    "sha256": "a09eddfb6a0ca291c88d350087aabcc531ef5503bc3bad695fe717dcaabb27a1"
+  },
+  "rejected": [
+    {
+      "reason": "count",
+      "status": 125,
+      "stdout": "",
+      "stderr": "4348494d4552413a206e61746976652072756e74696d65206661756c740a",
+      "passed": true
+    },
+    {
+      "reason": "bytes",
+      "status": 125,
+      "stdout": "",
+      "stderr": "4348494d4552413a206e61746976652072756e74696d65206661756c740a",
+      "passed": true
+    }
+  ],
+  "passed": true
+}

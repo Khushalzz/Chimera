@@ -1,0 +1,591 @@
+{
+  "command": [
+    "tools/v2/verify_arithmetic.py",
+    "build/s3/math1"
+  ],
+  "revision": "a2aa9f76e518c591794123ff0f58d75d0414e939",
+  "order": [
+    "x86",
+    "Python",
+    "Rust",
+    "C-UBSan",
+    "ARM64-QEMU"
+  ],
+  "cases": [
+    {
+      "name": "div16",
+      "passed": true,
+      "codes": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "input_sha256": "94051198f176bd4c3243f2e6d9c41030aad0b3b43570a01dad351d456a82c995",
+      "arm_sha256": "c99a5ac9462223d964c151bb0bf5752a92f2039bfa9897bfedbbdfc6a98b6af2",
+      "stdout_sha256": [
+        "64efea44a72acdec9325087cd0fd89576025eed345820e170a568443d016edc3",
+        "64efea44a72acdec9325087cd0fd89576025eed345820e170a568443d016edc3",
+        "64efea44a72acdec9325087cd0fd89576025eed345820e170a568443d016edc3",
+        "64efea44a72acdec9325087cd0fd89576025eed345820e170a568443d016edc3",
+        "64efea44a72acdec9325087cd0fd89576025eed345820e170a568443d016edc3"
+      ],
+      "fault": null,
+      "rust_fault": null,
+      "bytes": 304
+    },
+    {
+      "name": "div16-fault-0",
+      "passed": true,
+      "codes": [
+        -8,
+        125,
+        125,
+        125,
+        125
+      ],
+      "input_sha256": "350fb19904025d2c54c5acfd4fd1de50ad32c258516a78350006e956d039ffde",
+      "arm_sha256": "deb20e4d52e48041ca13da73355f248ac6640830e04970e6543093ebd869a8d0",
+      "stdout_sha256": [
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      ],
+      "fault": "guest divide error: zero divisor",
+      "rust_fault": "guest divide error",
+      "bytes": 0
+    },
+    {
+      "name": "div16-fault-1",
+      "passed": true,
+      "codes": [
+        -8,
+        125,
+        125,
+        125,
+        125
+      ],
+      "input_sha256": "0d4b2a1ce439b95147da5646fab348761b955d889dfcb6d250bb3d00a6bfe95a",
+      "arm_sha256": "e17c5575deefc7d9f74bd8da507817c7dc40884b77489ea165fdfe75adf934e0",
+      "stdout_sha256": [
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      ],
+      "fault": "guest divide error: quotient overflow",
+      "rust_fault": "guest divide error",
+      "bytes": 0
+    },
+    {
+      "name": "idiv16",
+      "passed": true,
+      "codes": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "input_sha256": "0738c5c02773ffe1228a9e3b2080a7651a9f95c4db79a4e5bebbcf98cc2e18a1",
+      "arm_sha256": "6e4356e6a8c02eee53112321bcccf4963e9070ded9ff8ee5ff3faa3bd205c5ff",
+      "stdout_sha256": [
+        "1f6301dae77efcbf77d08b27f1f0c4557e0212ca15e2ead7d6759f05f9315a04",
+        "1f6301dae77efcbf77d08b27f1f0c4557e0212ca15e2ead7d6759f05f9315a04",
+        "1f6301dae77efcbf77d08b27f1f0c4557e0212ca15e2ead7d6759f05f9315a04",
+        "1f6301dae77efcbf77d08b27f1f0c4557e0212ca15e2ead7d6759f05f9315a04",
+        "1f6301dae77efcbf77d08b27f1f0c4557e0212ca15e2ead7d6759f05f9315a04"
+      ],
+      "fault": null,
+      "rust_fault": null,
+      "bytes": 320
+    },
+    {
+      "name": "idiv16-fault-0",
+      "passed": true,
+      "codes": [
+        -8,
+        125,
+        125,
+        125,
+        125
+      ],
+      "input_sha256": "7f54b5300f9d6081aa29319186053c3b60e6b1a35daae119a08c944a82b22c38",
+      "arm_sha256": "a148c09f5cf8c36e62b97fcd454789f2a0584bcaac1e1fb5216764867b64b901",
+      "stdout_sha256": [
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      ],
+      "fault": "guest divide error: zero divisor",
+      "rust_fault": "guest divide error",
+      "bytes": 0
+    },
+    {
+      "name": "idiv16-fault-1",
+      "passed": true,
+      "codes": [
+        -8,
+        125,
+        125,
+        125,
+        125
+      ],
+      "input_sha256": "39afd8f8e877d99297b1b3be522a8cca57e8b12c4f3b59c6c68148aeb0b71aed",
+      "arm_sha256": "e80035bcedcf0f1ffc859c5a60769494d16a8d2b75bd6b0f4a2e4260c17c7cb5",
+      "stdout_sha256": [
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      ],
+      "fault": "guest divide error: quotient overflow",
+      "rust_fault": "guest divide error",
+      "bytes": 0
+    },
+    {
+      "name": "idiv16-fault-2",
+      "passed": true,
+      "codes": [
+        -8,
+        125,
+        125,
+        125,
+        125
+      ],
+      "input_sha256": "e94ed1f233deb94a1fc41042fe7c4c9a9545a809a2f3d2428ca7bcdf1cfa9ea1",
+      "arm_sha256": "025f75fcdf9f23e875197401dfea8f51dffd1c66a4c74ebbbd37a1d60d41b368",
+      "stdout_sha256": [
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      ],
+      "fault": "guest divide error: quotient overflow",
+      "rust_fault": "guest divide error",
+      "bytes": 0
+    },
+    {
+      "name": "idiv16-fault-3",
+      "passed": true,
+      "codes": [
+        -8,
+        125,
+        125,
+        125,
+        125
+      ],
+      "input_sha256": "0538c7e077f952eaf8cfb737870895b13de0cf701fa178dfbb917c7e79f271e1",
+      "arm_sha256": "40044148584585f312a59abe9faf7e1198bd7a684bdf57e3b853cee219b25d3b",
+      "stdout_sha256": [
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      ],
+      "fault": "guest divide error: overflow",
+      "rust_fault": "guest divide error",
+      "bytes": 0
+    },
+    {
+      "name": "div32",
+      "passed": true,
+      "codes": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "input_sha256": "482cabc19bfaa34b78532e25b87db5940fdd79f18fa0a32bf99bd015acbb1688",
+      "arm_sha256": "7d9be876c46d16dc106a62e67e75a7ac79cbe1be3d843bf5eeb52ee5b311b1fc",
+      "stdout_sha256": [
+        "9164d79f35775b143b874ac371019104657a2cea81768f906564db5179d47c37",
+        "9164d79f35775b143b874ac371019104657a2cea81768f906564db5179d47c37",
+        "9164d79f35775b143b874ac371019104657a2cea81768f906564db5179d47c37",
+        "9164d79f35775b143b874ac371019104657a2cea81768f906564db5179d47c37",
+        "9164d79f35775b143b874ac371019104657a2cea81768f906564db5179d47c37"
+      ],
+      "fault": null,
+      "rust_fault": null,
+      "bytes": 304
+    },
+    {
+      "name": "div32-fault-0",
+      "passed": true,
+      "codes": [
+        -8,
+        125,
+        125,
+        125,
+        125
+      ],
+      "input_sha256": "b1f9bd3dd64cf746ad517f04ee4c6a93d523fe05f984dcb4767d2891f860013a",
+      "arm_sha256": "1d5a102bbb1b980e64b81dae058697e05ad64b8d30d9b49db30640a704fe39cb",
+      "stdout_sha256": [
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      ],
+      "fault": "guest divide error: zero divisor",
+      "rust_fault": "guest divide error",
+      "bytes": 0
+    },
+    {
+      "name": "div32-fault-1",
+      "passed": true,
+      "codes": [
+        -8,
+        125,
+        125,
+        125,
+        125
+      ],
+      "input_sha256": "c4ba39751242eac87eca37749562cd93a9d395b30a79cbc1a246d5d690039a70",
+      "arm_sha256": "e023a620e94af5ce2b6edcf851c5c7bd658ad3846fa93f649e4d43ef237fc5d9",
+      "stdout_sha256": [
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      ],
+      "fault": "guest divide error: quotient overflow",
+      "rust_fault": "guest divide error",
+      "bytes": 0
+    },
+    {
+      "name": "idiv32",
+      "passed": true,
+      "codes": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "input_sha256": "4ba8ee69d6e950d96cfa798aac38b473717d7b11ff811fd0442d8cb1c4cc51d7",
+      "arm_sha256": "c02ad8f827005982f9cb63dfb7cd24907cbbc22e1576c31191317e6063f6801b",
+      "stdout_sha256": [
+        "1320abbd064ef5fe04617208e623217cdbad82f7fddd8dc70353490e57a89d23",
+        "1320abbd064ef5fe04617208e623217cdbad82f7fddd8dc70353490e57a89d23",
+        "1320abbd064ef5fe04617208e623217cdbad82f7fddd8dc70353490e57a89d23",
+        "1320abbd064ef5fe04617208e623217cdbad82f7fddd8dc70353490e57a89d23",
+        "1320abbd064ef5fe04617208e623217cdbad82f7fddd8dc70353490e57a89d23"
+      ],
+      "fault": null,
+      "rust_fault": null,
+      "bytes": 320
+    },
+    {
+      "name": "idiv32-fault-0",
+      "passed": true,
+      "codes": [
+        -8,
+        125,
+        125,
+        125,
+        125
+      ],
+      "input_sha256": "712d0bda26f6332a66f79d7bf1e89b3ed60140c80454cb3aa898073df11b1ab4",
+      "arm_sha256": "d1d03ac57b3bbe8671414ad7b5e6fcdaad93891fc0fc682df36514c920c964a6",
+      "stdout_sha256": [
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      ],
+      "fault": "guest divide error: zero divisor",
+      "rust_fault": "guest divide error",
+      "bytes": 0
+    },
+    {
+      "name": "idiv32-fault-1",
+      "passed": true,
+      "codes": [
+        -8,
+        125,
+        125,
+        125,
+        125
+      ],
+      "input_sha256": "c10636d831c06c663e5ea3a648068eed07c61f4c846aa2e7c53b0d26e84deaf2",
+      "arm_sha256": "a97b3265f5c84e75ab8f4cb9349895c92310d744a898ca113b0b83eab3ee6e39",
+      "stdout_sha256": [
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      ],
+      "fault": "guest divide error: quotient overflow",
+      "rust_fault": "guest divide error",
+      "bytes": 0
+    },
+    {
+      "name": "idiv32-fault-2",
+      "passed": true,
+      "codes": [
+        -8,
+        125,
+        125,
+        125,
+        125
+      ],
+      "input_sha256": "74a1442ab324a86109d0ea77afae16af8de9f970cbe8b31c21ead12d8c8d6c25",
+      "arm_sha256": "69c9719d27f61e39a733e9c7a2e6eb58688e9c809dcb77f59cb0b7d5e7d9ddbe",
+      "stdout_sha256": [
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      ],
+      "fault": "guest divide error: quotient overflow",
+      "rust_fault": "guest divide error",
+      "bytes": 0
+    },
+    {
+      "name": "idiv32-fault-3",
+      "passed": true,
+      "codes": [
+        -8,
+        125,
+        125,
+        125,
+        125
+      ],
+      "input_sha256": "c9b4fbf3a48ee6cf49e8ec076fe1585c77cae820d195e6eccdeaca8067369b16",
+      "arm_sha256": "a486c9321540e7e5ece07a5d3941d6ecb5cc46fa2baa152e605dcc9466271a6b",
+      "stdout_sha256": [
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      ],
+      "fault": "guest divide error: overflow",
+      "rust_fault": "guest divide error",
+      "bytes": 0
+    },
+    {
+      "name": "div64",
+      "passed": true,
+      "codes": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "input_sha256": "1ececb6bd36d4599685e58fe86cbc5573c87f60ffad41964abe3cf082b1df327",
+      "arm_sha256": "0800495cdb51bfcc2d25e47ab105d19799cdf42bbc4e5bfb1e9eac80556578e2",
+      "stdout_sha256": [
+        "0fe3606e9b4e8764f7f2904ff394b0e11f878a71be8500e8983acaa696ebdc1f",
+        "0fe3606e9b4e8764f7f2904ff394b0e11f878a71be8500e8983acaa696ebdc1f",
+        "0fe3606e9b4e8764f7f2904ff394b0e11f878a71be8500e8983acaa696ebdc1f",
+        "0fe3606e9b4e8764f7f2904ff394b0e11f878a71be8500e8983acaa696ebdc1f",
+        "0fe3606e9b4e8764f7f2904ff394b0e11f878a71be8500e8983acaa696ebdc1f"
+      ],
+      "fault": null,
+      "rust_fault": null,
+      "bytes": 304
+    },
+    {
+      "name": "div64-fault-0",
+      "passed": true,
+      "codes": [
+        -8,
+        125,
+        125,
+        125,
+        125
+      ],
+      "input_sha256": "0d41db6706ecb47821443f0d30f40ce692797f093fa6367f28f1716978225576",
+      "arm_sha256": "24b9eab538019c9151a10682dd7cd1af78ba6d177d3182189522fd3a16c06083",
+      "stdout_sha256": [
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      ],
+      "fault": "guest divide error: zero divisor",
+      "rust_fault": "guest divide error",
+      "bytes": 0
+    },
+    {
+      "name": "div64-fault-1",
+      "passed": true,
+      "codes": [
+        -8,
+        125,
+        125,
+        125,
+        125
+      ],
+      "input_sha256": "bdc329ca90a2b8c29914d6b5a433c919ebb683b3b563588240af11532f71329f",
+      "arm_sha256": "82e4c525e6f15f011881185f4d6dd9ea218530027d9072d4a7c2270897c44089",
+      "stdout_sha256": [
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      ],
+      "fault": "guest divide error: quotient overflow",
+      "rust_fault": "guest divide error",
+      "bytes": 0
+    },
+    {
+      "name": "idiv64",
+      "passed": true,
+      "codes": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "input_sha256": "ac2b21fcd0d031439cad132ecbfd9f746ccf01e0ddd97fd2f277b2a4ac3e69a7",
+      "arm_sha256": "41a6b9e86ceb4ca27eb4482bcfa68efe37f9f6248c8ab661303290540360d642",
+      "stdout_sha256": [
+        "0b2582160c8aa5a1ca65de31fb4ef8f1661d6f993882705eb2668c3f09a358b8",
+        "0b2582160c8aa5a1ca65de31fb4ef8f1661d6f993882705eb2668c3f09a358b8",
+        "0b2582160c8aa5a1ca65de31fb4ef8f1661d6f993882705eb2668c3f09a358b8",
+        "0b2582160c8aa5a1ca65de31fb4ef8f1661d6f993882705eb2668c3f09a358b8",
+        "0b2582160c8aa5a1ca65de31fb4ef8f1661d6f993882705eb2668c3f09a358b8"
+      ],
+      "fault": null,
+      "rust_fault": null,
+      "bytes": 320
+    },
+    {
+      "name": "idiv64-fault-0",
+      "passed": true,
+      "codes": [
+        -8,
+        125,
+        125,
+        125,
+        125
+      ],
+      "input_sha256": "3b5204ed4cae3b3e4b9d7f6866eafea89594ebf989382c5c19f0c904bb85ca14",
+      "arm_sha256": "13c95ebf38c14633df521abe5e83eaf2e99ea5f3a55c30e3285a60896f9f1ba1",
+      "stdout_sha256": [
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      ],
+      "fault": "guest divide error: zero divisor",
+      "rust_fault": "guest divide error",
+      "bytes": 0
+    },
+    {
+      "name": "idiv64-fault-1",
+      "passed": true,
+      "codes": [
+        -8,
+        125,
+        125,
+        125,
+        125
+      ],
+      "input_sha256": "22fd103c251617547a861d262b54a00ce5ee8ab9fe7ab25adc875202aad947a9",
+      "arm_sha256": "010f52d4b36c178fec55159ca7f33c2c5061de920bda1904951d294c8cd5d857",
+      "stdout_sha256": [
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      ],
+      "fault": "guest divide error: quotient overflow",
+      "rust_fault": "guest divide error",
+      "bytes": 0
+    },
+    {
+      "name": "idiv64-fault-2",
+      "passed": true,
+      "codes": [
+        -8,
+        125,
+        125,
+        125,
+        125
+      ],
+      "input_sha256": "332625071af3ed572ab15db882b251c20cd4aad064650547f32dd9bf8abaf32c",
+      "arm_sha256": "8af65c6f606cb0c9fef6658455a78b55e019bceb78c2747391b2d8864eb1fcab",
+      "stdout_sha256": [
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      ],
+      "fault": "guest divide error: quotient overflow",
+      "rust_fault": "guest divide error",
+      "bytes": 0
+    },
+    {
+      "name": "idiv64-fault-3",
+      "passed": true,
+      "codes": [
+        -8,
+        125,
+        125,
+        125,
+        125
+      ],
+      "input_sha256": "bffe009540b80341c98e3edfe4d9ed222686f9d62705ff45c1fa5dbf65cf302f",
+      "arm_sha256": "833983eeb07ef4635893539d0b3e18a0ff73a3265664aa6e047fb7d43504db89",
+      "stdout_sha256": [
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      ],
+      "fault": "guest divide error: overflow",
+      "rust_fault": "guest divide error",
+      "bytes": 0
+    },
+    {
+      "name": "simd",
+      "passed": true,
+      "codes": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "input_sha256": "d7bfd38e2a72863e314a8ca2e8335453f8947ec91bba8b8b591599406f140234",
+      "arm_sha256": "56299eac802f9e4021dc147049c63434afbd6842c9a7379b9d8bcbf53c376bdd",
+      "stdout_sha256": [
+        "aaa43e29c64e4dae8d7137a7873149871d93086bdb16de7e03b7ce9aa12ff441",
+        "aaa43e29c64e4dae8d7137a7873149871d93086bdb16de7e03b7ce9aa12ff441",
+        "aaa43e29c64e4dae8d7137a7873149871d93086bdb16de7e03b7ce9aa12ff441",
+        "aaa43e29c64e4dae8d7137a7873149871d93086bdb16de7e03b7ce9aa12ff441",
+        "aaa43e29c64e4dae8d7137a7873149871d93086bdb16de7e03b7ce9aa12ff441"
+      ],
+      "fault": null,
+      "rust_fault": null,
+      "bytes": 96
+    }
+  ]
+}
