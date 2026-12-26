@@ -43,11 +43,24 @@ def verify_runtime(args):
     compiler = ROOT / 'rust/target/debug/chimera-native'
     zig = Path(sys.prefix) / 'lib/python3.12/site-packages/ziglang/zig'
     binary = args.out / 'linux-arm64'
+    def trap_classes(program):
+        """Classified trap sites: guest HLT is never mixed with unimplemented traps."""
+        classes = {'guest_halt': [], 'unimplemented_instruction': [], 'unimplemented_service': []}
+        for b in program.blocks:
+            name = type(b.terminator).__name__
+            if name == 'GuestTrap':
+                classes['guest_halt'].append(hex(b.key.pc))
+            elif name == 'UnimplementedTrap':
+                classes['unimplemented_' + b.terminator.kind].append(
+                    {'pc': hex(b.key.pc), 'text': b.terminator.text})
+        return classes
     report = dict(command=sys.argv, platform=platform.platform(),
                   revision=run(['git', '-C', ROOT, 'rev-parse', 'HEAD']).stdout.decode().strip(),
                   qemu=run(['qemu-aarch64','--version']).stdout.decode().splitlines()[0],
                   input_sha256=digest(args.elf), blocks=len(p.blocks), cases=[],
-                  trap_pcs=sorted({hex(b.key.pc) for b in p.blocks if type(b.terminator).__name__=='GuestTrap'}),
+                  traps=trap_classes(p),
+                  trap_pcs=sorted({hex(b.key.pc) for b in p.blocks
+                                   if type(b.terminator).__name__ in ('GuestTrap', 'UnimplementedTrap')}),
                   physical_android=False)
     def build(name, target, cc, path):
         result = run([compiler, payload, '--output', path, '--cc', cc, '--target', target])

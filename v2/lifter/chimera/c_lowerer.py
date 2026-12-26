@@ -497,6 +497,11 @@ def emit_c(p:ir.Program,*,freestanding=False)->str:
             for name in t.undef_flags:body.append(f'df_{name}=0;')
             body.append(f'goto {label(t.next)};')
         elif type(t) is ir.GuestTrap:body.append('fputs("CHIMERA: guest HLT trap\\n",stderr); _exit(125);')
+        elif type(t) is ir.UnimplementedTrap:
+            # Same message and status as the reference interpreter and native runtime.
+            message=f'CHIMERA: unimplemented {t.kind} at guest 0x{t.pc:x}: {t.text}\n'
+            literal=''.join(c if 32<=ord(c)<127 else f'\\x{ord(c):02x}' for c in message).replace('\\','\\\\').replace('"','\\"')
+            body.append(f'fputs("{literal}",stderr); _exit(124);')
         elif type(t) is ir.Exit:body.append(f'_exit((int)({atom(t.status)} & 255));')
         else:raise ir.InvalidIR('unknown terminator')
         lines.extend('  '+s for s in body);lines.append('}')

@@ -39,7 +39,7 @@ def _successors(b):
     if type(t) is ir.DynamicCall:return (t.target,t.continuation)
     if type(t) is ir.DynamicRet:return t.allowed
     if type(t) is ir.Syscall:return (t.next,)
-    if type(t) in (ir.Exit,ir.GuestTrap):return ()
+    if type(t) in (ir.Exit,ir.GuestTrap,ir.UnimplementedTrap):return ()
     raise ir.InvalidIR('unknown control edge in region extraction')
 
 def _boundary(b):

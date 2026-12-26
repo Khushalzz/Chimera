@@ -28,6 +28,7 @@ ARCH_PRCTL=0xfffffff7
 SET_TID=0xfffffff6
 MMAP_ANON=0xfffffff5
 GUESTTRAP=0xfffffff4
+UNIMPL=0xffffffee
 POLL_STDIO=0xfffffff3
 OPEN_DENIED=0xfffffff2
 IOCTL_NONTTY=0xfffffff1
@@ -40,9 +41,11 @@ VLOAD_CB=ctypes.CFUNCTYPE(ctypes.c_uint32,ctypes.c_uint64,ctypes.c_uint32)
 VSTORE_CB=ctypes.CFUNCTYPE(ctypes.c_uint32,ctypes.c_uint64,ctypes.c_uint32,ctypes.c_uint64,ctypes.c_uint64)
 FSLOAD_CB=ctypes.CFUNCTYPE(ctypes.c_uint32,ctypes.c_int64,ctypes.c_uint32)
 SCALAR=(s.ReadReg,s.WriteReg,s.ReadFlag,s.WriteFlag,s.Alu,s.Cast,s.BoolNot,s.Select,s.Load,s.Store,s.Push64,s.Pop64)
-TERMS=(s.Goto,s.Branch,s.Exit,s.Syscall,s.Call,s.Ret,s.LinkCall,s.LinkRet,s.GuestTrap)
+TERMS=(s.Goto,s.Branch,s.Exit,s.Syscall,s.Call,s.Ret,s.LinkCall,s.LinkRet,s.GuestTrap,s.UnimplementedTrap)
 class DBTUnsupported(ValueError):pass
 class DBTFault(ValueError):pass
+class DBTUnimplemented(DBTFault):
+    """An admitted-by-opt-in unimplemented instruction or service was reached."""
 
 @dataclass(frozen=True)
 class DBTResult:
@@ -422,6 +425,7 @@ def _compile(block,state,indices,shared=None,*,emit_object=False,region_symbol=F
     if type(t) is s.Goto:b.ret(const(indices[t.target],i32))
     elif type(t) is s.Branch:b.ret(b.select(atom(t.cond),const(indices[t.yes],i32),const(indices[t.no],i32)))
     elif type(t) is s.GuestTrap:b.ret(const(GUESTTRAP,i32))
+    elif type(t) is s.UnimplementedTrap:b.ret(const(UNIMPL,i32))
     elif type(t) is s.Exit:put(state.exit_slot,b.and_(atom(t.status),const(255)));b.ret(const(EXIT,i32))
     elif type(t) is s.Syscall:
         for slot,a in zip(state.arg_slots,t.args):put(slot,atom(a))
@@ -492,6 +496,8 @@ def execute(p:s.Program,*,max_steps:int=MAX_STEPS,output_limit:int=MAX_OUTPUT,ti
             if action==TARGETFAULT and any(type(op) is s.CheckTarget for op in b.effects):raise DBTFault('guest indirect target mismatch')
             if action==STACKFAULT:raise DBTFault('synthetic stack bounds fault')
             if action==GUESTTRAP and type(t) is s.GuestTrap:raise DBTFault('guest HLT trap')
+            if action==UNIMPL and type(t) is s.UnimplementedTrap:
+                raise DBTUnimplemented(f'unimplemented {t.kind} at guest 0x{t.pc:x}: {t.text}')
             if action==EXIT and type(t) is s.Exit:return finish(int(state.words[state.exit_slot]))
             if type(t) is s.Syscall and action==SYSCALL_MARKERS[t.service]:
                 args=tuple(int(state.words[i]) for i in state.arg_slots[:len(t.args)])
@@ -531,6 +537,7 @@ def execute(p:s.Program,*,max_steps:int=MAX_STEPS,output_limit:int=MAX_OUTPUT,ti
             successor=(t.target,) if type(t) is s.Goto else (t.yes,t.no) if type(t) is s.Branch else ()
             if action>=len(blocks) or blocks[action].key not in successor:raise DBTFault('native block returned unapproved successor')
             state.pc=blocks[action].key
+    except DBTUnimplemented as e:return finish(124,str(e))
     except DBTFault as e:return finish(125,str(e))
     finally:
         try:

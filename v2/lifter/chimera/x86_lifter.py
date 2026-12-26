@@ -31,7 +31,14 @@ LOGIC_FLAGS=frozenset(ir.FLAGS)-{'AF'}
 ALL_FLAGS=frozenset(ir.FLAGS)
 class Unsupported(ValueError):pass
 class Unimplemented(Unsupported):
-    """Decoded instruction or service without an execution implementation."""
+    """Decoded instruction or service without an execution implementation.
+
+    ``kind`` separates unimplemented instructions from unimplemented syscalls so
+    trap diagnostics can never confuse either with an ordinary guest HLT.
+    """
+    def __init__(self,message,*,kind='instruction',pc=None,text=None):
+        super().__init__(message)
+        self.kind=kind;self.pc=pc;self.text=text if text is not None else message
 
 def call_context(returns,nxt):
     # Continuation tuples partition facts by call path. A repeated active
@@ -931,6 +938,8 @@ def lower(ins,facts,returns=(),*,allow_read=False,allow_vector=False,allow_linux
         return block(ir.Branch(v,ir.Key(dest,returns),ir.Key(nxt,returns)),[(dest,returns,facts),(nxt,returns,facts)])
     if mn=='syscall':
         check(0)
+        # Names only label diagnostics; admission is unchanged.
+        syscall_names={0:'read',1:'write',2:'open',3:'close',4:'stat',5:'fstat',6:'lstat',8:'lseek',9:'mmap',10:'mprotect',11:'munmap',12:'brk',16:'ioctl',33:'dup2',60:'exit',78:'getdents64',89:'readlink',158:'arch_prctl',218:'set_tid_address',231:'exit_group',257:'openat',262:'newfstatat',291:'statx',302:'prlimit64',318:'getrandom',435:'clone3'}
         services={1:('write',('rdi','rsi','rdx')),60:('exit',('rdi',))}
         if allow_read:services[0]=('read',('rdi','rsi','rdx'))
         if allow_linux_runtime:
@@ -944,7 +953,9 @@ def lower(ins,facts,returns=(),*,allow_read=False,allow_vector=False,allow_linux
                              204:('sched_getaffinity',('rdi','rsi','rdx')),
                              231:('exit',('rdi',))})
         if allow_linux_runtime and facts.rax is not None and facts.rax not in services:
-            raise Unimplemented(f'0x{ins.address:x} syscall {facts.rax}: service unsupported')
+            number=facts.rax;name=syscall_names.get(number)
+            raise Unimplemented(f'0x{ins.address:x} syscall {number}: service unsupported',kind='service',pc=ins.address,
+                                text=f'syscall {number} ({name})' if name else f'syscall {number}')
         if 'rax' not in facts.defined or facts.rax not in services:
             err('only statically resolved Linux x86-64 permitted syscalls supported' if allow_read or allow_linux_runtime else 'only statically resolved Linux x86-64 syscall write(1)/exit(60) supported')
         service,regs=services[facts.rax]
@@ -993,7 +1004,8 @@ def lower(ins,facts,returns=(),*,allow_read=False,allow_vector=False,allow_linux
         if sv is not None:
             known=(ov if sv==0 else (sv.bit_length()-1 if mn=='bsr' else (sv&-sv).bit_length()-1))&ir.mask(w)
         return go(nxt,facts.put(dst,known,w=w,lsb=lsb).with_flags(('ZF',),(('ZF',sv==0),) if sv is not None else ()))
-    raise Unimplemented(f'0x{ins.address:x} {mn} {ins.op_str}: instruction unsupported')
+    raise Unimplemented(f'0x{ins.address:x} {mn} {ins.op_str}: instruction unsupported',
+                        kind='instruction',pc=ins.address,text=' '.join((mn,ins.op_str)).rstrip())
 
 SYNTH_PC_BASE=0x0000_0000_7E00_0000
 SYNTH_PC_LIMIT=SYNTH_PC_BASE+0x0010_0000
@@ -1247,7 +1259,11 @@ def lift_x86_image(image,*,allow_read=False,linux_entry=False,allow_vector=False
             body,edges,needs,extras=lower_multi(insns[pc],facts_at[node],returns,allow_read=allow_read,allow_vector=allow_vector,allow_linux_runtime=allow_linux_runtime,synth=synth)
         except Unsupported as exc:
             if allow_unsupported_traps and isinstance(exc,Unimplemented):
-                body,edges,needs,extras=ir.Block(ir.Key(pc,returns),(),ir.GuestTrap()),[],False,[]
+                # Structured opt-in trap: distinct terminal, message and exit
+                # status; never confused with an ordinary guest HLT.
+                trap_pc=exc.pc if exc.pc is not None else pc
+                trap_text=exc.text if exc.text is not None else str(exc)
+                body,edges,needs,extras=ir.Block(ir.Key(pc,returns),(),ir.UnimplementedTrap(exc.kind,trap_pc,trap_text)),[],False,[]
             else:
                 # Revisit only on a real incoming edge, never assume a failed
                 # instruction falls through with its pre-instruction state.

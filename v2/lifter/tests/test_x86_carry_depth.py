@@ -62,7 +62,8 @@ class Analysis(unittest.TestCase):
             lift('d9ee')  # fldz
         p = lift('d9ee', allow_unsupported_traps=True)
         self.assertEqual(len(p.blocks), 1)
-        self.assertIsInstance(p.blocks[0].terminator, ir.GuestTrap)
-        self.assertEqual(ir_eval(p).status, 125)
+        self.assertIsInstance(p.blocks[0].terminator, ir.UnimplementedTrap)
+        self.assertEqual(p.blocks[0].terminator.text, 'fldz')
+        self.assertEqual(ir_eval(p).status, 124)
         with self.assertRaisesRegex(Unsupported,'undefined'):
             lift('89c7', allow_unsupported_traps=True)

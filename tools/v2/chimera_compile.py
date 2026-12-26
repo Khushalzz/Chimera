@@ -37,10 +37,12 @@ def _ensure_paths() -> None:
 class CompileError(RuntimeError):
     """Structured compiler failure with diagnostic category."""
 
-    def __init__(self, category: str, message: str, *, hint: str | None = None):
+    def __init__(self, category: str, message: str, *, hint: str | None = None,
+                 detail: dict | None = None):
         super().__init__(message)
         self.category = category
         self.hint = hint
+        self.detail = detail
 
 
 def detect_binary_format(path: Path) -> str:
@@ -271,21 +273,31 @@ def compile_binary(
             ir_schema.validate(program)
             payload = export_program(program)
     except Unimplemented as exc:
+        detail = {"pc": None if exc.pc is None else hex(exc.pc), "text": exc.text}
         raise CompileError(
-            "unimplemented_instruction",
+            f"unimplemented_{exc.kind}",
             str(exc),
             hint="Strict mode rejected an unimplemented instruction/syscall (use --allow-unsupported-traps only for experimental trapping).",
+            detail=detail,
         ) from exc
     except Unsupported as exc:
         raise CompileError("admission_error", str(exc)) from exc
     except (ValueError, ir_schema.InvalidIR) as exc:
         raise CompileError("admission_error", str(exc)) from exc
 
-    trap_pcs = sorted({
-        hex(b["key"]["pc"])
-        for b in payload["blocks"]
-        if b["terminator"].get("op") == "guest_trap"
-    })
+    trap_classes = {"guest_halt": [], "unimplemented_instruction": [], "unimplemented_service": []}
+    for b in payload["blocks"]:
+        op = b["terminator"].get("op")
+        if op == "guest_trap":
+            trap_classes["guest_halt"].append(hex(b["key"]["pc"]))
+        elif op == "unimplemented_trap":
+            trap_classes["unimplemented_" + b["terminator"]["kind"]].append(
+                {"pc": hex(b["key"]["pc"]), "text": b["terminator"]["text"]}
+            )
+    trap_pcs = sorted(
+        {pc for entries in trap_classes.values() for pc in
+         (entries if entries and isinstance(entries[0], str) else [e["pc"] for e in entries])}
+    )
 
     with tempfile.TemporaryDirectory(prefix=".chimera-compile-", dir=output_path.parent) as td:
         work = Path(td)
@@ -334,6 +346,7 @@ def compile_binary(
         "blocks": len(payload["blocks"]),
         "effects": sum(len(b["effects"]) for b in payload["blocks"]),
         "guest_trap_pcs": trap_pcs,
+        "trap_classes": trap_classes,
         "validation": validation,
         "toolchain": {"native_backend": str(native), "cc": compiler},
     }
@@ -405,7 +418,10 @@ def main(argv: list[str] | None = None) -> int:
         )
     except CompileError as exc:
         if args.json:
-            print(json.dumps({"ok": False, "category": exc.category, "error": str(exc), "hint": exc.hint}, indent=2))
+            payload = {"ok": False, "category": exc.category, "error": str(exc), "hint": exc.hint}
+            if exc.detail:
+                payload["detail"] = exc.detail
+            print(json.dumps(payload, indent=2))
         else:
             print(f"chimera compile [{exc.category}]: {exc}", file=sys.stderr)
             if exc.hint:
