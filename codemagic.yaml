@@ -36,7 +36,9 @@ workflows:
           set -euo pipefail
           cd "$CM_BUILD_DIR"
           export PATH="$HOME/.cargo/bin:$PATH"
-          if command -v python3.13 >/dev/null 2>&1; then
+          if command -v pyenv >/dev/null 2>&1 && pyenv_version="$(pyenv latest 3.13 2>/dev/null)"; then
+            python_bin="$(PYENV_VERSION="$pyenv_version" pyenv which python3.13)"
+          elif python3.13 --version >/dev/null 2>&1; then
             python_bin="$(command -v python3.13)"
           else
             brew install python@3.13
