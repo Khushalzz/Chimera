@@ -202,6 +202,66 @@ impl Emitter {
         self.line(format!("fmov d{reg}, x0\nmov v{reg}.d[1], x1"));
         Ok(())
     }
+    // Divide x1:x0 by x2. Work with unsigned magnitudes so both signed
+    // minima have exact representations. x4/x5 preserve sign masks.
+    fn divide_wide(&mut self, signed: bool, remainder: bool) {
+        if signed {
+            self.line(
+                "asr x4, x1, #63
+asr x5, x2, #63
+eor x0, x0, x4
+eor x1, x1, x4
+subs x0, x0, x4
+sbc x1, x1, x4
+eor x2, x2, x5
+sub x2, x2, x5
+eor x5, x5, x4",
+            );
+        }
+        // high >= divisor iff the unsigned quotient needs >64 bits.
+        // Fast path uses hardware division. Otherwise shift one dividend
+        // bit at a time into the remainder. Carry is its 65th bit.
+        self.line(
+            "cmp x1, x2
+b.hs .fault
+cbnz x1, 1f
+udiv x3, x0, x2
+msub x1, x3, x2, x0
+mov x0, x3
+b 4f
+1:
+mov x3, #64
+2:
+adds x0, x0, x0
+adcs x1, x1, x1
+b.cs 3f
+cmp x1, x2
+b.lo 5f
+3:
+sub x1, x1, x2
+orr x0, x0, #1
+5:
+subs x3, x3, #1
+b.ne 2b
+4:",
+        );
+        if signed {
+            // Maximum magnitude is INT64_MAX plus the quotient sign bit.
+            self.line(
+                "mov x3, #0x7fffffffffffffff
+sub x3, x3, x5
+cmp x0, x3
+b.hi .fault
+eor x0, x0, x5
+sub x0, x0, x5
+eor x1, x1, x4
+sub x1, x1, x4",
+            );
+        }
+        if remainder {
+            self.line("mov x0, x1");
+        }
+    }
     fn effect(&mut self, e: &Effect) -> Result<(), String> {
         match e {
             Effect::ReadReg { out, reg, lsb } => {
@@ -260,7 +320,10 @@ impl Emitter {
                 self.imm(2, yes_defined);
                 self.imm(3, no_defined);
                 self.line("cmp x10, #0\ncsel x0, x0, x1, ne\ncsel x2, x2, x3, ne");
-                self.line(format!("str x0, [x20, #{off}]\nstr x2, [x20, #{}]", off + 8));
+                self.line(format!(
+                    "str x0, [x20, #{off}]\nstr x2, [x20, #{}]",
+                    off + 8
+                ));
             }
             Effect::Div {
                 out,
@@ -271,40 +334,36 @@ impl Emitter {
                 remainder,
             } => {
                 let w = Self::width(out.ty)?;
-                if !matches!(w, 16 | 32 | 64) {
+                if !matches!(w, 16 | 32 | 64) || [lhs, high, rhs].iter().any(|a| a.ty() != out.ty) {
                     return Err("invalid native DIV width".into());
                 }
                 self.atom(lhs, 0)?;
                 self.atom(high, 1)?;
                 self.atom(rhs, 2)?;
+                self.line("cbz x2, .fault");
                 if w < 64 {
-                    self.line(format!("mov w0, w0\nmov w1, w1\nmov w2, w2"));
+                    // The concatenation is signed as a whole. Even INT64_MIN/-1
+                    // wraps out of i32 range and is caught by the round trip.
+                    self.line(format!("orr x0, x0, x1, lsl #{w}"));
                     if *signed {
-                        self.line("sxtw x0, w0\nsxtw x1, w1\nsxtw x2, w2");
-                    }
-                }
-                if !*signed && w == 64 {
-                    self.line("cbz x2, .fault\ncmp x1, x2\nb.hs .fault");
-                } else {
-                    self.line("cbz x2, .fault");
-                }
-                let op = if *signed { "sdiv" } else { "udiv" };
-                self.line(format!("{op} x3, x0, x2"));
-                if w < 64 {
-                    if *signed {
-                        self.line(format!("sxtw x4, w3\ncmp x4, x3\nb.ne .fault"));
+                        if w == 16 {
+                            self.line("sxtw x0, w0");
+                        }
+                        self.line(format!(
+                            "sbfx x2, x2, #0, #{w}\nsdiv x3, x0, x2\nsbfx x4, x3, #0, #{w}"
+                        ));
                     } else {
-                        self.imm(4, (1u64 << w) - 1);
-                        self.line("cmp x3, x4\nb.hi .fault");
+                        self.line(format!("udiv x3, x0, x2\nubfx x4, x3, #0, #{w}"));
                     }
-                } else if *signed {
-                    self.imm(4, 1u64 << 63);
-                    self.line("cmp x0, x4\nb.ne .ok_div\ncmp x2, x4\nb.ne .ok_div\nneg x4, x4\ncmp x2, x4\nb.eq .fault\nok_div:");
-                }
-                if *remainder {
-                    self.line(format!("msub x0, x3, x2, x0"));
+                    self.line("cmp x4, x3\nb.ne .fault");
+                    if *remainder {
+                        self.line("msub x0, x3, x2, x0");
+                    } else {
+                        self.line("mov x0, x3");
+                    }
+                    self.mask(0, out.ty)?;
                 } else {
-                    self.line("mov x0, x3");
+                    self.divide_wide(*signed, *remainder);
                 }
                 self.save(*out, 0)?;
             }
@@ -536,11 +595,12 @@ impl Emitter {
                 }
             }
             Effect::VMovD { out, src } => {
-                if src.ty() != Ty::Bits(32) {
-                    return Err("MOVD requires i32".into());
-                }
                 self.atom(src, 0)?;
-                self.line("fmov s0, w0");
+                self.line(match src.ty() {
+                    Ty::Bits(32) => "fmov s0, w0",
+                    Ty::Bits(64) => "fmov d0, x0",
+                    _ => return Err("MOVD/MOVQ requires i32 or i64".into()),
+                });
                 self.vsave(*out, 0)?;
             }
             Effect::VXor { out, lhs, rhs }
@@ -613,14 +673,15 @@ impl Emitter {
             Effect::VMulUDQ { out, lhs, rhs } => {
                 self.vread(*lhs, 0)?;
                 self.vread(*rhs, 1)?;
-                self.line("umull v0.4s, v0.4s, v1.4s");
+                self.line(
+                    "uzp1 v0.4s, v0.4s, v0.4s\nuzp1 v1.4s, v1.4s, v1.4s\numull v0.2d, v0.2s, v1.2s",
+                );
                 self.vsave(*out, 0)?;
             }
             Effect::VUnpackLo32 { out, lhs, rhs } => {
                 self.vread(*lhs, 0)?;
-                self.line("mov v3.16b, v0.16b");
                 self.vread(*rhs, 1)?;
-                self.line("zip1 v0.4s, v0.4s, v1.4s\nins v0.s[2], v3.s[2]\nins v0.s[3], v3.s[3]");
+                self.line("zip1 v0.4s, v0.4s, v1.4s");
                 self.vsave(*out, 0)?;
             }
             Effect::VCmpGt32 { out, lhs, rhs } => {
@@ -637,7 +698,11 @@ impl Emitter {
             }
             Effect::VExtractD { out, src } => {
                 self.vread(*src, 0)?;
-                self.line("umov w0, v0.s[0]");
+                self.line(match out.ty {
+                    Ty::Bits(32) => "umov w0, v0.s[0]",
+                    Ty::Bits(64) => "umov x0, v0.d[0]",
+                    _ => return Err("MOVD/MOVQ requires i32 or i64".into()),
+                });
                 self.save(*out, 0)?;
             }
             Effect::VStoreD { addr, src } => {
@@ -647,7 +712,7 @@ impl Emitter {
                 self.vread(*src, 0)?;
                 self.atom(addr, 0)?;
                 self.imm(1, 4);
-                self.line("bl .map_write\nstr d0, [x0]");
+                self.line("bl .map_write\nstr s0, [x0]");
             }
             Effect::VStore {
                 addr,
@@ -850,7 +915,10 @@ pub fn emit_aarch64(p: &Program, android: bool) -> Result<String, String> {
         e.temps.clear();
         e.vtemps.clear();
         if !p.linux_runtime
-            &&                 (b.effects.iter().any(|e| matches!(e, Effect::FsLoad { .. } | Effect::FsStore { .. }))
+            && (b
+                .effects
+                .iter()
+                .any(|e| matches!(e, Effect::FsLoad { .. } | Effect::FsStore { .. }))
                 || matches!(&b.terminator, Terminator::GuestTrap)
                 || matches!(&b.terminator,Terminator::Syscall {service,..} if runtime::arity(service).is_some()))
         {
@@ -1007,6 +1075,56 @@ mod tests {
         assert!(emit_aarch64(&minimal(), false).unwrap().contains("_start:"));
         assert!(emit_aarch64(&minimal(), true).unwrap().contains("main:"));
     }
+    #[test]
+    fn reject_malformed_dividend_before_codegen() {
+        let mut p = minimal();
+        for (width, high) in [(8, 8), (16, 32), (32, 16), (64, 32)] {
+            let operand = |w| Atom::Const {
+                value: ConstValue::Int(1),
+                ty: Ty::Bits(w),
+            };
+            p.blocks[0].effects = vec![Effect::Div {
+                out: Value {
+                    id: 1,
+                    ty: Ty::Bits(width),
+                },
+                lhs: operand(width),
+                high: operand(high),
+                rhs: operand(width),
+                signed: false,
+                remainder: true,
+            }];
+            assert_eq!(
+                emit_aarch64(&p, false).unwrap_err(),
+                "invalid native DIV width"
+            );
+        }
+    }
+
+    #[test]
+    fn vector_memory_width_matches_mapping() {
+        let mut p = minimal();
+        let src = VValue { id: 1 };
+        let addr = Atom::Const {
+            value: ConstValue::Int(0),
+            ty: Ty::Bits(64),
+        };
+        p.blocks[0].effects = vec![
+            Effect::VConst {
+                out: src,
+                data: vec![255; 16],
+            },
+            Effect::VStoreD {
+                addr: addr.clone(),
+                src,
+            },
+            Effect::VStoreQ { addr, src },
+        ];
+        let asm = emit_aarch64(&p, false).unwrap();
+        assert!(asm.contains("movz x1, #4\nbl .map_write\nstr s0, [x0]"));
+        assert!(asm.contains("movz x1, #8\nbl .map_write\nstr d0, [x0]"));
+    }
+
     #[test]
     fn rejects_missing_targets_duplicate_blocks_and_overlap() {
         let mut p = minimal();
