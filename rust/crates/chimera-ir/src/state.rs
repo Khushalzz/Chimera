@@ -173,6 +173,15 @@ pub enum Fault {
     OutputBudget,
     /// Modeled guest HLT trap.
     GuestTrap,
+    /// An admitted-by-opt-in instruction or service was reached (exit 124).
+    Unimplemented {
+        /// `instruction` or `service`.
+        kind: String,
+        /// Guest PC.
+        pc: u64,
+        /// Description of the missing instruction or service.
+        text: String,
+    },
     /// DIV/IDIV zero divisor or quotient overflow.
     DivisionFault,
     /// Feature explicitly unsupported by this stage.
@@ -200,6 +209,9 @@ impl fmt::Display for Fault {
             Fault::BudgetExceeded => write!(f, "reference execution budget exceeded"),
             Fault::OutputBudget => write!(f, "reference output budget exceeded"),
             Fault::GuestTrap => write!(f, "guest HLT trap"),
+            Fault::Unimplemented { kind, pc, text } => {
+                write!(f, "unimplemented {kind} at guest 0x{pc:x}: {text}")
+            }
             Fault::DivisionFault => write!(f, "guest divide error"),
             Fault::Unsupported(what) => write!(f, "unsupported {what}"),
             Fault::InvalidIr(message) => write!(f, "invalid IR: {message}"),

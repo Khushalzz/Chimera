@@ -21,6 +21,8 @@ struct Emitter {
     vregs: HashMap<String, usize>,
     vtemps: HashMap<u16, usize>,
     serial: usize,
+    // One message per UnimplementedTrap site, emitted into .rodata in order.
+    unimplemented: Vec<Vec<u8>>,
 }
 impl Emitter {
     fn line(&mut self, s: impl AsRef<str>) {
@@ -760,6 +762,10 @@ sub x1, x1, x4",
                 self.imm(1, 16);
                 self.line("bl .map_write\nstr q0, [x0]");
             }
+            // Fails closed until x87 helper calls are lowered; never a silent stub.
+            Effect::F80 { op, .. } => {
+                return Err(format!("f80 effect {op:?} is not lowered yet"))
+            }
         }
         Ok(())
     }
@@ -819,6 +825,16 @@ sub x1, x1, x4",
                 self.line("and x0, x0, #255\nmov x8, #93\nsvc #0\nbrk #0");
             }
             Terminator::GuestTrap => self.line("b .fault"),
+            // Same message and status as the Python reference interpreter.
+            Terminator::UnimplementedTrap { kind, pc, text } => {
+                let message = format!("CHIMERA: unimplemented {kind} at guest 0x{pc:x}: {text}\n");
+                let length = message.len();
+                let index = self.unimplemented.len();
+                self.unimplemented.push(message.into_bytes());
+                self.line(format!(
+                    "adrp x1, .unimplemented_{index}\nadd x1, x1, :lo12:.unimplemented_{index}\nmov x2, #{length}\nmov x0, #2\nmov x8, #64\nsvc #0\nmov x0, #124\nmov x8, #93\nsvc #0\nbrk #0"
+                ));
+            }
             Terminator::Syscall {
                 service,
                 args,
@@ -956,7 +972,7 @@ pub fn emit_aarch64(p: &Program, android: bool) -> Result<String, String> {
                 .effects
                 .iter()
                 .any(|e| matches!(e, Effect::FsLoad { .. } | Effect::FsStore { .. }))
-                || matches!(&b.terminator, Terminator::GuestTrap)
+                || matches!(&b.terminator, Terminator::GuestTrap | Terminator::UnimplementedTrap { .. })
                 || matches!(&b.terminator,Terminator::Syscall {service,..} if runtime::arity(service).is_some()))
         {
             return Err("virtual Linux runtime requires explicit opt-in".into());
@@ -1078,6 +1094,12 @@ ret"
         e.line(runtime::helpers());
     }
     e.line(".fault:\nmov x0, #2\nadrp x1, .fault_message\nadd x1, x1, :lo12:.fault_message\nmov x2, #30\nmov x8, #64\nsvc #0\nmov x0, #125\nmov x8, #93\nsvc #0\nbrk #0\n.section .rodata\n.fault_message:\n.ascii \"CHIMERA: native runtime fault\\n\"");
+    // Still in .rodata: one NUL-free byte string per unimplemented trap site.
+    for i in 0..e.unimplemented.len() {
+        let message = e.unimplemented[i].clone();
+        e.line(format!(".unimplemented_{i}:"));
+        bytes(&mut e, &message);
+    }
     e.line(format!(
         ".bss\n.p2align 4\n.state: .zero {}\n.scratch: .zero 32768",
         p.registers.len() * 16 + 96
@@ -1141,6 +1163,25 @@ mod tests {
     fn emits_native_entry_and_android_crt_entry() {
         assert!(emit_aarch64(&minimal(), false).unwrap().contains("_start:"));
         assert!(emit_aarch64(&minimal(), true).unwrap().contains("main:"));
+    }
+    #[test]
+    fn unimplemented_trap_prints_its_message_and_exits_124() {
+        let p = Program::from_json(r#"{"registers":[],"linux_runtime":true,"entry":{"pc":1},"blocks":[{"key":{"pc":1},"effects":[],"terminator":{"op":"unimplemented_trap","kind":"instruction","pc":16865273,"text":"fld xword ptr [rbp - 0x90]"}}]}"#).unwrap();
+        // The emitter embeds the same message the reference interpreter prints.
+        let message = format!("CHIMERA: unimplemented {} at guest 0x{:x}: {}\n", "instruction", 16865273u64, "fld xword ptr [rbp - 0x90]");
+        let asm = emit_aarch64(&p, false).unwrap();
+        assert!(asm.contains(&format!("adrp x1, .unimplemented_0\nadd x1, x1, :lo12:.unimplemented_0\nmov x2, #{}\nmov x0, #2\nmov x8, #64\nsvc #0\nmov x0, #124\nmov x8, #93\nsvc #0\nbrk #0", message.len())));
+        assert!(asm.contains(".unimplemented_0:\n.byte 67,72,73,77,69,82,65,58,32"));
+        // The opt-in trap is a Linux-runtime feature; without the opt-in it is rejected.
+        let mut q = p.clone();
+        q.linux_runtime = false;
+        assert!(emit_aarch64(&q, false).is_err());
+    }
+    #[test]
+    fn f80_effect_is_rejected_until_helpers_are_lowered() {
+        let mut p = minimal();
+        p.blocks[0].effects = vec![Effect::F80 { op: "add".into(), outs: vec![], ins: vec![] }];
+        assert_eq!(emit_aarch64(&p, false).unwrap_err(), "f80 effect \"add\" is not lowered yet");
     }
     #[test]
     fn reject_malformed_dividend_before_codegen() {

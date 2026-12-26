@@ -227,6 +227,13 @@ pub fn evaluate(program: &Program, options: &EvalOptions) -> Result<EvalResult, 
                     return Ok((v & 0xff) as u8);
                 }
                 Terminator::GuestTrap => return Err(Fault::GuestTrap),
+                Terminator::UnimplementedTrap { kind, pc, text } => {
+                    return Err(Fault::Unimplemented {
+                        kind: kind.clone(),
+                        pc: *pc,
+                        text: text.clone(),
+                    })
+                }
                 Terminator::Syscall {
                     service,
                     args,
@@ -319,8 +326,13 @@ pub fn evaluate(program: &Program, options: &EvalOptions) -> Result<EvalResult, 
         Err(fault) => {
             let message = fault.to_string();
             err.extend_from_slice(format!("CHIMERA: {message}\n").as_bytes());
+            // An unimplemented instruction or service is never reported as a guest fault.
+            let status = match fault {
+                Fault::Unimplemented { .. } => 124,
+                _ => 125,
+            };
             Ok(EvalResult {
-                status: 125,
+                status,
                 stdout: out,
                 stderr: err,
                 steps,
@@ -798,6 +810,13 @@ fn apply_effect(
             }
             let data = vatom(src, frame)?;
             state.memory.write(address, &data, pc)?;
+        }
+        // Fails closed until the pure-Rust 80-bit module is wired in; never a
+        // silent placeholder result.
+        Effect::F80 { op, .. } => {
+            return Err(Fault::Unsupported(format!(
+                "f80 effect {op:?} requires the 80-bit module"
+            )))
         }
     }
     let _ = (program, out, err, options, stdin_buf, stdin_cursor);
