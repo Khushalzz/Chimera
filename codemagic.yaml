@@ -1,0 +1,120 @@
+workflows:
+  chimera-macos-arm64:
+    name: Chimera v1.7.0 macOS ARM64
+    instance_type: mac_mini_m2
+    max_build_duration: 15
+    environment:
+      vars:
+        CHIMERA_TEST_COMMIT: 361c1a5fbe3d2c2309b0f6d6a40ac9993d9fd286
+        RUSTUP_TOOLCHAIN: stable
+    cache:
+      cache_paths:
+        - ~/.cargo/registry
+        - ~/.cargo/git
+        - $CM_BUILD_DIR/rust/target
+    # Omitting triggering.events makes this workflow manual-only.
+    scripts:
+      - name: Check out the pinned candidate and record the native host
+        script: |
+          set -euo pipefail
+          cd "$CM_BUILD_DIR"
+          if ! git cat-file -e "$CHIMERA_TEST_COMMIT^{commit}" 2>/dev/null; then
+            git fetch --no-tags origin "$CHIMERA_TEST_COMMIT"
+          fi
+          git checkout --detach "$CHIMERA_TEST_COMMIT"
+          test "$(git rev-parse HEAD)" = "$CHIMERA_TEST_COMMIT"
+          test "$(uname -m)" = arm64
+          mkdir -p artifacts/wheels artifacts/reports
+          {
+            printf 'Tested commit: %s\n' "$(git rev-parse HEAD)"
+            sw_vers
+            printf 'Native architecture: %s\n' "$(uname -m)"
+          } | tee artifacts/reports/host.txt
+
+      - name: Set up native CPython 3.13 and stable Rust
+        script: |
+          set -euo pipefail
+          cd "$CM_BUILD_DIR"
+          export PATH="$HOME/.cargo/bin:$PATH"
+          if command -v python3.13 >/dev/null 2>&1; then
+            python_bin="$(command -v python3.13)"
+          else
+            brew install python@3.13
+            python_bin="$(brew --prefix python@3.13)/bin/python3.13"
+          fi
+          "$python_bin" -c 'import platform, sys; assert sys.version_info[:2] == (3, 13); assert platform.machine() == "arm64"; assert platform.python_implementation() == "CPython"'
+          "$python_bin" -m venv .codemagic-venv
+          .codemagic-venv/bin/python -m pip install maturin 'pytest>=8' pefile
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 --fail --silent --show-error https://sh.rustup.rs -o artifacts/rustup-init.sh
+            sh artifacts/rustup-init.sh -y --no-modify-path --profile minimal --default-toolchain none
+          fi
+          rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+          rust_host="$(rustc -vV | awk '/^host: / {print $2}')"
+          test "$rust_host" = aarch64-apple-darwin
+          {
+            .codemagic-venv/bin/python --version
+            rustc -vV
+            cargo --version
+            .codemagic-venv/bin/maturin --version
+          } | tee -a artifacts/reports/host.txt
+
+      - name: Run locked Rust checks and tests
+        script: |
+          set -euo pipefail
+          cd "$CM_BUILD_DIR/rust"
+          export PATH="$HOME/.cargo/bin:$PATH"
+          export PYO3_PYTHON="$CM_BUILD_DIR/.codemagic-venv/bin/python"
+          cargo fmt --all --check
+          cargo check --workspace --all-targets --locked
+          cargo clippy --workspace --all-targets --locked -- -D warnings
+          cargo test --workspace --locked 2>&1 | tee "$CM_BUILD_DIR/artifacts/reports/cargo-test.txt"
+
+      - name: Build and verify the installed ABI3 wheel
+        script: |
+          set -euo pipefail
+          cd "$CM_BUILD_DIR"
+          export PATH="$HOME/.cargo/bin:$PATH"
+          source .codemagic-venv/bin/activate
+          maturin build --release --locked --interpreter "$VIRTUAL_ENV/bin/python" --out artifacts/wheels
+          set -- artifacts/wheels/chimera_exec-1.7.0-cp310-abi3-macosx_*_arm64.whl
+          test "$#" -eq 1
+          test -f "$1"
+          python -m pip install "$1"
+          python -I - <<'PYTHON'
+          from importlib.machinery import ExtensionFileLoader
+          from importlib.metadata import version
+          from chimera import __version__, rust_core
+
+          extension = rust_core.load_extension()
+          assert extension is not None and isinstance(extension.__loader__, ExtensionFileLoader)
+          assert rust_core.resolve_backend("auto") == "rust"
+          assert rust_core.core_info()["native_translation"] is False
+          assert rust_core.core_info()["version"] == __version__ == version("chimera-exec") == "1.7.0"
+          print(extension.__file__)
+          PYTHON
+          chimera --version
+          python -I -c 'from chimera import _chimera_rust; import shutil; shutil.copy2(_chimera_rust.__file__, "chimera")'
+
+      - name: Portable regression suite with Rust
+        script: |
+          set -euo pipefail
+          cd "$CM_BUILD_DIR"
+          CHIMERA_INSPECT_BACKEND=rust .codemagic-venv/bin/python -m pytest -q \
+            --junitxml=artifacts/reports/rust-regression.xml \
+            tests/test_phase3_rust_core.py tests/test_artifact_inspection.py tests/test_metadata.py
+        test_report: artifacts/reports/rust-regression.xml
+
+      - name: Portable regression suite with Python
+        script: |
+          set -euo pipefail
+          cd "$CM_BUILD_DIR"
+          CHIMERA_INSPECT_BACKEND=python .codemagic-venv/bin/python -m pytest -q \
+            --junitxml=artifacts/reports/python-regression.xml \
+            tests/test_phase3_rust_core.py tests/test_artifact_inspection.py tests/test_metadata.py
+        test_report: artifacts/reports/python-regression.xml
+
+    artifacts:
+      - artifacts/wheels/*.whl
+      - artifacts/reports/*.xml
+      - artifacts/reports/*.txt
