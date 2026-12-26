@@ -501,6 +501,14 @@ fn apply_effect(
             };
             state.write_flag(flag, value);
         }
+        Effect::MulHigh { out, lhs, rhs } => {
+            let w = bits_of(out.ty)?;
+            if !matches!(w, 32 | 64) || lhs.ty() != out.ty || rhs.ty() != out.ty {
+                return Err(Fault::InvalidIr("invalid MUL high width".into()));
+            }
+            let product = u128::from(atom(lhs, frame)?) * u128::from(atom(rhs, frame)?);
+            frame.temps.insert(out.id, (product >> w) as u64);
+        }
         Effect::Div {
             out,
             lhs,

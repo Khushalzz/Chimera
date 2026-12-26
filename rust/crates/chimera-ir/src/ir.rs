@@ -225,6 +225,8 @@ pub enum Effect {
         yes: Option<Atom>,
         no: Option<Atom>,
     },
+    /// Upper half of an unsigned 32- or 64-bit multiplication.
+    MulHigh { out: Value, lhs: Atom, rhs: Atom },
     /// Whole high:low division; zero divisor and overflow trap.
     Div {
         out: Value,

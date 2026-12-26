@@ -61,6 +61,11 @@ class WriteFlagSelect:
     yes:Atom|None
     no:Atom|None
 @dataclass(frozen=True,slots=True)
+class MulHigh:
+    out:Value
+    lhs:Atom
+    rhs:Atom
+@dataclass(frozen=True,slots=True)
 class Div:
     """Whole-dividend division; zero divisor/overflow are guest traps."""
     out:Value
@@ -223,7 +228,7 @@ class VStore:
     alignment:Literal[1,16]=1
 VECTOR_EFFECTS=(VReadReg,VWriteReg,VConst,VMovD,VExtractD,VMulUDQ,VUnpackLo32,VCmpGt32,VPandN,VXor,VAnd,VOr,VUnpackLo8,VShuffleLo16,VShuffle32,VLoad,VLoadQ,VStoreD,VStoreQ,VStore)
 VectorEffect=VReadReg|VWriteReg|VConst|VMovD|VExtractD|VMulUDQ|VUnpackLo32|VCmpGt32|VPandN|VLoadQ|VStoreQ|VStoreD|VXor|VAnd|VOr|VUnpackLo8|VShuffleLo16|VShuffle32|VLoad|VStore
-Effect=ReadReg|WriteReg|ReadFlag|WriteFlag|WriteFlagSelect|Alu|Div|Cast|BoolNot|Select|Load|FSLoad|FSStore|CheckTarget|Store|Push64|Pop64|VectorEffect
+Effect=ReadReg|WriteReg|ReadFlag|WriteFlag|WriteFlagSelect|Alu|MulHigh|Div|Cast|BoolNot|Select|Load|FSLoad|FSStore|CheckTarget|Store|Push64|Pop64|VectorEffect
 @dataclass(frozen=True,slots=True)
 class Goto:
     target:Key
@@ -394,6 +399,9 @@ def validate(p:Program)->None:
                 need(op.name in FLAGS,'unknown flag');atom(op.cond,'bool')
                 if op.yes is not None:atom(op.yes,'bool')
                 if op.no is not None:atom(op.no,'bool')
+            elif type(op) is MulHigh:
+                atom(op.lhs,op.out.ty);atom(op.rhs,op.out.ty);define(op.out)
+                need(op.out.ty in (32,64),'invalid MUL high width')
             elif type(op) is Div:
                 atom(op.lhs,op.out.ty);atom(op.high,op.out.ty);atom(op.rhs,op.out.ty);define(op.out)
                 need(op.out.ty in (16,32,64) and type(op.signed) is bool and type(op.remainder) is bool,'invalid DIV operation')

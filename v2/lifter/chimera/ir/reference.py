@@ -107,6 +107,7 @@ def evaluate(p:Program,*,max_steps:int=1000000,output_limit:int=4*1024*1024,stdi
                 elif type(op) is WriteFlagSelect:
                     selected=op.yes if atom(op.cond) else op.no
                     flags[op.name]=None if selected is None else atom(selected)
+                elif type(op) is MulHigh:temps[op.out.id]=(atom(op.lhs)*atom(op.rhs))>>op.out.ty
                 elif type(op) is Div:
                     lhs,high,rhs=atom(op.lhs),atom(op.high),atom(op.rhs);w=op.out.ty;lo=mask(w)
                     lhs|=high<<w

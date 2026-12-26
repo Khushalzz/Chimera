@@ -61,6 +61,8 @@ def _effect(op):
     if name == "WriteFlagSelect":
         return {"op": "write_flag_select", "name": op.name, "cond": _atom(op.cond),
                 "yes": None if op.yes is None else _atom(op.yes), "no": None if op.no is None else _atom(op.no)}
+    if name == "MulHigh":
+        return {"op": "mul_high", "out": _val(op.out), "lhs": _atom(op.lhs), "rhs": _atom(op.rhs)}
     if name == "Div":
         return {"op": "div", "out": _val(op.out), "lhs": _atom(op.lhs), "high": _atom(op.high), "rhs": _atom(op.rhs),
                 "signed": op.signed, "remainder": op.remainder}

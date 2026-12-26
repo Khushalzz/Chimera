@@ -377,6 +377,8 @@ def emit_c(p:ir.Program,*,freestanding=False)->str:
                     if value is None:return f'df_{op.name}=0;'
                     return f'f_{op.name}=(unsigned)({atom(value)}); df_{op.name}=1;'
                 body.append(f'if ({atom(op.cond)}) {{ {set_flag(op.yes)} }} else {{ {set_flag(op.no)} }}')
+            elif type(op) is ir.MulHigh:
+                body.append(define(op.out,f'((unsigned __int128){atom(op.lhs)}*{atom(op.rhs)})>>{op.out.ty}'))
             elif type(op) is ir.Div:
                 a,c,h=atom(op.lhs),atom(op.rhs),atom(op.high);w=op.out.ty
                 # Divide unsigned magnitudes, including INT128_MIN / -1.
