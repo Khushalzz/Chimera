@@ -23,7 +23,7 @@ use chimera_core::{
 };
 use pyo3::prelude::*;
 use pyo3::types::PyModule;
-use std::path::Path;
+use std::path::PathBuf;
 
 fn ok_envelope(value_json: String) -> String {
     format!("{{\"ok\":true,\"value\":{value_json}}}")
@@ -62,9 +62,8 @@ fn limits_from(max_input_bytes: Option<usize>) -> chimera_core::Result<Limits> {
 /// Inspect a file on disk. `path` must be valid UTF-8 (Python passes `str`).
 #[pyfunction]
 #[pyo3(signature = (path, max_input_bytes = None))]
-fn inspect_path_json(path: String, max_input_bytes: Option<usize>) -> String {
-    let result =
-        limits_from(max_input_bytes).and_then(|limits| inspect_path(Path::new(&path), &limits));
+fn inspect_path_json(path: PathBuf, max_input_bytes: Option<usize>) -> String {
+    let result = limits_from(max_input_bytes).and_then(|limits| inspect_path(&path, &limits));
     run(result)
 }
 

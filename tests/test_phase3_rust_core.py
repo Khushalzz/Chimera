@@ -112,6 +112,18 @@ class DifferentialTests(_TempMixin, unittest.TestCase):
         self.assertEqual(tuple(spec.details["dex_filenames"]), ("classes.dex", "classes2.dex"))
         self.assertIn("unrecognized native ABI", " ".join(spec.warnings))
 
+    def test_native_file_names(self):
+        names = ["exécutable"]
+        if os.name == "posix":
+            names.append(os.fsdecode(b"input-\xff"))
+        for name in names:
+            with self.subTest(name=repr(name)):
+                path = self.write(name, fx.elf32_mips_big_endian())
+                python = inspect_artifact(path, backend="python")
+                rust = inspect_artifact(path, backend="rust")
+                self.assertEqual(rust.inspection_backend, "rust")
+                self.assertEqual(_normalized(python), _normalized(rust))
+
     def test_inspect_bytes_matches_inspect_path(self):
         blob = fx.elf64_x86_64_dynamic()
         from_bytes = rust_core.inspect_bytes(blob)
