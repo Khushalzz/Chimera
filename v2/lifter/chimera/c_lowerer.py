@@ -475,6 +475,9 @@ def emit_c(p:ir.Program,*,freestanding=False)->str:
             elif p.linux_runtime and t.service=='arch_prctl':expr=f'guest_arch_prctl({args},{pc})'
             elif p.linux_runtime and t.service=='set_tid_address':expr=f'guest_set_tid_address({args})'
             elif p.linux_runtime and t.service=='mmap_anon':expr=f'guest_mmap_anon({args})'
+            elif p.linux_runtime and t.service=='sched_getaffinity':
+                pid,size,addr=map(atom,t.args)
+                expr=f'({pid} || {size}<8 || ({size}&7) ? (uint64_t)-22 : !valid_user({addr},8,2u) ? (uint64_t)-14 : (guest_store({addr},8,1,{pc}),UINT64_C(8)))'
             elif p.linux_runtime and t.service=='futex_wait_private':
                 addr,op,expected=map(atom,t.args)
                 body.append(f'if ({op}!=128 || ({addr}&3) || guest_load({addr},4,{pc})==(uint32_t){expected}) ir_undefined();')

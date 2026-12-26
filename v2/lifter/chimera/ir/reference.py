@@ -224,6 +224,14 @@ def evaluate(p:Program,*,max_steps:int=1000000,output_limit:int=4*1024*1024,stdi
                 elif t.service=='poll_stdio':result=poll_stdio(mem,*args,read_bytes=mem_read,store_bytes=store_bytes)
                 elif t.service=='open_denied':result=open_denied(*args)
                 elif t.service=='ioctl_nontty':result=ioctl_nontty(*args)
+                elif t.service=='sched_getaffinity':
+                    # One virtual CPU. Never expose the host scheduling mask.
+                    pid,size,addr=args
+                    if pid or size<8 or size%8:result=-22
+                    elif addr>(1<<47)-8:result=-14
+                    else:
+                        try:store_bytes(addr,(1).to_bytes(8,'little'));result=8
+                        except MemoryFault:result=-14
                 elif t.service=='futex_wait_private':
                     addr,op,expected=args
                     if op!=128 or addr%4:raise IRFault('unsupported futex operation or alignment')
