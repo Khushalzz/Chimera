@@ -222,11 +222,11 @@ def vector_lines(p,uses_vector_memory):
     """Portable by-value 16-byte vector helpers for explicit v128 IR only."""
     lines=['#include <limits.h>','#if CHAR_BIT != 8','#error "v128 needs 8-bit bytes"','#endif',
            'typedef struct { unsigned char b[16]; } ir_v128;',
-           'static ir_v128 ir_vmovd(uint64_t x) { ir_v128 r={{0}}; for(unsigned i=0;i<4;i++) r.b[i]=(unsigned char)(x>>(8*i)); return r; }',
+           'static ir_v128 ir_vmovd(uint64_t x) { ir_v128 r={{0}}; for(unsigned i=0;i<8;i++) r.b[i]=(unsigned char)(x>>(8*i)); return r; }',
            'static ir_v128 ir_vloadq(uint64_t addr,uint64_t pc){ir_v128 r={{0}};uint64_t v=guest_load(addr,8,pc);for(unsigned i=0;i<8;i++)r.b[i]=(unsigned char)(v>>(8*i));return r;}',
            'static void ir_vstoreq(uint64_t addr,ir_v128 value,uint64_t pc){uint64_t v=0;for(unsigned i=0;i<8;i++)v|=(uint64_t)value.b[i]<<(8*i);guest_store(addr,8,v,pc);}',
-           'static uint64_t ir_vmovd_extract(ir_v128 x) { uint64_t v=0; for(unsigned i=0;i<4;i++)v|=(uint64_t)x.b[i]<<(8*i); return v; }',
-           'static ir_v128 ir_vmuludq(ir_v128 a,ir_v128 b){ir_v128 r={{0}};for(unsigned i=0;i<4;i++){uint64_t av=ir_vmovd_extract((ir_v128){{a.b[4*i],a.b[4*i+1],a.b[4*i+2],a.b[4*i+3],0,0,0,0,0,0,0,0,0,0,0,0}});uint64_t bv=ir_vmovd_extract((ir_v128){{b.b[4*i],b.b[4*i+1],b.b[4*i+2],b.b[4*i+3],0,0,0,0,0,0,0,0,0,0,0,0}});uint64_t v=av*bv;for(unsigned j=0;j<8;j++)r.b[8*i+j]=(unsigned char)(v>>(8*j));}return r;}',
+           'static uint64_t ir_vmovd_extract(ir_v128 x) { uint64_t v=0; for(unsigned i=0;i<8;i++)v|=(uint64_t)x.b[i]<<(8*i); return v; }',
+           'static ir_v128 ir_vmuludq(ir_v128 a,ir_v128 b){ir_v128 r={{0}};for(unsigned i=0;i<2;i++){uint64_t av=ir_vmovd_extract((ir_v128){{a.b[8*i],a.b[8*i+1],a.b[8*i+2],a.b[8*i+3],0,0,0,0,0,0,0,0,0,0,0,0}});uint64_t bv=ir_vmovd_extract((ir_v128){{b.b[8*i],b.b[8*i+1],b.b[8*i+2],b.b[8*i+3],0,0,0,0,0,0,0,0,0,0,0,0}});uint64_t v=av*bv;for(unsigned j=0;j<8;j++)r.b[8*i+j]=(unsigned char)(v>>(8*j));}return r;}',
            'static ir_v128 ir_vunpacklo32(ir_v128 a,ir_v128 b){ir_v128 r;for(unsigned i=0;i<4;i++)r.b[i]=a.b[i];for(unsigned i=0;i<4;i++)r.b[4+i]=b.b[i];for(unsigned i=0;i<4;i++)r.b[8+i]=a.b[4+i];for(unsigned i=0;i<4;i++)r.b[12+i]=b.b[4+i];return r;}',
            'static ir_v128 ir_vcmpgt32(ir_v128 a,ir_v128 b){ir_v128 r;for(unsigned i=0;i<4;i++){int32_t av=(int32_t)ir_vmovd_extract((ir_v128){{a.b[4*i],a.b[4*i+1],a.b[4*i+2],a.b[4*i+3],0,0,0,0,0,0,0,0,0,0,0,0}});int32_t bv=(int32_t)ir_vmovd_extract((ir_v128){{b.b[4*i],b.b[4*i+1],b.b[4*i+2],b.b[4*i+3],0,0,0,0,0,0,0,0,0,0,0,0}});uint32_t v=av>bv?UINT32_MAX:0;for(unsigned j=0;j<4;j++)r.b[4*i+j]=(unsigned char)(v>>(8*j));}return r;}',
            'static ir_v128 ir_vpandn(ir_v128 a,ir_v128 b){ir_v128 r;for(unsigned i=0;i<16;i++)r.b[i]=(~a.b[i])&b.b[i];return r;}',
@@ -236,7 +236,7 @@ def vector_lines(p,uses_vector_memory):
            'static ir_v128 ir_vunpacklo8(ir_v128 a,ir_v128 b) { ir_v128 r; for(unsigned i=0;i<8;i++){r.b[2*i]=a.b[i];r.b[2*i+1]=b.b[i];} return r; }',
            'static ir_v128 ir_vshuflw(ir_v128 a,unsigned imm) { ir_v128 r=a; for(unsigned i=0;i<4;i++){unsigned j=(imm>>(2*i))&3;for(unsigned k=0;k<2;k++)r.b[2*i+k]=a.b[2*j+k];} return r; }',
            'static ir_v128 ir_vshufd(ir_v128 a,unsigned imm) { ir_v128 r; for(unsigned i=0;i<4;i++){unsigned j=(imm>>(2*i))&3;for(unsigned k=0;k<4;k++)r.b[4*i+k]=a.b[4*j+k];} return r; }']
-    if not uses_vector_memory:return lines
+    if not uses_vector_memory:return [l for l in lines if 'guest_load(' not in l and 'guest_store(' not in l]
     if p.linux_runtime:
         return lines+[
           'static unsigned char *ir_vptr(uint64_t addr,unsigned permission,unsigned alignment,uint64_t pc){if(addr%alignment){fprintf(stderr,"CHIMERA: guest vector alignment fault at PC 0x%llx\\n",(unsigned long long)pc);_exit(125);}return guest_ptr(addr,16,permission,pc);}',
@@ -311,7 +311,7 @@ def emit_c(p:ir.Program,*,freestanding=False)->str:
         raise ir.InvalidIR('initialized entry stack not supported by freestanding bridge')
     lines=['/* CHIMERA typed guest IR AOT output */','#include <stdint.h>','#include <stddef.h>','#include <unistd.h>','#include <errno.h>','#include <stdio.h>']
     uses_memory=any(any(type(op) in (ir.Load,ir.Store,ir.Push64,ir.Pop64) for op in b.effects) or type(b.terminator) in (ir.Call,ir.Ret,ir.Syscall,ir.DynamicCall,ir.DynamicRet) for b in p.blocks)
-    uses_vector_memory=vector_mode and any(type(op) in (ir.VLoad,ir.VStore) for b in p.blocks for op in b.effects)
+    uses_vector_memory=vector_mode and any(type(op) in (ir.VLoad,ir.VStore,ir.VLoadQ,ir.VStoreQ,ir.VStoreD) for b in p.blocks for op in b.effects)
     uses_memory=uses_memory or uses_vector_memory or p.linux_runtime
     if freestanding:lines=_FREESTANDING_HEADER.splitlines()
     if uses_memory:lines+=runtime_memory_lines(p) if p.linux_runtime else memory_lines(p,freestanding)
@@ -373,19 +373,25 @@ def emit_c(p:ir.Program,*,freestanding=False)->str:
                 if op.src is None:body.append(f'df_{op.name}=0;')
                 else:body.append(f'f_{op.name}=(unsigned){atom(op.src)}; df_{op.name}=1;')
             elif type(op) is ir.WriteFlagSelect:
-                selected=op.yes if atom(op.cond) else op.no
-                if selected is None:body.append(f'df_{op.name}=0;')
-                else:body.append(f'f_{op.name}=(unsigned)({atom(selected)}); df_{op.name}=1;')
+                def set_flag(value):
+                    if value is None:return f'df_{op.name}=0;'
+                    return f'f_{op.name}=(unsigned)({atom(value)}); df_{op.name}=1;'
+                body.append(f'if ({atom(op.cond)}) {{ {set_flag(op.yes)} }} else {{ {set_flag(op.no)} }}')
             elif type(op) is ir.Div:
                 a,c,h=atom(op.lhs),atom(op.rhs),atom(op.high);w=op.out.ty
-                body.append(f'{{ __int128 dividend=((__int128)({h})<<{w})|({a}); __int128 divisor={c}; __int128 q,r;')
+                # Divide unsigned magnitudes, including INT128_MIN / -1.
+                fault='{ fputs("CHIMERA: guest divide error\\n",stderr);_exit(125); }'
+                body.append(define(op.out,'0'))
+                body.append(f'{{ unsigned __int128 n=((unsigned __int128)({h})<<{w})|({a}), d={c}; if (!d) {fault}')
                 if op.signed:
-                    body.append(f'if (dividend & ((__int128)1<<{2*w-1})) dividend-=(__int128)1<<{2*w}; if (divisor & ((__int128)1<<{w-1})) divisor-=(__int128)1<<{w};')
-                body.append('if (!divisor) { fputs("CHIMERA: guest divide error\\n",stderr);_exit(125); }')
-                if op.signed and w==64:body.append('if (dividend==((__int128)1<<127)*-1 && divisor==-1) { fputs("CHIMERA: guest divide error\\n",stderr);_exit(125); }')
-                body.append('q=dividend/divisor;r=dividend%divisor;')
-                body.append(f'if ({"q" if not op.signed else "q"} < {"0" if op.signed else "0"} || {"q" if not op.signed else "q"} > {ir.mask(w) if not op.signed else (1<<(w-1))-1} || {"q" if not op.signed else "q"} < {0 if not op.signed else -(1<<(w-1))}) {{ fputs("CHIMERA: guest divide error\\n",stderr);_exit(125); }}')
-                body.append(define(op.out,f'{"r" if op.remainder else "q"}'));body.append('}')
+                    body.append(f'unsigned neg=n>>{2*w-1}, dn=d>>{w-1};')
+                    body.append(f'if (neg) n=-n & (~(unsigned __int128)0 >> {128-2*w}); if (dn) d=-d & {u64(ir.mask(w))};')
+                    body.append(f'if (n/d > {u64((1<<(w-1))-1)}+(neg^dn)) {fault}')
+                    expr='neg ? -(n%d) : n%d' if op.remainder else '(neg^dn) ? -(n/d) : n/d'
+                else:
+                    body.append(f'if (n/d > {u64(ir.mask(w))}) {fault}')
+                    expr='n%d' if op.remainder else 'n/d'
+                body.append(f'{vname(op.out)}=({expr}) & {u64(ir.mask(w))}; }}')
             elif type(op) is ir.Alu:
                 a,c=atom(op.lhs),atom(op.rhs);w=op.out.ty;sign=u64(1<<(w-1));m=u64(ir.mask(w));r=vname(op.out)
                 if op.op=='ashr':body.append(define(op.out,f'ir_ashr({a},{c},{w})'))
@@ -422,7 +428,7 @@ def emit_c(p:ir.Program,*,freestanding=False)->str:
                 else:body.append(f'vr_{op.reg}={vatom(op.src)}; vd_{op.reg}=1;')
             elif type(op) is ir.VConst:body.append(vdefine(op.out,vconst(op.data)))
             elif type(op) is ir.VMovD:body.append(vdefine(op.out,f'ir_vmovd({atom(op.src)})'))
-            elif type(op) is ir.VExtractD:body.append(define(op.out,f'ir_vmovd_extract({vatom(op.src)})'))
+            elif type(op) is ir.VExtractD:body.append(define(op.out,f'ir_vmovd_extract({vatom(op.src)}) & {u64(ir.mask(op.out.ty))}'))
             elif type(op) is ir.VMulUDQ:body.append(vdefine(op.out,f'ir_vmuludq({vatom(op.lhs)},{vatom(op.rhs)})'))
             elif type(op) is ir.VUnpackLo32:body.append(vdefine(op.out,f'ir_vunpacklo32({vatom(op.lhs)},{vatom(op.rhs)})'))
             elif type(op) is ir.VCmpGt32:body.append(vdefine(op.out,f'ir_vcmpgt32({vatom(op.lhs)},{vatom(op.rhs)})'))
@@ -467,6 +473,10 @@ def emit_c(p:ir.Program,*,freestanding=False)->str:
             elif p.linux_runtime and t.service=='arch_prctl':expr=f'guest_arch_prctl({args},{pc})'
             elif p.linux_runtime and t.service=='set_tid_address':expr=f'guest_set_tid_address({args})'
             elif p.linux_runtime and t.service=='mmap_anon':expr=f'guest_mmap_anon({args})'
+            elif p.linux_runtime and t.service=='futex_wait_private':
+                addr,op,expected=map(atom,t.args)
+                body.append(f'if ({op}!=128 || ({addr}&3) || guest_load({addr},4,{pc})==(uint32_t){expected}) ir_undefined();')
+                expr='(uint64_t)-11'
             elif p.linux_runtime and t.service=='poll_stdio':expr=f'guest_poll_stdio({args},{pc})'
             elif p.linux_runtime and t.service in ('open_denied','ioctl_nontty','writev_stdio'):expr=f'guest_{t.service}({args})'
             else:raise ir.InvalidIR('unsupported AOT syscall service')

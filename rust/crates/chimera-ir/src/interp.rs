@@ -510,33 +510,29 @@ fn apply_effect(
             if !matches!(width, 16 | 32 | 64) {
                 return Err(Fault::InvalidIr("invalid DIV width".into()));
             }
-            let low = atom(lhs, frame)?;
-            let upper = atom(high, frame)?;
-            let divisor = atom(rhs, frame)?;
-            if divisor == 0 {
-                return Err(Fault::DivisionFault);
+            if [lhs, high, rhs].iter().any(|a| a.ty() != out.ty) {
+                return Err(Fault::InvalidIr("DIV operand width mismatch".into()));
             }
-            let dividend = (i128::from(upper) << width) | i128::from(low);
+            let raw = (u128::from(atom(high, frame)?) << width) | u128::from(atom(lhs, frame)?);
+            let d = u128::from(atom(rhs, frame)?);
             let result = if *signed {
-                let signed_divisor = if divisor & (1u64 << (width - 1)) != 0 {
-                    i128::from(divisor) - (1i128 << width)
-                } else {
-                    i128::from(divisor)
-                };
-                if dividend == -(1i128 << (2 * width - 1)) && signed_divisor == -1 {
+                let extend = |x: u128, n: u8| ((x << (128 - n)) as i128) >> (128 - n);
+                let a = extend(raw, 2 * width);
+                let b = extend(d, width);
+                let q = a.checked_div(b).ok_or(Fault::DivisionFault)?;
+                let bound = 1i128 << (width - 1);
+                if !(-bound..bound).contains(&q) {
                     return Err(Fault::DivisionFault);
                 }
-                let q = dividend / signed_divisor;
-                if *remainder { dividend % signed_divisor } else { q }
+                (if *remainder { a % b } else { q }) as u64
             } else {
-                let d = i128::from(divisor);
-                let q = dividend / d;
-                if q > i128::from(mask(width)) {
+                let q = raw.checked_div(d).ok_or(Fault::DivisionFault)?;
+                if q > u128::from(mask(width)) {
                     return Err(Fault::DivisionFault);
                 }
-                if *remainder { dividend % d } else { q }
+                (if *remainder { raw % d } else { q }) as u64
             };
-            frame.temps.insert(out.id, (result as u64) & mask(width));
+            frame.temps.insert(out.id, result & mask(width));
         }
         Effect::Alu {
             out: v,
@@ -638,9 +634,13 @@ fn apply_effect(
             frame.vtemps.insert(v.id, arr);
         }
         Effect::VMovD { out: v, src } => {
-            let value = atom(src, frame)? as u32;
+            let width = bits_of(src.ty())?;
+            if !matches!(width, 32 | 64) {
+                return Err(Fault::InvalidIr("MOVD/Q source width".into()));
+            }
+            let value = atom(src, frame)? & mask(width);
             let mut arr = [0u8; 16];
-            arr[..4].copy_from_slice(&value.to_le_bytes());
+            arr[..8].copy_from_slice(&value.to_le_bytes());
             frame.vtemps.insert(v.id, arr);
         }
         Effect::VXor { out: v, lhs, rhs } => {
@@ -721,10 +721,10 @@ fn apply_effect(
         Effect::VMulUDQ { out, lhs, rhs } => {
             let (a, b) = (vatom(lhs, frame)?, vatom(rhs, frame)?);
             let mut arr = [0u8; 16];
-            for i in 0..4 {
-                let av = u32::from_le_bytes(a[4*i..4*i+4].try_into().unwrap()) as u64;
-                let bv = u32::from_le_bytes(b[4*i..4*i+4].try_into().unwrap()) as u64;
-                arr[8*i..8*i+8].copy_from_slice(&(av*bv).to_le_bytes());
+            for i in [0, 8] {
+                let av = u32::from_le_bytes(a[i..i+4].try_into().unwrap()) as u64;
+                let bv = u32::from_le_bytes(b[i..i+4].try_into().unwrap()) as u64;
+                arr[i..i+8].copy_from_slice(&(av*bv).to_le_bytes());
             }
             frame.vtemps.insert(out.id, arr);
         }
@@ -752,7 +752,12 @@ fn apply_effect(
             frame.vtemps.insert(out.id, arr);
         }
         Effect::VExtractD { out, src } => {
-            frame.temps.insert(out.id, u32::from_le_bytes(vatom(src, frame)?[..4].try_into().unwrap()) as u64);
+            let width = bits_of(out.ty)?;
+            if !matches!(width, 32 | 64) {
+                return Err(Fault::InvalidIr("MOVD/Q destination width".into()));
+            }
+            let value = u64::from_le_bytes(vatom(src, frame)?[..8].try_into().unwrap());
+            frame.temps.insert(out.id, value & mask(width));
         }
         Effect::VLoadQ { out, addr } => {
             let data = state.memory.read(atom(addr, frame)?, 8, frame.key.pc)?;

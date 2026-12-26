@@ -222,7 +222,7 @@ class VStore:
     src:VValue
     alignment:Literal[1,16]=1
 VECTOR_EFFECTS=(VReadReg,VWriteReg,VConst,VMovD,VExtractD,VMulUDQ,VUnpackLo32,VCmpGt32,VPandN,VXor,VAnd,VOr,VUnpackLo8,VShuffleLo16,VShuffle32,VLoad,VLoadQ,VStoreD,VStoreQ,VStore)
-VectorEffect=VReadReg|VWriteReg|VConst|VMovD|VXor|VAnd|VOr|VUnpackLo8|VShuffleLo16|VShuffle32|VLoad|VStore
+VectorEffect=VReadReg|VWriteReg|VConst|VMovD|VExtractD|VMulUDQ|VUnpackLo32|VCmpGt32|VPandN|VLoadQ|VStoreQ|VStoreD|VXor|VAnd|VOr|VUnpackLo8|VShuffleLo16|VShuffle32|VLoad|VStore
 Effect=ReadReg|WriteReg|ReadFlag|WriteFlag|WriteFlagSelect|Alu|Div|Cast|BoolNot|Select|Load|FSLoad|FSStore|CheckTarget|Store|Push64|Pop64|VectorEffect
 @dataclass(frozen=True,slots=True)
 class Goto:
@@ -395,7 +395,7 @@ def validate(p:Program)->None:
                 if op.yes is not None:atom(op.yes,'bool')
                 if op.no is not None:atom(op.no,'bool')
             elif type(op) is Div:
-                define(op.out);atom(op.lhs,op.out.ty);atom(op.high,op.out.ty);atom(op.rhs,op.out.ty)
+                atom(op.lhs,op.out.ty);atom(op.high,op.out.ty);atom(op.rhs,op.out.ty);define(op.out)
                 need(op.out.ty in (16,32,64) and type(op.signed) is bool and type(op.remainder) is bool,'invalid DIV operation')
             elif type(op) is Alu:
                 need(op.op in ALU_FLAGS and is_bits(op.out.ty),'invalid ALU op');need(op.op not in ('shl','lshr','ashr') or op.out.ty in (32,64),'shift width unsupported');atom(op.lhs,op.out.ty);atom(op.rhs,op.out.ty)
@@ -425,8 +425,8 @@ def validate(p:Program)->None:
                 if op.src is not None:vatom(op.src)
             elif type(op) is VConst:
                 need(type(op.data) is bytes and len(op.data)==16,'v128 constant requires exactly 16 bytes');vdefine(op.out)
-            elif type(op) is VMovD:atom(op.src,32);vdefine(op.out)
-            elif type(op) is VExtractD:vatom(op.src);define(op.out,32)
+            elif type(op) is VMovD:atom(op.src);need(op.src.ty in (32,64),"invalid MOVD/Q source");vdefine(op.out)
+            elif type(op) is VExtractD:vatom(op.src);define(op.out);need(op.out.ty in (32,64),"invalid MOVD/Q destination")
             elif type(op) in (VMulUDQ,VUnpackLo32,VCmpGt32,VPandN,VUnpackLo8,VXor,VAnd,VOr):vatom(op.lhs);vatom(op.rhs);vdefine(op.out)
             elif type(op) in (VShuffleLo16,VShuffle32):
                 vatom(op.src);need(uint(op.imm8,8),'vector shuffle requires literal imm8');vdefine(op.out)

@@ -434,6 +434,7 @@ pub enum Effect {
         src: VValue,
     },
     /// Unsigned multiply of low 32-bit lanes into 64-bit lanes.
+    #[serde(rename = "v_mul_udq", alias = "v_mul_u_d_q")]
     VMulUDQ {
         out: VValue,
         lhs: VValue,
@@ -452,6 +453,7 @@ pub enum Effect {
         rhs: VValue,
     },
     /// Bitwise (~lhs) & rhs.
+    #[serde(rename = "v_pandn", alias = "v_pand_n")]
     VPandN {
         out: VValue,
         lhs: VValue,
