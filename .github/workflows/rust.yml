@@ -2,9 +2,9 @@ name: Rust core
 
 on:
   push:
-    branches: [phase3/rust-core]
+    branches: [main, phase3/rust-core]
   pull_request:
-    branches: [phase3/rust-core]
+    branches: [main, phase3/rust-core]
   workflow_dispatch:
 
 permissions:
@@ -89,7 +89,7 @@ jobs:
       - name: Install and verify wheel
         run: |
           python -m pip install dist/*.whl
-          python -I -c 'from chimera import rust_core as r; from importlib.machinery import ExtensionFileLoader; e = r.load_extension(); assert e is not None and isinstance(e.__loader__, ExtensionFileLoader); assert r.resolve_backend("auto") == "rust"; assert r.core_info()["native_translation"] is False; print(e.__file__)'
+          python -I -c 'from chimera import __version__, rust_core as r; from importlib.metadata import version; from importlib.machinery import ExtensionFileLoader; e = r.load_extension(); assert e is not None and isinstance(e.__loader__, ExtensionFileLoader); assert r.resolve_backend("auto") == "rust"; assert r.core_info()["native_translation"] is False; assert r.core_info()["version"] == __version__ == version("chimera-exec"); print(e.__file__)'
           chimera --version
           python -I -c 'from chimera import _chimera_rust as e; import shutil; shutil.copy2(e.__file__, "chimera")'
 

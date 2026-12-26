@@ -1,8 +1,8 @@
 <div align="center">
   <img src="docs/assets/banner.svg" alt="CHIMERA — Break the architecture barrier" width="100%">
   <p><b>A deterministic cross-platform execution orchestration engine and sandboxed MCP server.</b></p>
-  <p>v1.6.0 · Universal External Runtime Mesh</p>
-  <a href="https://github.com/Khushalzz/Chimera/releases/tag/v1.6.0"><img src="https://img.shields.io/badge/version-1.6.0-818cf8?style=flat-square" alt="Version 1.6.0"></a>
+  <p>v1.7.0 · Rust Core Foundation</p>
+  <a href="https://github.com/Khushalzz/Chimera/releases/tag/v1.7.0"><img src="https://img.shields.io/badge/version-1.7.0-818cf8?style=flat-square" alt="Version 1.7.0"></a>
   <img src="https://img.shields.io/badge/Python-3.10%2B-22d3ee?style=flat-square" alt="Python 3.10+">
   <a href="https://github.com/Khushalzz/Chimera/actions/workflows/ci.yml"><img src="https://github.com/Khushalzz/Chimera/actions/workflows/ci.yml/badge.svg?branch=main" alt="Live core CI on main"></a>
   <img src="https://img.shields.io/badge/MCP-ready-818cf8?style=flat-square" alt="MCP ready">
@@ -25,7 +25,7 @@ chimera run ./app.exe --trust-input
 
 <p align="center"><img src="docs/assets/terminal-demo.gif" alt="Historical v1.5.0 terminal recording: inspect, explain, and run ARM64 SQLite through QEMU" width="860"></p>
 
-<sub>Preserved real-output recording from v1.5.0, not a new v1.6.0 benchmark. <a href="docs/assets/terminal-demo.json">Original transcript</a>.</sub>
+<sub>Historical terminal recording from v1.5.0. <a href="docs/assets/terminal-demo.json">Original transcript</a>.</sub>
 
 ## Why Chimera?
 
@@ -40,24 +40,36 @@ chimera run ./app.exe --trust-input
 
 ## Quick start
 
-Python 3.10+. The core has **no third-party Python runtime dependencies**. Optional runtimes and toolchains are installed separately.
+Python 3.10+. The Python-only install below has **no third-party Python runtime dependencies**. Optional runtimes and toolchains are installed separately.
 
 ```bash
 git clone https://github.com/Khushalzz/Chimera.git
 cd Chimera
-git checkout v1.6.0
+git checkout v1.7.0
 python -m pip install -e .
 chimera --version
 chimera --help
 ```
+
+### Optional Rust inspector
+
+Download the wheel for your host from the [v1.7.0 release](https://github.com/Khushalzz/Chimera/releases/tag/v1.7.0) and install it with `python -m pip install /path/to/chimera_exec-1.7.0-….whl`. The CPython 3.10+ ABI3 wheels cover Linux x86-64, Linux ARM64, Windows x86-64, and macOS ARM64. The wheel enables bounded ELF, PE, Mach-O, APK, WASM, and DOS metadata inspection with structured errors. Existing runtime routing and execution still use the runtime mesh.
+
+The wheel defaults to the Rust inspector. On the benchmark host, warm inspection of a 32 MiB ELF took 16.85 ms in Rust and 33.59 µs in Python because the Rust inspector reads the full file. Select Python explicitly for workloads that benefit from selective reads.
+
+```bash
+CHIMERA_INSPECT_BACKEND=python chimera inspect ./app
+```
+
+On PowerShell, set `$env:CHIMERA_INSPECT_BACKEND = "python"` before running the command. See the [backend guide](docs/phase3-rust-core.md), [measured results](docs/phase3-benchmarks.md), and [v1.7.1 plan](docs/feature-roadmap.md).
 
 ### Zero-clone with uvx
 
 Run the pinned Git release without a manual clone; this does not depend on a PyPI publication:
 
 ```bash
-uvx --from git+https://github.com/Khushalzz/Chimera@v1.6.0 chimera --version
-uvx --from git+https://github.com/Khushalzz/Chimera@v1.6.0 chimera-mcp --allow-root /path/to/approved/artifacts
+uvx --from git+https://github.com/Khushalzz/Chimera@v1.7.0 chimera --version
+uvx --from git+https://github.com/Khushalzz/Chimera@v1.7.0 chimera-mcp --allow-root /path/to/approved/artifacts
 ```
 
 Replace approved-path placeholders with real absolute directories. The second command starts a stdio server and waits for MCP requests; it is not a one-shot command.
@@ -208,7 +220,7 @@ Example stdio JSON configuration for clients using `mcpServers` (for example Cla
   "mcpServers": {
     "chimera": {
       "command": "uvx",
-      "args": ["--from", "git+https://github.com/Khushalzz/Chimera@v1.6.0", "chimera-mcp", "--allow-root", "/path/to/approved/artifacts", "--allow-executable", "/path/to/approved/artifacts/my-app"]
+      "args": ["--from", "git+https://github.com/Khushalzz/Chimera@v1.7.0", "chimera-mcp", "--allow-root", "/path/to/approved/artifacts", "--allow-executable", "/path/to/approved/artifacts/my-app"]
     }
   }
 }
@@ -219,7 +231,7 @@ For Codex (`config.toml`):
 ```toml
 [mcp_servers.chimera]
 command = "uvx"
-args = ["--from", "git+https://github.com/Khushalzz/Chimera@v1.6.0", "chimera-mcp", "--allow-root", "/path/to/approved/artifacts", "--allow-executable", "/path/to/approved/artifacts/my-app"]
+args = ["--from", "git+https://github.com/Khushalzz/Chimera@v1.7.0", "chimera-mcp", "--allow-root", "/path/to/approved/artifacts", "--allow-executable", "/path/to/approved/artifacts/my-app"]
 ```
 
 Use real absolute approved paths (forward-slash Windows paths are accepted). Omit `--allow-executable` for planning only. Never allow a filesystem root.
@@ -247,7 +259,7 @@ See [SKILL.md](SKILL.md). Supported MCP protocol versions: 2025-11-25, 2025-06-1
 
 - [Full cross-platform campaign 51819530953](https://github.com/Khushalzz/Chimera/actions/runs/51819530953): Linux x64, Linux ARM64, Windows, QEMU-system, DOSBox and combined macOS native + Rosetta + iOS Simulator, plus matrix-report — all green.
 - [Pre-release main core CI 51821697722](https://github.com/Khushalzz/Chimera/actions/runs/51821697722): Python 3.10 / 3.11 / 3.12, CLI, regression tests and live sandboxed stdio MCP — all green.
-- [Core CI on current main](https://github.com/Khushalzz/Chimera/actions/workflows/ci.yml), [receipt files](evidence/), [compatibility report](docs/phase2-compatibility-report.md), [release notes](docs/release-v1.6.0.md) and [changelog](CHANGELOG.md).
+- [Core CI on current main](https://github.com/Khushalzz/Chimera/actions/workflows/ci.yml), [receipt files](evidence/), [compatibility report](docs/phase2-compatibility-report.md), [v1.7.0 release notes](docs/release-v1.7.0.md) and [changelog](CHANGELOG.md).
 - Final local release regression: **428 passed, 15 skipped, 402 subtests passed, zero failures**; unittest **443 tests OK (15 skipped)**. Three tests were added to the 425-pass stabilization baseline to verify release metadata.
 
 ```bash

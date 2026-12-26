@@ -70,7 +70,7 @@ class TestReleaseMetadata(unittest.TestCase):
         from chimera import __version__
         from chimera.mesh_registry import CHIMERA_VERSION
         from chimera.mcp_server import INFO
-        self.assertEqual(__version__, '1.6.0')
+        self.assertEqual(__version__, '1.7.0')
         self.assertEqual(CHIMERA_VERSION, __version__)
         self.assertEqual(INFO['version'], __version__)
         self.assertIn('version = "' + __version__ + '"', (ROOT / 'pyproject.toml').read_text())

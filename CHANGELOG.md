@@ -1,9 +1,10 @@
 # Changelog
 
-## [Unreleased]
+## [1.7.0] — Rust Core Foundation — 2026-12-26
 
 - Add an optional CPython 3.10+ ABI3 Rust inspector for ELF, PE, Mach-O, APK, WASM, and DOS MZ metadata. Select the inspector with `CHIMERA_INSPECT_BACKEND`.
 - Add locked Rust checks, differential tests, optional platform wheels, and reproducible inspection benchmarks. The standard Python installation continues to use Setuptools.
+- Document the large-ELF inspection regression, the Python backend override, and the v1.7.1 selective-read plan.
 
 ## [1.6.0] — Universal External Runtime Mesh — 2026-12-25
 
@@ -52,4 +53,5 @@
 
 The existing [v1.5.0 release evidence](docs/verification-v1.5.0.md) and its recorded commit SHAs are preserved unchanged as historical records.
 
+[1.7.0]: https://github.com/Khushalzz/Chimera/releases/tag/v1.7.0
 [1.6.0]: https://github.com/Khushalzz/Chimera/releases/tag/v1.6.0

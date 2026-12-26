@@ -42,7 +42,7 @@ def _init(proc: subprocess.Popen[str], version: str = "2025-11-25") -> dict:
         "params": {
             "protocolVersion": version,
             "capabilities": {},
-            "clientInfo": {"name": "chimera-test", "version": "1.6.0"},
+            "clientInfo": {"name": "chimera-test", "version": "1.7.0"},
         },
     })
     assert resp is not None and "result" in resp
@@ -62,7 +62,7 @@ class McpServerTests(unittest.TestCase):
         proc = _start_mcp("--allow-root", self.bin_root, "--allow-executable", self.echo)
         try:
             init = _init(proc)
-            self.assertEqual(init["result"]["serverInfo"]["version"], "1.6.0")
+            self.assertEqual(init["result"]["serverInfo"]["version"], "1.7.0")
             self.assertEqual(init["result"]["protocolVersion"], "2025-11-25")
 
             ping = _rpc(proc, {"jsonrpc": "2.0", "id": 2, "method": "ping"})

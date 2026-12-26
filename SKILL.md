@@ -3,7 +3,7 @@ name: chimera
 description: Inspect local executable metadata, explain deterministic CHIMERA routing, and run explicitly approved local artifacts (sandboxed with bwrap on Linux by default) or plan offline user-local runtime setup through the CHIMERA stdio MCP server.
 ---
 
-# CHIMERA local MCP (v1.6.0)
+# CHIMERA local MCP (v1.7.0)
 
 Use the four named tools `inspect`, `explain`, `run`, and `setup`. This is local
 external-backend orchestration, not a universal OS compatibility guarantee. Use
@@ -20,7 +20,7 @@ routing and MCP):
     "chimera": {
       "command": "uvx",
       "args": [
-        "--from", "git+https://github.com/Khushalzz/Chimera@v1.6.0",
+        "--from", "git+https://github.com/Khushalzz/Chimera@v1.7.0",
         "chimera-mcp",
         "--allow-root", "/path/to/approved/artifacts",
         "--allow-executable", "/path/to/approved/artifacts/my-app"
@@ -36,7 +36,7 @@ Example Codex stdio configuration (`config.toml`):
 [mcp_servers.chimera]
 command = "uvx"
 args = [
-  "--from", "git+https://github.com/Khushalzz/Chimera@v1.6.0",
+  "--from", "git+https://github.com/Khushalzz/Chimera@v1.7.0",
   "chimera-mcp",
   "--allow-root", "/path/to/approved/artifacts",
   "--allow-executable", "/path/to/approved/artifacts/my-app"

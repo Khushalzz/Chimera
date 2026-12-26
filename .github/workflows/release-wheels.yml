@@ -1,0 +1,78 @@
+name: Stage release wheels
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag
+        required: true
+        type: string
+      verified_run:
+        description: Successful Rust core workflow run ID for the tagged commit
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  stage:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_TAG: ${{ inputs.tag }}
+      VERIFIED_RUN: ${{ inputs.verified_run }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the tag, draft and source run
+        run: |
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$VERIFIED_RUN" =~ ^[0-9]+$ ]]
+          tagged_commit="$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$VERIFIED_RUN" | jq -e --arg sha "$tagged_commit" '
+            .head_sha == $sha and .head_branch == "main" and .event == "push"
+            and .path == ".github/workflows/rust.yml" and .conclusion == "success"
+          '
+          [[ "$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft)" == true ]]
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.verified_run }}
+          pattern: wheel-*
+          path: wheels
+          merge-multiple: true
+      - name: Verify and upload wheels to the draft
+        run: |
+          python3 - <<'PYTHON'
+          from email import message_from_bytes
+          import os
+          from pathlib import Path
+          from zipfile import ZipFile
+
+          version = os.environ["RELEASE_TAG"][1:]
+          wheels = sorted(Path("wheels").glob("*.whl"))
+          platforms = set()
+          for wheel in wheels:
+              prefix = f"chimera_exec-{version}-cp310-abi3-"
+              assert wheel.name.startswith(prefix), wheel.name
+              platform_tag = wheel.stem.removeprefix(prefix)
+              if platform_tag.startswith("manylinux_"):
+                  platform = platform_tag.split("_", 3)[-1]
+              elif platform_tag.startswith("macosx_") and platform_tag.endswith("_arm64"):
+                  platform = "macos_arm64"
+              else:
+                  platform = platform_tag
+              platforms.add(platform)
+              with ZipFile(wheel) as archive:
+                  metadata = message_from_bytes(
+                      archive.read(f"chimera_exec-{version}.dist-info/METADATA")
+                  )
+                  assert metadata["Version"] == version, wheel.name
+          assert len(wheels) == 4 and platforms == {"x86_64", "aarch64", "win_amd64", "macos_arm64"}, wheels
+          PYTHON
+          gh release upload "$RELEASE_TAG" wheels/*.whl
