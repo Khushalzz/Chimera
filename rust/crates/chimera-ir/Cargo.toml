@@ -1,0 +1,13 @@
+[package]
+name = "chimera-ir"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Shared architectural state, typed guest IR and deterministic reference interpreter for the Chimera v2 recompiler"
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
