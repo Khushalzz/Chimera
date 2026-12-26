@@ -10,7 +10,7 @@ WIDTHS=(8,16,32,64)
 FLAGS=('CF','PF','AF','ZF','SF','OF')
 _COMMON=frozenset(('zero','sign','parity'))
 ALU_FLAGS={'add':_COMMON|{'carry','overflow','aux'},'sub':_COMMON|{'borrow','overflow','aux'},'and':_COMMON,'or':_COMMON,'xor':_COMMON,'mul':frozenset(),'shl':frozenset(),'lshr':frozenset(),'ashr':frozenset()}
-MAX_BLOCKS=100000;MAX_CONTEXT=8;MAX_EFFECTS=256;MAX_MEM=64*1024*1024
+MAX_BLOCKS=100000;MAX_CONTEXT=32;MAX_EFFECTS=256;MAX_MEM=64*1024*1024
 U64_MAX=(1<<64)-1
 NAME=re.compile(r'[A-Za-z][A-Za-z0-9_]{0,31}\Z')
 class InvalidIR(ValueError):pass
