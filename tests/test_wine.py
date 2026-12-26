@@ -61,7 +61,8 @@ class WineTests(unittest.TestCase):
         for name in ('wine64','wineserver64'):
             (self.tool_dir / name).write_bytes(name.encode())
         for name, value in (("chimera.runner.platform.system", "Linux"),
-                            ("chimera.runner.host_architecture", "x86_64")):
+                            ("chimera.runner.host_architecture", "x86_64"),
+                            ("chimera.host_capabilities.platform.machine", "x86_64")):
             mock = patch(name, return_value=value)
             mock.start()
             self.addCleanup(mock.stop)

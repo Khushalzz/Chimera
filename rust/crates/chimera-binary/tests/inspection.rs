@@ -177,3 +177,43 @@ fn malformed_metadata_and_limits_have_structured_errors() {
         ErrorCode::NotRegularFile
     );
 }
+
+#[test]
+fn malformed_format_specific_headers_are_rejected() {
+    let mut pe = fixture!("pe64_x64_console").to_vec();
+    let mut mach = fixture!("mach_thin").to_vec();
+    let mut apk = fixture!("apk_container").to_vec();
+    let mut wasm = fixture!("wasm_wasi_preview1").to_vec();
+
+    let pe_offset = u32::from_le_bytes(pe[60..64].try_into().unwrap()) as usize;
+    pe[pe_offset + 24..pe_offset + 26].fill(0);
+    mach[16..20].copy_from_slice(&16_385u32.to_le_bytes());
+    let directory_tail = apk.len() - 22;
+    apk[directory_tail + 8..directory_tail + 12].copy_from_slice(&[1, 16, 1, 16]);
+    wasm[4] = 2;
+
+    for bytes in [pe, mach, apk, wasm] {
+        let error = inspect_bytes(&bytes, &Limits::default()).unwrap_err();
+        assert_eq!(error.code, ErrorCode::Malformed, "magic: {:?}", &bytes[..4]);
+    }
+}
+
+#[test]
+fn pe_import_scan_limit_preserves_base_metadata() {
+    let bytes = fixture!("pe64_x64_console");
+    let target = inspect_bytes(bytes, &Limits::default()).unwrap();
+    assert_eq!(target.dependencies, Some(vec!["d3d11.dll".to_string()]));
+
+    let limits = Limits {
+        max_pe_import_scan: bytes.len() - 1,
+        ..Limits::default()
+    };
+    let bounded = inspect_bytes(bytes, &limits).unwrap();
+    assert_eq!(bounded.format, target.format);
+    assert_eq!(bounded.architectures, target.architectures);
+    assert_eq!(
+        bounded.details.dependency_source.as_deref(),
+        Some("unavailable")
+    );
+    assert_eq!(bounded.dependencies, None);
+}
