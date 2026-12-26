@@ -29,6 +29,15 @@ The archived lifter tree is `archive/lifter-research/` on `main` but is **missin
 `chimera/runner.py`, `chimera/metadata.py` (left behind by `7010b7d`). The complete tree is at commit
 `61113d6460851e469bd3572de4cfa5685ea522a9`, restored verbatim to `v2/lifter/`.
 
+## Sprint II continuation
+
+- Solo agent resumed from clean `b64f06f`; no workers spawned or stable-main changes.
+- Dispatch wiring now exercised; full-width register copies retain candidate sets and unknown-index read-only tables use bounded runtime-validated dispatch.
+- Focused 32-test subset passed. Command:
+  `cd ~/chimera/v2/lifter && PYTHONPATH=.:tests ~/venvs/lifter/bin/python -m unittest -q tests.test_bounded_dispatch tests.test_x86_singleton_target tests.test_owned_stack_facts tests.test_owned_stack_alias tests.test_linux_guest_abi tests.test_flag_optimization tests.test_scalar_width_oracle tests.test_model_rewrites`
+- String probe remains rejected at `0x10018ba call r14`; next investigate stack-write intervals across memset loops. Probe artifacts: `/tmp/chimera-sprint2-string` (ephemeral; regenerate if absent).
+- Rust direct/native backend and Android output remain next implementation priorities, not completed milestones.
+
 ## Exact continuation commands
 
 ```bash

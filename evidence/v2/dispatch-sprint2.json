@@ -1,0 +1,8 @@
+{
+  "checkpoint_input": "b64f06fd9b13360f6b566d143cfd45c59ee1e413",
+  "focused_tests": {"count": 32, "result": "passed", "pythonpath": ".:tests"},
+  "dispatch_checks": ["joined register call", "joined register jump", "full-width target copy", "unknown-index readonly jump table", "unknown runtime target status 125", "corrupt guest return", "stack bounds", "candidate cap"],
+  "native_observations": ["owned original x86-64 fixtures", "C-lowered x86-64 output", "C-lowered AArch64 output observed using qemu-aarch64"],
+  "musl_string": {"original_native_qemu_parity": true, "translation": "rejected", "first_reason": "0x10018ba call r14: indirect target not statically singleton-proven"},
+  "physical_android_execution": false
+}

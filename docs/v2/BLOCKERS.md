@@ -8,9 +8,9 @@ Ordered by impact on real executable admission. Each entry: status, evidence, ne
 | B2 | Static musl ELF admission: `call r14` indirect call target facts lost across 304-byte stack memset and loop joins (`0x10018ba` string probe, `0x1002acb` argv probe) | Open — Worker A | `docs/sprint-application-3.md`, `sprint-musl-string-probe.json` | Worker A |
 | B3 | Conditional register definedness at joins (e.g. BSR zero-input: destination undefined, only ZF defined) | Open — Worker A | `NEXT-AGENT-HANDOFF.md` | Worker A |
 | B4 | DBT 512-block cap blocks larger guests (mini-libc argv 1566 blocks, alloc 652 blocks) | Open — design: per-block/resource limits preserved; needs verified scaling | `sprint-application-3.md` | Worker A / Main |
-| B5 | GCC 13.3 default `-fcf-protection=full` emits `endbr64` unsupported by archived x86 lifter | Open — environment/fixture flags or explicit `endbr64` no-op admission | first baseline run log | Worker A |
+| B5 | GCC emits `endbr64` | Resolved in restored v2 lifter (`b64f06f`); archive unchanged | exact encoding no-op admission | Solo |
 | B6 | TLS / static TLS loader not integrated into main admission path | Open — audit `origin/feat/static-tls-loader` | git branches | Worker A |
-| B7 | Windows PE loading, relocations, imports, Win64 ABI and Win32 API model absent | Open — Worker B | — | Worker B |
+| B7 | Windows PE loading, relocations, imports, Win64 ABI and Win32 APIs | Limited foundation integrated (`d1fccdb`); real application compatibility open | v2/lifter/chimera/{pe_loader,pe_reloc,win32_abi,win32_imports}.py | Solo |
 | B8 | Native ARM64 (AArch64) code generation from IR: only C-lowering bootstrap exists | Open — Main (`chimera-codegen`) | — | Main |
 | B9 | Android (Bionic/Termux) ABI compatibility and Android executable emission (`aarch64-linux-android`) | Open | — | Main |
 | B10 | Physical ARM64 Android device / Termux hardware evidence unavailable in this environment (no ADB device attached) | **External blocker** — must not be claimed as verified | environment audit | Main |

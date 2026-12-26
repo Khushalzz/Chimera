@@ -47,13 +47,14 @@ class SingletonTargetTests(unittest.TestCase):
             with self.subTest(code=code),self.assertRaises(Unsupported):
                 lift_image(image(code+' '+EXIT42),allow_linux_runtime=True)
     def test_equal_and_conflicting_control_flow_joins(self):
-        # Both decoder paths reach the same register jump. Only equal known
-        # constants at the join are acceptable; do not predict branch direction.
+        # Equal constants retain singleton guards; conflicting finite target
+        # sets require checked dispatch, never branch prediction.
         same='31c9 7407 b812100000 eb05 b812100000 ffe0 '+EXIT42
         self.assertEqual(ir_eval(lift_image(image(same),allow_linux_runtime=True)).status,42)
         different='31c9 7407 b812100000 eb05 b81e100000 ffe0 '+EXIT42+' '+EXIT42
-        with self.assertRaisesRegex(Unsupported,'not statically singleton'):
-            lift_image(image(different),allow_linux_runtime=True)
+        dispatched=lift_image(image(different),allow_linux_runtime=True)
+        self.assertEqual(ir_eval(dispatched).status,42)
+        self.assertTrue(any(b.key.pc>=0x7e000000 for b in dispatched.blocks))
     def test_register_constant_invariants(self):
         f=Facts(track_constants=True).put('r14',0x1234_5678_0000_0000)
         self.assertEqual(f.put('r14',0x1234,w=32).value('r14'),0x1234)

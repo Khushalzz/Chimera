@@ -2,6 +2,15 @@
 
 ## 2026-12-26
 
+### Sprint II — checked dispatch integration (2026-12-26)
+- Recovered clean WSL checkout; GitHub and fetched remote head both `b64f06f`.
+- Fixed finite target-set propagation through full-width register copies.
+- Added bounded read-only table dispatch for unknown runtime indices; checked loads and explicit target-mismatch failure remain mandatory. Stop enumeration at the first non-executable table entry.
+- Dispatch remains explicitly gated by `allow_linux_runtime`.
+- Added binary-derived tests for joined calls/jumps, copied targets, read-only computed jumps, unknown-target rejection, corrupt returns, stack bounds and candidate caps. C-lowered native x86 and AArch64 outputs compared to IR/native x86 observations.
+- Focused regression: 32 tests passed (`PYTHONPATH=.:tests`; bounded_dispatch, x86_singleton_target, owned_stack_facts, owned_stack_alias, linux_guest_abi, flag_optimization, scalar_width_oracle, model_rewrites). Historical test import requires the tests directory on PYTHONPATH; no dependency installation needed.
+- Genuine musl string probe: original native/QEMU behavior agrees for hello/world/empty, but translation still rejects `0x10018ba call r14`. No musl compatibility claimed.
+
 ### Branch & recovery (Main)
 - Created `v2/android-recompiler` from `main` @ `10ba1dc` (v1.7.0). `main` untouched.
 - Recovered complete archived lifter from commit `61113d6460851e469bd3572de4cfa5685ea522a9`

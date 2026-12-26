@@ -491,7 +491,16 @@ def lower(ins,facts,returns=(),*,allow_read=False,allow_vector=False,allow_linux
         dst,w,lsb=reg(ops[0]);v,k=read(ops[1],w);b.write(dst,v,lsb)
         alias=facts.stack_alias(ins.reg_name(ops[1].reg)) if w==64 and ops[1].type==X86_OP_REG else None
         mapped=w==64 and ops[1].type==X86_OP_REG and facts.mmap_result(ins.reg_name(ops[1].reg))
-        return go(nxt,facts.put(dst,k,w=w,lsb=lsb,stack_alias=alias,mmap_result=mapped))
+        after=facts.put(dst,k,w=w,lsb=lsb,stack_alias=alias,mmap_result=mapped)
+        # A full-width copy preserves the complete finite set, not merely a
+        # singleton. Partial writes intentionally discard these target facts.
+        if w==64 and not lsb and dst!='rsp' and ops[1].type==X86_OP_REG:
+            source=REGMAP.get(ins.reg_name(ops[1].reg))
+            values=facts.candidate_set(source[0]) if source else ()
+            if values:
+                cands=dict(after.candidates);cands[dst]=values
+                after=replace(after,candidates=tuple((r,cands[r]) for r in REGS if r in cands))
+        return go(nxt,after)
     if mn in ('movzx','movsx','movsxd'):
         check(2);dst,w,lsb=reg(ops[0]);sw=ops[1].size*8
         if sw not in (8,16,32) or sw>=w or ops[1].type not in (X86_OP_REG,X86_OP_MEM):err('unsupported extension')
@@ -746,7 +755,8 @@ def _table_candidates(synth,address,entry_size):
         data,flags=_image_bytes(synth.segments,(address+i*entry_size)&MASK,entry_size)
         if data is None or flags&PF_W:break
         value=int.from_bytes(data,'little')
-        if _is_exec_target(synth.segments,value) and value not in out:out.append(value)
+        if not _is_exec_target(synth.segments,value):break
+        if value not in out:out.append(value)
     return tuple(out)
 
 
@@ -772,11 +782,14 @@ def _dispatch(ins,facts,returns,*,synth,kind):
             out=b.value(64);b.ops.append(ir.ReadReg(out,name,0));return out
     elif op.type==X86_OP_MEM:
         m=op.mem
-        if m.segment or op.size not in (4,8):return None
+        if m.segment or op.size!=8 or m.scale not in (1,2,4,8):return None
         base=nxt if m.base==X86_REG_RIP else (facts.value(ins.reg_name(m.base)) if m.base else 0)
         index=facts.value(ins.reg_name(m.index)) if m.index else 0
-        if base is None or index is None:return None
-        table=(base+index*m.scale+m.disp)&MASK
+        if base is None:return None
+        # Unknown indices are not guessed. Enumerate only a bounded read-only
+        # table prefix and validate the loaded destination at runtime. The
+        # checked Load still rejects unmapped/overflowing effective addresses.
+        table=(base+(index*m.scale if index is not None else 0)+m.disp)&MASK
         data,flags=_image_bytes(synth.segments,table,op.size)
         if data is None or flags&PF_W:return None
         candidates=_table_candidates(synth,table,op.size)
@@ -842,7 +855,7 @@ def _dispatch(ins,facts,returns,*,synth,kind):
 
 def lower_multi(ins,facts,returns=(),*,allow_read=False,allow_vector=False,allow_linux_runtime=False,synth=None):
     """Lower one instruction, optionally emitting bounded runtime-checked dispatch."""
-    if synth is not None and ins.mnemonic in ('call','jmp') and len(ins.operands)==1 and ins.operands[0].type!=X86_OP_IMM:
+    if allow_linux_runtime and synth is not None and ins.mnemonic in ('call','jmp') and len(ins.operands)==1 and ins.operands[0].type!=X86_OP_IMM:
         result=_dispatch(ins,facts,returns,synth=synth,kind=ins.mnemonic)
         if result is not None:return result
     block,edges,needs=lower(ins,facts,returns,allow_read=allow_read,allow_vector=allow_vector,allow_linux_runtime=allow_linux_runtime)
