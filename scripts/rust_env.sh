@@ -6,7 +6,7 @@
 # Usage (from the project root, Linux sandbox only):
 #   . scripts/rust_env.sh
 #   rust_cache_restore   # optional: unpack .rust-cache.tar.gz into $CACHE
-#   rustup_ensure        # install Rust 1.85 minimal profile if still absent
+#   rustup_ensure        # install the selected Rust toolchain if still absent
 #   ... cargo build/test ...
 #   rust_cache_save      # optional: repack into .rust-cache.tar.gz
 #

@@ -6,3 +6,8 @@ __pycache__/
 *.elf
 *.o
 *.egg-info/
+/dist/
+/rust/target/
+/.rust-cache*
+/chimera/_chimera_rust*.so
+/chimera/_chimera_rust*.pyd

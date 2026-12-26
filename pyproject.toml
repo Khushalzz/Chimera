@@ -26,3 +26,8 @@ include = ["chimera*"]
 pythonpath = ["."]
 testpaths = ["tests"]
 norecursedirs = ["archive", ".git", "build", "dist", "deps", "qemu-local"]
+
+[tool.maturin]
+manifest-path = "rust/crates/chimera-bindings/Cargo.toml"
+python-source = "."
+module-name = "chimera._chimera_rust"

@@ -21,3 +21,6 @@ path = "src/bin/chimera-rust-inspect.rs"
 required-features = []
 
 [dev-dependencies]
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

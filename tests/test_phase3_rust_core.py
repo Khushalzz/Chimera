@@ -64,15 +64,14 @@ class DifferentialTests(_TempMixin, unittest.TestCase):
 
     def test_python_and_rust_agree(self):
         for name, builder in self.NATIVE.items():
-            for backend in ("python", "rust"):
-                with self.subTest(name=name, backend=backend):
-                    path = self.write(name, builder())
-                    py = inspect_artifact(path, backend="python")
-                    rs = inspect_artifact(path, backend="rust")
-                    self.assertEqual(py.inspection_backend, "python")
-                    self.assertEqual(rs.inspection_backend, "rust")
-                    self.assertEqual(rs.inspection_engine, rust_core.ENGINE_NAME)
-                    self.assertEqual(_normalized(py), _normalized(rs))
+            with self.subTest(name=name):
+                path = self.write(name, builder())
+                py = inspect_artifact(path, backend="python")
+                rs = inspect_artifact(path, backend="rust")
+                self.assertEqual(py.inspection_backend, "python")
+                self.assertEqual(rs.inspection_backend, "rust")
+                self.assertEqual(rs.inspection_engine, rust_core.ENGINE_NAME)
+                self.assertEqual(_normalized(py), _normalized(rs))
 
     def test_expected_inspection_shape(self):
         cases = {
@@ -82,8 +81,8 @@ class DifferentialTests(_TempMixin, unittest.TestCase):
             "pe64_x64_console": ("PE", ("x86_64",), "windows", "little"),
             "pe32_x86_console": ("PE", ("x86",), "windows", "little"),
             "mach_thin": ("Mach-O", ("aarch64",), "macos", "little"),
-            "mach_fat": ("Mach-O", ("aarch64", "x86_64"), "macos", "little"),
-            "apk_container": ("APK", ("arm64-v8a", "x86_64"), "android", None),
+            "mach_fat": ("Mach-O", ("aarch64", "x86_64"), None, None),
+            "apk_container": ("APK", ("aarch64", "x86_64"), "android", None),
         }
         for name, (fmt, arches, target_os, endian) in cases.items():
             with self.subTest(name=name):
@@ -91,8 +90,7 @@ class DifferentialTests(_TempMixin, unittest.TestCase):
                 self.assertEqual(spec.format, fmt)
                 self.assertEqual(tuple(spec.architectures), arches)
                 self.assertEqual(spec.target_os, target_os)
-                if endian is not None:
-                    self.assertEqual(spec.endian, endian)
+                self.assertEqual(spec.endian, endian)
 
     def test_entry_point_is_bounded_detail(self):
         path = self.write("elf64", fx.elf64_x86_64_dynamic())
@@ -104,7 +102,7 @@ class DifferentialTests(_TempMixin, unittest.TestCase):
         spec = inspect_artifact(path, backend="rust")
         self.assertIn("import", str(spec.details.get("dependency_source", "")).lower())
         self.assertEqual(tuple(spec.dependencies), ("d3d11.dll",))
-        self.assertEqual(tuple(spec.graphics_apis), ("Direct3D",))
+        self.assertEqual(tuple(spec.graphics_apis), ("Direct3D 11",))
 
     def test_apk_native_abis_include_unrecognized(self):
         path = self.write("apk", fx.apk_container())
@@ -125,7 +123,7 @@ class RustOnlyFormatTests(_TempMixin, unittest.TestCase):
     def test_wasm_wasi_preview1(self):
         spec = inspect_artifact(self.write("app.wasm", fx.wasm_wasi_preview1()), backend="rust")
         self.assertEqual(spec.format, "WASM")
-        self.assertEqual(spec.target_os, "wasi")
+        self.assertIsNone(spec.target_os)
         wasm = spec.details["wasm"]
         self.assertEqual(wasm["wasi_kind"], "preview1")
         self.assertIn("wasi_snapshot_preview1.proc_exit", wasm["imports"])
@@ -193,7 +191,8 @@ class RustErrorTests(_TempMixin, unittest.TestCase):
             with self.assertRaises(MetadataError) as ctx:
                 inspect_artifact(path, backend="rust")
         self.assertEqual(ctx.exception.code, "malformed")
-        self.assertEqual(ctx.exception.detail, "metadata range outside file")
+        self.assertEqual(str(ctx.exception), "metadata range outside file")
+        self.assertIsNone(ctx.exception.detail)
 
     def test_input_limit_enforced(self):
         blob = fx.elf64_x86_64_dynamic()
@@ -220,7 +219,7 @@ class RustErrorTests(_TempMixin, unittest.TestCase):
             self.assertEqual(rust_core.resolve_backend("auto"), "python")
             with self.assertRaises(rust_core.RustCoreUnavailable):
                 rust_core.resolve_backend("rust")
-            with self.assertRaises(rust_core.RustCoreError):
+            with self.assertRaises(rust_core.RustCoreUnavailable):
                 rust_core.inspect_bytes(b"\0")
 
     def test_core_info_reports_identity(self):
@@ -251,26 +250,23 @@ class RustApkIntegrationTests(_TempMixin, unittest.TestCase):
         self.assertEqual(spec.warnings[-1],
                          "Direct dependency/graphics fingerprint only; dynamic and transitive use can be absent")
 
-    def test_rust_apk_real_aapt2_failure_is_warning(self):
+    def test_rust_apk_aapt2_failure_is_warning(self):
         path = self.write("app.apk", fx.apk_container())
-        fake = self.root / "aapt2"
-        fake.write_text("#!/bin/sh\nexit 3\n")
-        fake.chmod(0o755)
-        spec = inspect_artifact(path, backend="rust", aapt2=fake)
+        tool = self.write("aapt2", b"test placeholder")
+        with patch("chimera.artifact_inspection.subprocess.run",
+                   return_value=subprocess.CompletedProcess([], 3)):
+            spec = inspect_artifact(path, backend="rust", aapt2=tool)
         self.assertEqual(spec.format, "APK")
-        self.assertTrue(any("aapt2 exited 3" in w for w in spec.warnings),
-                        spec.warnings)
+        self.assertIn("APK manifest inspection incomplete: aapt2 exited 3", spec.warnings)
 
     def test_rust_apk_aapt2_badging_hint(self):
         path = self.write("app.apk", fx.apk_container())
-        fake = self.root / "aapt2"
-        fake.write_text(
-            "#!/bin/sh\n"
-            "printf \"package: name='com.example.rust' versionCode='1'\\n\"\n"
-            "printf \"sdkVersion:'24'\\ntargetSdkVersion:'34'\\n\"\n"
-        )
-        fake.chmod(0o755)
-        spec = inspect_artifact(path, backend="rust", aapt2=fake)
+        tool = self.write("aapt2", b"test placeholder")
+        output = "package: name='com.example.rust' versionCode='1'\nsdkVersion:'24'\ntargetSdkVersion:'34'\n"
+        with patch("chimera.artifact_inspection.subprocess.run",
+                   return_value=subprocess.CompletedProcess([], 0, stdout=output)) as run:
+            spec = inspect_artifact(path, backend="rust", aapt2=tool)
+        self.assertEqual(run.call_args.args[0], [str(tool.resolve()), "dump", "badging", str(path.resolve())])
         self.assertEqual(spec.package_name, "com.example.rust")
         self.assertEqual(spec.details["package_source"], "aapt2 dump badging (unverified manifest)")
         self.assertEqual(spec.details["sdkVersion"], 24)

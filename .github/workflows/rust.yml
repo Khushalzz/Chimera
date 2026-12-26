@@ -1,0 +1,114 @@
+name: Rust core
+
+on:
+  push:
+    branches: [phase3/rust-core]
+  pull_request:
+    branches: [phase3/rust-core]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  minimum-rust:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.88.0
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+          key: msrv
+      - run: cargo check --manifest-path rust/Cargo.toml --workspace --all-targets --locked
+
+  platform:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            python: "3.10"
+          - os: windows-2025
+            python: "3.12"
+          - os: macos-15
+            python: "3.13"
+          - os: ubuntu-24.04-arm
+            python: "3.14"
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+
+      - name: Prepare Linux sandbox
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap apparmor-profiles
+          sudo apparmor_parser -r /usr/share/apparmor/extra-profiles/bwrap-userns-restrict
+          bwrap --ro-bind / / --unshare-net /usr/bin/true
+
+      - name: Rust checks
+        working-directory: rust
+        run: |
+          cargo fmt --all --check
+          cargo check --workspace --all-targets --locked
+          cargo clippy --workspace --all-targets --locked -- -D warnings
+          cargo test --workspace --locked
+
+      - name: Build ABI3 wheel
+        run: |
+          python -m pip install maturin 'pytest>=8' pefile
+          maturin build --release --locked --out dist
+
+      - name: Install and verify wheel
+        run: |
+          python -m pip install dist/*.whl
+          python -I -c 'from chimera import rust_core as r; from importlib.machinery import ExtensionFileLoader; e = r.load_extension(); assert e is not None and isinstance(e.__loader__, ExtensionFileLoader); assert r.resolve_backend("auto") == "rust"; assert r.core_info()["native_translation"] is False; print(e.__file__)'
+          chimera --version
+          python -I -c 'from chimera import _chimera_rust as e; import shutil; shutil.copy2(e.__file__, "chimera")'
+
+      - name: Full regression suites
+        if: runner.os == 'Linux'
+        run: |
+          CHIMERA_INSPECT_BACKEND=rust python -m pytest -q
+          CHIMERA_INSPECT_BACKEND=python python -m pytest -q
+
+      - name: Portable inspection regression suites
+        if: runner.os != 'Linux'
+        run: |
+          CHIMERA_INSPECT_BACKEND=rust python -m pytest -q tests/test_phase3_rust_core.py tests/test_artifact_inspection.py tests/test_metadata.py
+          CHIMERA_INSPECT_BACKEND=python python -m pytest -q tests/test_phase3_rust_core.py tests/test_artifact_inspection.py tests/test_metadata.py
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheel-${{ matrix.os }}
+          path: dist/*.whl
+
+  python-only:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Install Python-only package
+        run: |
+          python -m pip install '.[dev,inspect]'
+          python -I -c 'from chimera import rust_core as r; assert not r.rust_available(); assert r.resolve_backend("auto") == "python"'
+          chimera --version
+      - name: Python-only inspection regression
+        run: python -m pytest -q tests/test_phase3_rust_core.py tests/test_artifact_inspection.py tests/test_metadata.py

@@ -23,6 +23,7 @@ mod pe;
 mod wasm;
 
 use chimera_core::{ChimeraError, ErrorCode, Result, TargetSpec};
+use std::io::Read;
 use std::path::Path;
 
 pub use limits::{Limits, MAX_INPUT_BYTES};
@@ -50,6 +51,30 @@ pub fn inspect_path(path: &Path, limits: &Limits) -> Result<TargetSpec> {
     }
     let declared = usize::try_from(metadata.len()).unwrap_or(usize::MAX);
     limits.check_len(declared)?;
-    let bytes = std::fs::read(path).map_err(|err| ChimeraError::from_io("read failed", &err))?;
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let file = options
+        .open(path)
+        .map_err(|err| ChimeraError::from_io("open failed", &err))?;
+    let opened = file
+        .metadata()
+        .map_err(|err| ChimeraError::from_io("stat failed", &err))?;
+    if !opened.is_file() {
+        return Err(ChimeraError::new(
+            ErrorCode::NotRegularFile,
+            "input not a regular file",
+        ));
+    }
+    let declared = usize::try_from(opened.len()).unwrap_or(usize::MAX);
+    limits.check_len(declared)?;
+    let mut bytes = Vec::new();
+    file.take((limits.max_input_bytes as u64).saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|err| ChimeraError::from_io("read failed", &err))?;
     inspect_bytes(&bytes, limits)
 }

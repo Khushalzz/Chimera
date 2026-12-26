@@ -325,7 +325,7 @@ pub fn inspect(bytes: &[u8]) -> Result<TargetSpec> {
             || extent < 28
             || end > bytes.len() as u64
             || arch.align > 31
-            || offset % (1u64 << arch.align) != 0
+            || offset & ((1u64 << arch.align) - 1) != 0
         {
             return Err(ChimeraError::malformed(
                 "invalid Mach universal slice bounds",

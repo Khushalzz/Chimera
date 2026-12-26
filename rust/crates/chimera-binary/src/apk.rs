@@ -130,10 +130,7 @@ pub fn inspect(bytes: &[u8]) -> Result<TargetSpec> {
         let local = bytes
             .get(localoff..localoff + 30)
             .ok_or_else(|| ChimeraError::malformed("invalid ZIP local header"))?;
-        if &local[0..4] != b"PK\x03\x04"
-            || le16(local, 6)? != flags
-            || le16(local, 8)? != method
-        {
+        if &local[0..4] != b"PK\x03\x04" || le16(local, 6)? != flags || le16(local, 8)? != method {
             return Err(ChimeraError::malformed("invalid ZIP local header"));
         }
         let localnamelen = le16(local, 26)? as usize;
@@ -158,17 +155,11 @@ pub fn inspect(bytes: &[u8]) -> Result<TargetSpec> {
             manifests += 1;
         }
         let components: Vec<&str> = name.split('/').collect();
-        if components.len() == 3
-            && components[0] == "lib"
-            && components[2].ends_with(".so")
-            && apk_arch(components[1]).is_some()
-        {
+        if components.len() == 3 && components[0] == "lib" && components[2].ends_with(".so") {
             let abi = components[1].to_string();
             if !abis.contains(&abi) {
                 abis.push(abi);
             }
-        }
-        if components.len() == 3 && components[0] == "lib" && components[2].ends_with(".so") {
             libs.push(name.clone());
         }
         if is_dex_filename(&name) {
