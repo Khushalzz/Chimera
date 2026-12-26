@@ -122,7 +122,7 @@ fn validate_header(bytes: &[u8]) -> Result<PeHeader> {
         return Err(ChimeraError::malformed("metadata range outside file"));
     }
     let peoff = data.u32(0x3c, true)? as usize;
-    if peoff < 64 || peoff > MAX_PE_OFFSET {
+    if !(64..=MAX_PE_OFFSET).contains(&peoff) {
         return Err(ChimeraError::malformed("invalid PE header offset"));
     }
     let coff = data.range(peoff, 24)?;

@@ -97,14 +97,14 @@ fn gles(name: &str) -> bool {
     };
     let rest = strip_version(rest);
     let rest = rest.trim_start_matches(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
-    // The Python regex only needs the name to have a '.' after the `gles...` prefix.
-    rest.starts_with('.') || rest.contains('.')
+    // `^(?:lib)?gles(?:v[123])?(?:[_a-z0-9]*)\.` — a dot must follow the prefix.
+    rest.starts_with('.')
 }
 
 fn strip_version(rest: &str) -> &str {
     if let Some(tail) = rest.strip_prefix('v') {
         let mut chars = tail.chars();
-        if matches!(chars.next(), Some('1' | '2' | '3')) {
+        if matches!(chars.next(), Some('1'..='3')) {
             return chars.as_str();
         }
     }
@@ -133,7 +133,7 @@ mod tests {
         );
         assert_eq!(
             deps(&["libc.so.6", "libvulkan.so.1", "libGL.so.1", "libEGL.so.1", "libGLESv2.so.2"]).unwrap(),
-            vec!["EGL", "OpenGL ES", "OpenGL", "Vulkan"]
+            vec!["EGL", "OpenGL", "OpenGL ES", "Vulkan"]
         );
         assert_eq!(
             deps(&["/System/Library/Frameworks/Metal.framework/Metal", "/System/Library/Frameworks/OpenGL.framework/OpenGL"]).unwrap(),
