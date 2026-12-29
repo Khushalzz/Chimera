@@ -11,7 +11,7 @@ Inspect executable artifacts, resolve compatible runtimes, and execute trusted w
 <a href="https://github.com/Khushalzz/Chimera/releases/tag/v1.7.0"><img alt="Release v1.7.0" src="https://img.shields.io/badge/release-v1.7.0-E67D48?style=flat-square"></a>
 <a href="docs/phase3-rust-core.md"><img alt="Rust 1.88+" src="https://img.shields.io/badge/Rust-1.88%2B-E67D48?style=flat-square&logo=rust&logoColor=white"></a>
 <img alt="CPython 3.10+" src="https://img.shields.io/badge/CPython-3.10%2B-383D45?style=flat-square&logo=python&logoColor=white">
-<a href="https://github.com/Khushalzz/Chimera/actions/runs/51931163005"><img alt="Rust core verified on four platforms" src="https://img.shields.io/badge/Rust_core-4_platforms_verified-35764D?style=flat-square"></a>
+<a href="https://github.com/Khushalzz/Canopus/actions/runs/51931163005"><img alt="Rust core verified on four platforms" src="https://img.shields.io/badge/Rust_core-4_platforms_verified-35764D?style=flat-square"></a>
 <a href="https://github.com/Khushalzz/Chimera/actions/workflows/ci.yml"><img alt="Core CI on main" src="https://github.com/Khushalzz/Chimera/actions/workflows/ci.yml/badge.svg?branch=main"></a>
 <a href="#connect-your-ai-agent"><img alt="Local MCP server" src="https://img.shields.io/badge/MCP-stdio-383D45?style=flat-square"></a>
 
@@ -395,11 +395,11 @@ Chimera tracks three distinct types of evidence: source-level regression tests, 
 | Hosted Linux x86-64 / ARM64 | Both full regression suites and installed wheels |
 | Hosted Windows x86-64 / macOS ARM64 | Portable inspection suites and installed wheels |
 
-The [Phase 3 CI run](https://github.com/Khushalzz/Chimera/actions/runs/51931163005) passed all four platform jobs, plus minimum-Rust and Python-only checks at code checkpoint `3cc44d9`. These are recorded Phase 3 results; the live CI badge at the top reflects the current default branch. The four wheels are published in the [v1.7.0 release](https://github.com/Khushalzz/Chimera/releases/tag/v1.7.0).
+The [Phase 3 CI run](https://github.com/Khushalzz/Canopus/actions/runs/51931163005) passed all four platform jobs, plus minimum-Rust and Python-only checks at code checkpoint `3cc44d9`. These are recorded Phase 3 results; the live CI badge at the top reflects the current default branch. The four wheels are published in the [v1.7.0 release](https://github.com/Khushalzz/Chimera/releases/tag/v1.7.0).
 
 ### External runtime mesh — Phase 2
 
-The [cross-platform campaign](https://github.com/Khushalzz/Chimera/actions/runs/51819530953) passed Linux x86-64, Linux ARM64, Windows, QEMU-system, DOSBox, combined macOS native/Rosetta/iOS Simulator, and the matrix-report job at `580bbec`. The release record includes 21 validated receipts on 17 distinct routes. Two release-documented WSL2 routes are kept separately.
+The [cross-platform campaign](https://github.com/Khushalzz/Canopus/actions/runs/51819530953) passed Linux x86-64, Linux ARM64, Windows, QEMU-system, DOSBox, combined macOS native/Rosetta/iOS Simulator, and the matrix-report job at `580bbec`. The release record includes 21 validated receipts on 17 distinct routes. Two release-documented WSL2 routes are kept separately.
 
 Each receipt records relevant host/runtime details, the workload and observable result, exit status, evidence commit and its limits. Historical receipts are retained as historical records; they do not assert current-host availability or arbitrary application support.
 

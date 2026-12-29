@@ -27,10 +27,10 @@ new development phase.
 
 ### Completed execution evidence (unchanged runtime code)
 
-- [Full cross-platform campaign 51819530953](https://github.com/Khushalzz/Chimera/actions/runs/51819530953)
+- [Full cross-platform campaign 51819530953](https://github.com/Khushalzz/Canopus/actions/runs/51819530953)
   on `580bbec4c6cb5f5005200eed3d2a1de2432dec75`: all six lab groups and matrix-report green.
   macOS native, Rosetta and iOS Simulator share one Apple runner.
-- [Pre-release main core CI 51821697722](https://github.com/Khushalzz/Chimera/actions/runs/51821697722)
+- [Pre-release main core CI 51821697722](https://github.com/Khushalzz/Canopus/actions/runs/51821697722)
   on baseline `50d27847f518bd6bc3b3c5c0767f3411c0d0544f`: Python 3.10, 3.11 and 3.12 all green,
   including CLI, regression and live Bubblewrap-backed stdio MCP.
 - [Core CI workflow on main](https://github.com/Khushalzz/Chimera/actions/workflows/ci.yml)

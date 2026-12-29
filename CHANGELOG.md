@@ -45,8 +45,8 @@
 
 ### Verification references
 
-- [Completed cross-platform campaign 51819530953](https://github.com/Khushalzz/Chimera/actions/runs/51819530953).
-- [Pre-release main core CI 51821697722](https://github.com/Khushalzz/Chimera/actions/runs/51821697722).
+- [Completed cross-platform campaign 51819530953](https://github.com/Khushalzz/Canopus/actions/runs/51819530953).
+- [Pre-release main core CI 51821697722](https://github.com/Khushalzz/Canopus/actions/runs/51821697722).
 - [Release notes and validation](docs/release-v1.6.0.md), [compatibility report](docs/phase2-compatibility-report.md), [execution receipts](evidence/).
 
 ## Historical releases

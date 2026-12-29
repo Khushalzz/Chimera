@@ -1,6 +1,6 @@
 # Chimera v1.5.0: verified execution and release evidence
 
-**Release:** [v1.5.0](https://github.com/Khushalzz/Chimera/tree/v1.5.0) · commit [8c1074b](https://github.com/Khushalzz/Chimera/commit/8c1074b4ea738885945351bbffebe8d9423994c3) · [hosted CI run 51769039162](https://github.com/Khushalzz/Chimera/actions/runs/51769039162).
+**Release:** [v1.5.0](https://github.com/Khushalzz/Chimera/tree/v1.5.0) · commit [8c1074b](https://github.com/Khushalzz/Chimera/commit/8c1074b4ea738885945351bbffebe8d9423994c3) · [hosted CI run 51769039162](https://github.com/Khushalzz/Canopus/actions/runs/51769039162).
 
 **Result:** 6/6 real execution routes, including both ARM64 and RISC-V SQLite in one cross-ISA case; 79 tests passed, 3 skipped, 34 subtests passed, zero failures or collection errors; all four MCP tools passed live stdio testing with actual Bubblewrap isolation. Core Python runtime dependencies: zero.
 
